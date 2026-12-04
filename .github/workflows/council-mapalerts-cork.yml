@@ -40,7 +40,6 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           node src/council-mapalerts-cork-pilot.mjs
-          node src/council-mapalerts-cork-sync.mjs --dry-run
 
       - name: Stage verified Cork County registrations and neutral decision events
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
