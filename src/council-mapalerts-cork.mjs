@@ -138,11 +138,11 @@ function corkTableReceived(table,url,cutoff){
  let skipped=0;
  for(const row of table.fields){
   const {reference,status,registration_date,location,proposal}=row;
-  const type=row.application_type;
+  const type=["Permission","Permission for Retention","Permission Consequent","Retention"].find(t=>t.toLowerCase()===row.application_type.toLowerCase());
   if(row.issue||status!=="Application Received"||!registration_date||registration_date<cutoff||row.decision_date||
      (row.rawDecisionDate&&row.rawDecisionDate!=="N/A")||
-     !/^(?:Permission(?: for Retention| Consequent)?|Retention)$/i.test(type)||
-     location.length<7||location.length>1000||proposal.length<22||proposal.length>3000||
+     !type||
+     location.length<7||location.length>1000||proposal.length<24||proposal.length>3000||
      /\b(?:Applicant\s*:|view on cork county council planning system|cookie preferences)\b/i.test(proposal)){
    skipped++;continue;
   }
