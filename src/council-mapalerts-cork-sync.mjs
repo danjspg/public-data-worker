@@ -25,7 +25,7 @@ previousFetch=Date.now();
 console.log(JSON.stringify({source:"cork_county_mapalerts_weekly",discovered:docs.length,latestWeek:docs[0]?.week_ending,earliestWeek:docs.at(-1)?.week_ending,coverage:"mapped applications only"}));
 if(DRY){
  const preview=[];
- for(const d of docs.slice(0,3)){
+ for(const d of docs.slice(0,DOC_LIMIT)){
   const html=await official(d.url),sha=createHash("sha256").update(html).digest("hex");
   let result,decisions;
   try{
@@ -72,7 +72,7 @@ if(DRY){
   if(result.week!==d.week_ending||decisions.week!==d.week_ending||decisions.total<result.headers||decisions.total>500)
    throw Error("Cork weekly dry-run publication identity/count mismatch");
   preview.push({week:d.week_ending,sha256:sha,headers:result.headers,newApplications:result.applications.length,
-   verifiedDecisions:decisions.decisions.length,statusOnlyDecisions:decisions.statusOnly,decisionSamples:decisions.decisions.slice(0,8),
+   verifiedDecisions:decisions.decisions.length,statusOnlyDecisions:decisions.statusOnly,sourceStatusCounts:result.sourceStatusCounts,unverifiedReceived:result.unverifiedReceived,decisionSamples:decisions.decisions.slice(0,3),
    otherEventsExcluded:result.skipped,samples:result.applications.slice(0,12).map(x=>({reference:x.reference,date:x.registration_date,type:x.application_type}))});
  }
  console.log(JSON.stringify({dryRun:true,discovered:docs.length,preview},null,2));process.exit(0);
