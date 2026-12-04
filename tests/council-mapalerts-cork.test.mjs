@@ -91,3 +91,54 @@ test("revised Cork weekly registrations are queued once per application-content 
  }]));
  assert.notEqual(first,corkMapalertsReceivedFingerprint(base.map((row,i)=>i===0?{...row,registration_date:"2026-11-13"}:row)));
 });
+
+import {CORK_MAPALERTS_INDEX,discoverCorkMapalertsPublications,fetchCorkMapalertsHtml,trustedCorkMapalertsUrl} from "../src/council-mapalerts-cork.mjs";
+const fixture=(body)=>"<html><body>"+body+" ".repeat(1500)+"</body></html>";
+const pageLink=(ref,date)=>`<a href="/alerts/item?ref=${ref}"><span>Weekly Planning Alert, ${date}</span><span>134 planning applications</span></a>`;
+test("dedicated planning index supports revised nested links, dates and counts without road pagination",async()=>{
+ const requests=[];
+ const docs=await discoverCorkMapalertsPublications(async (url,opts)=>{
+  requests.push(url);
+  assert.equal(opts.redirect,"manual");
+  return new Response(fixture(pageLink("previous","23/11/2026")+pageLink("latest","30/11/2026")+pageLink("latest","30/11/2026")+'<a href="/alerts/item?ref=">Weekly Planning Alert, 30/11/2026</a><a href="https://evil.test/alerts/item?ref=x">Weekly Planning Alert, 30/11/2026</a>'));
+ });
+ assert.deepEqual(requests,[CORK_MAPALERTS_INDEX]);
+ assert.equal(CORK_MAPALERTS_INDEX,"https://mapalerts.corkcoco.ie/planning");
+ assert.deepEqual(docs.map(d=>d.week_ending),["2026-11-30","2026-11-23"]);
+ assert.equal(docs[0].url,"https://mapalerts.corkcoco.ie/alerts/item?ref=latest");
+});
+test("empty planning source fails closed",async()=>{
+ await assert.rejects(discoverCorkMapalertsPublications(async()=>new Response(fixture("<h1>Latest road alerts</h1>"))),/publication count: 0/);
+});
+test("a reference cannot represent two conflicting publication weeks",()=>{
+ assert.throws(()=>discoverCorkMapalertWeeks(pageLink("same","23/11/2026")+pageLink("same","30/11/2026")),/Conflicting Cork publication dates/);
+});
+test("only the planning index and referenced official item URLs are accepted",()=>{
+ for(const url of ["https://mapalerts.corkcoco.ie/alerts","https://mapalerts.corkcoco.ie/alerts/item","https://evil.test/planning","http://mapalerts.corkcoco.ie/planning","https://mapalerts.corkcoco.ie:444/planning","https://user@mapalerts.corkcoco.ie/planning"])
+  assert.throws(()=>trustedCorkMapalertsUrl(url),/Untrusted/);
+ assert.equal(trustedCorkMapalertsUrl(CORK_MAPALERTS_INDEX).pathname,"/planning");
+});
+test("redirects cannot leave the council, index, or change item identity",async()=>{
+ for(const target of ["https://evil.test/planning","/alerts","/alerts/item?ref=other"]){
+  let calls=0;
+  await assert.rejects(fetchCorkMapalertsHtml(CORK_MAPALERTS_INDEX,async()=>{calls++;return new Response(null,{status:302,headers:{location:target}});}),/Untrusted|changed publication identity/);
+  assert.equal(calls,1);
+ }
+ await assert.rejects(fetchCorkMapalertsHtml(url,async()=>new Response(null,{status:302,headers:{location:"/alerts/item?ref=wrong"}})),/changed publication identity/);
+});
+test("same-reference official legacy item redirects still work",async()=>{
+ const calls=[];
+ const html=await fetchCorkMapalertsHtml(url,async(u)=>{
+  calls.push(u);
+  return calls.length===1?new Response(null,{status:302,headers:{location:"/alerts/item?ref=abcedf0123456789"}}):new Response(fixture("weekly publication"));
+ });
+ assert.match(html,/weekly publication/);
+ assert.equal(calls.length,2);
+});
+test("403 and 429 stop source acquisition without retrying",async()=>{
+ for(const status of [401,403,429]){
+  let calls=0;
+  await assert.rejects(fetchCorkMapalertsHtml(CORK_MAPALERTS_INDEX,async()=>{calls++;return new Response(null,{status});}),e=>e.stopSource===true&&e.message.includes(String(status)));
+  assert.equal(calls,1);
+ }
+});
