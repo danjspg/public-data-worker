@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 // Cork County Council's public MapAlerts weekly lists; independent of Agile API.
 // Strict new-application parser: grant/refusal/Decision Made is never a new record.
-export const CORK_MAPALERTS_INDEX="https://mapalerts.corkcoco.ie/en/alerts?view=form";
+export const CORK_MAPALERTS_INDEX="https://mapalerts.corkcoco.ie/planning";
 export const CORK_MAPALERTS_CUTOFF="2026-08-01";
 const MONTHS={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
 const ENTITIES={amp:"&",quot:'"',apos:"'",nbsp:" ",lt:"<",gt:">",ndash:"–",mdash:"—",rsquo:"’",ldquo:"“",rdquo:"”",euro:"€"};
@@ -36,10 +36,13 @@ export function discoverCorkMapalertWeeks(html,base=CORK_MAPALERTS_INDEX){
   if(!m)continue;
   const week_ending=mapalertsDate(m[1]);
   if(!week_ending||week_ending<CORK_MAPALERTS_CUTOFF)continue;
-  const url=new URL(decodeCouncilHtml(href),base);
+  let url;
+  try{url=new URL(decodeCouncilHtml(href),base);}catch{continue;}
   if(url.protocol!=="https:"||url.hostname!=="mapalerts.corkcoco.ie"||
-     !/^\/(?:en\/|ga\/)?alerts\/item$/i.test(url.pathname)||!url.searchParams.has("ref"))continue;
-  urls.set(url.searchParams.get("ref"),{url:url.href,week_ending,authority:"CORKCOCO",type:"html"});
+     !/^\/(?:en\/|ga\/)?alerts\/item$/i.test(url.pathname)||!url.searchParams.get("ref")||url.username||url.password||url.port)continue;
+  const ref=url.searchParams.get("ref");
+  if(urls.has(ref)&&urls.get(ref).week_ending!==week_ending)throw Error("Conflicting Cork publication dates for one reference");
+  urls.set(ref,{url:url.href,week_ending,authority:"CORKCOCO",type:"html"});
  }
  return [...urls.values()].sort((a,b)=>b.week_ending.localeCompare(a.week_ending));
 }
@@ -63,7 +66,124 @@ export function corkMapalertsReceivedFingerprint(applications){
   .sort((x,y)=>x[0].localeCompare(y[0]));
  return createHash("sha256").update(JSON.stringify(rows)).digest("hex").slice(0,20);
 }
+
+// The December 2026 council redesign presents a three-column weekly table.
+// Do not infer lifecycle events from descriptions or use the publication date
+// as a decision date. A "Decision Made" row without a date is neutral evidence.
+function corkTableSpan(html,cls){
+ for(const m of html.matchAll(/<span\b([^>]*)>([\s\S]*?)<\/span>/gi)){
+  const classes=m[1].match(/\bclass\s*=\s*["']([^"']*)["']/i)?.[1]?.split(/\s+/)||[];
+  if(classes.includes(cls))return clean(m[2]);
+ }
+ return "";
+}
+function corkTableFields(html){
+ const h1=[...html.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi)].find(m=>clean(m[1])==="Weekly Planning Alert");
+ if(!h1)return null; // legacy format still supported
+ const headline=[...html.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi)].find(m=>/^Applications this week \(\d+\)$/i.test(clean(m[1])));
+ if(!headline||headline.index<h1.index)throw Error("Cork weekly table missing declared application count");
+ const dates=[...new Set((html.slice(h1.index,Math.min(headline.index,h1.index+2200)).match(/\b\d{1,2}\/\d{1,2}\/20\d{2}\b/g)||[]).map(mapalertsDate).filter(Boolean))];
+ if(dates.length!==1)throw Error("Cork weekly table publication date ambiguous");
+ const week=dates[0];
+ const expected=Number(clean(headline[1]).match(/\((\d+)\)/)[1]);
+ if(expected<5||expected>500)throw Error("Cork weekly table unexpected row count "+expected);
+ const candidates=[...html.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi)].filter(m=>{
+  const heads=[...m[0].matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/gi)].map(x=>clean(x[1]).toLowerCase());
+  return heads.join("|")==="application|date|location and development";
+ });
+ if(candidates.length!==1)throw Error("Cork weekly table missing or ambiguous columns");
+ const rows=[...candidates[0][0].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].filter(x=>/<td\b/i.test(x[1]));
+ if(rows.length!==expected)throw Error("Cork weekly table count mismatch: declared="+expected+", rows="+rows.length);
+ const fields=[],issues=[];
+ for(const row of rows){
+  const cells=[...row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(x=>x[1]);
+  if(cells.length!==3)throw Error("Cork weekly table unexpected column count");
+  const [application,date,development]=cells;
+  const firstLink=application.match(/<a\b[^>]*>([\s\S]*?)<\/a>/i)?.[1]||"";
+  const reference=clean(firstLink).match(/^(\d{2}\/\d{4,6})(?:\s|$)/)?.[1];
+  const statusBlock=application.match(/<div\b[^>]*class=["'][^"']*\bma-planning-status\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]||"";
+  const status=corkTableSpan(statusBlock,"ma-small");
+  const application_type=corkTableSpan(statusBlock,"ma-tag");
+  const datesText=clean(date);
+  const datePattern="([A-Za-z]{3,9}\\.?\\s+\\d{1,2},?\\s+20\\d{2}|\\d{1,2}/\\d{1,2}/20\\d{2})";
+  // Extract the date from the explicitly labelled Received span. The
+  // redesigned source may put whitespace or punctuation between label and date.
+  const receivedLabel=/<span\b[^>]*>\s*Received(?:\s+Date)?\s*<\/span>/i.exec(date);
+  const receivedTail=receivedLabel?clean(date.slice(receivedLabel.index+receivedLabel[0].length)):"";
+  const receivedRaw=receivedTail.match(new RegExp("^\\s*(?:[:·–—|]|&[a-z]+;|&#(?:x[0-9a-f]+|\\d+);|\\s)*"+datePattern,"i"))?.[1]||
+    datesText.match(new RegExp("\\bReceived(?:\\s+Date)?\\s*:?\\s*"+datePattern,"i"))?.[1];
+  const registration_date=mapalertsDate(receivedRaw);
+  const rawDecisionDate=datesText.match(new RegExp("\\b(?:Decision Date|Decided)\\s*:?\\s*(N/A|"+datePattern.slice(1,-1)+")","i"))?.[1];
+  const hasDecisionLabel=/\b(?:Decision Date|Decided)\b/i.test(datesText);
+  const decision_date=mapalertsDate(rawDecisionDate);
+  const invalidDecisionDate=hasDecisionLabel&&(!rawDecisionDate||(rawDecisionDate!=="N/A"&&!decision_date));
+  const loc=development.match(/<strong\b[^>]*class=["'][^"']*\bma-planning-loc\b[^"']*["'][^>]*>([\s\S]*?)<\/strong>/i);
+  const location=loc?clean(loc[1]):"";
+  const proposal=loc?clean(development.slice(loc.index+loc[0].length)):"";
+  if(registration_date&&registration_date>week)throw Error("Cork weekly table missing valid received date: after publication");
+  // Isolate malformed or incomplete individual rows, but report coverage.
+  // A neutral decision can exist without a received date, as in the legacy parser.
+  const issue=!reference?"missing_reference":!status?"missing_status":
+    invalidDecisionDate?"invalid_decision_date":
+    status==="Application Received"&&!registration_date?"missing_received_date":null;
+  if(issue)issues.push({issue,status:status||"(missing)",reference:reference||null});
+  fields.push({reference,status,application_type,registration_date,rawDecisionDate,decision_date,location,proposal,issue,dateDiagnostic:!registration_date?datesText.slice(0,100):undefined});
+ }
+ if(issues.filter(x=>x.issue==="missing_reference"||x.issue==="missing_status").length>Math.max(2,Math.floor(rows.length*0.1)))
+  throw Error("Cork weekly table excessive structural row failures: "+JSON.stringify(issues.slice(0,8)));
+ return {week,fields,issues};
+}
+function corkTableReceived(table,url,cutoff){
+ const seen=new Map();
+ let skipped=0;
+ for(const row of table.fields){
+  const {reference,status,registration_date,location,proposal}=row;
+  const type=["Permission","Permission for Retention","Permission Consequent","Retention"].find(t=>t.toLowerCase()===row.application_type.toLowerCase());
+  if(row.issue||status!=="Application Received"||!registration_date||registration_date<cutoff||row.decision_date||
+     (row.rawDecisionDate&&row.rawDecisionDate!=="N/A")||
+     !type||
+     location.length<7||location.length>1000||proposal.length<24||proposal.length>3000||
+     /\b(?:Applicant\s*:|view on cork county council planning system|cookie preferences)\b/i.test(proposal)){
+   skipped++;continue;
+  }
+  const record={reference,web_reference:reference,registration_date,application_type:type,location,proposal,source_url:url};
+  const previous=seen.get(reference);
+  if(previous&&JSON.stringify(previous)!==JSON.stringify(record))throw Error("Conflicting Cork table registrations "+reference);
+  seen.set(reference,record);
+ }
+ if(seen.size<3){
+  const candidates=table.fields.filter(r=>r.status==="Application Received");
+  const diagnostics=candidates.slice(0,4).map(r=>({reference:r.reference,issue:r.issue,type:r.application_type,received:r.registration_date,dateDiagnostic:r.dateDiagnostic,decisionDate:r.rawDecisionDate,locationLength:r.location.length,proposalLength:r.proposal.length,hasExcludedText:/\b(?:Applicant\s*:|view on cork county council planning system|cookie preferences)\b/i.test(r.proposal)}));
+  throw Error("Cork weekly table insufficient verified received records: "+seen.size+" of "+table.fields.length+"; candidates="+candidates.length+"; diagnostic="+JSON.stringify(diagnostics));
+ }
+ const sourceStatusCounts=Object.create(null);
+ for(const row of table.fields)sourceStatusCounts[row.status]=(sourceStatusCounts[row.status]||0)+1;
+ return {applications:[...seen.values()],headers:table.fields.length,skipped,week:table.week,sourceStatusCounts,
+  unverifiedReceived:(sourceStatusCounts["Application Received"]||0)-seen.size,sourceRowIssues:table.issues};
+}
+function corkTableDecisions(table,url,cutoff){
+ if(table.week<cutoff)throw Error("Cork decision week outside recovery window");
+ const seen=new Map();
+ let skipped=0;
+ for(const row of table.fields){
+  const {reference,status,registration_date,decision_date,rawDecisionDate}=row;
+  const neutral=status==="Decision Made";
+  const explicit=/^(?:Granted(?: \(Conditional\))?|Refused)$/.test(status);
+  if(row.issue||!(neutral||explicit)||(!decision_date&&(!neutral||(rawDecisionDate&&rawDecisionDate!=="N/A")))||
+     (decision_date&&(decision_date>table.week||(registration_date&&decision_date<registration_date)))){
+   skipped++;continue;
+  }
+  const record={reference,registration_date,decision_date:decision_date||null,decision_text:status,source_url:url,observed_week:table.week};
+  const previous=seen.get(reference);
+  if(previous&&JSON.stringify(previous)!==JSON.stringify(record))throw Error("Contradictory Cork County table decisions "+reference);
+  seen.set(reference,record);
+ }
+ return {decisions:[...seen.values()],total:table.fields.length,week:table.week,skipped,statusOnly:[...seen.values()].filter(r=>r.decision_date===null).length};
+}
+
 export function parseCorkMapalertsReceived(html,url,cutoff=CORK_MAPALERTS_CUTOFF){
+ const table=corkTableFields(html);
+ if(table)return corkTableReceived(table,url,cutoff);
  const lines=asLines(html);
  const header=lines.findIndex(l=>/^Weekly Planning Alert,\s*\d{1,2}\/\d{1,2}\/20\d{2}$/i.test(l));
  if(header<0||!lines.some(l=>/New and decided planning application updates issued by Cork County Council/i.test(l)))
@@ -119,6 +239,8 @@ export function parseCorkMapalertsReceived(html,url,cutoff=CORK_MAPALERTS_CUTOFF
  * Never synthesize a decision date or grant/refusal from the weekly alert date.
  */
 export function parseCorkMapalertsDecisions(html,url,cutoff=CORK_MAPALERTS_CUTOFF){
+ const table=corkTableFields(html);
+ if(table)return corkTableDecisions(table,url,cutoff);
  const lines=asLines(html);
  const header=lines.findIndex(l=>/^Weekly Planning Alert,\s*\d{1,2}\/\d{1,2}\/20\d{2}$/i.test(l));
  if(header<0||!lines.some(l=>/New and decided planning application updates issued by Cork County Council/i.test(l)))
@@ -155,4 +277,44 @@ export function parseCorkMapalertsDecisions(html,url,cutoff=CORK_MAPALERTS_CUTOF
  }
  return {decisions:[...byRef.values()],total:headings.length,week,skipped,
    statusOnly:[...byRef.values()].filter(row=>row.decision_date===null).length};
+}
+
+/** Shared read-only acquisition for the pilot and scheduled job. Only the
+ * dedicated public index and genuine council item links are admitted. */
+export function trustedCorkMapalertsUrl(value){
+ const u=new URL(value);
+ const index=u.pathname==="/planning";
+ const item=/^\/(?:en\/|ga\/)?alerts\/item$/i.test(u.pathname)&&Boolean(u.searchParams.get("ref"));
+ if(u.protocol!=="https:"||u.hostname!=="mapalerts.corkcoco.ie"||u.port||u.username||u.password||!(index||item))
+  throw Error("Untrusted Cork County MapAlerts URL");
+ return u;
+}
+export async function fetchCorkMapalertsHtml(value,fetcher=fetch){
+ let u=trustedCorkMapalertsUrl(value);
+ for(let redirects=0;redirects<=2;redirects++){
+  const r=await fetcher(u.href,{redirect:"manual",headers:{"User-Agent":"OpenList weekly planning registers research"},signal:AbortSignal.timeout(30000)});
+  if([301,302,303,307,308].includes(r.status)){
+   const location=r.headers.get("location");
+   if(!location||redirects===2)throw Error("Unexpected MapAlerts redirect");
+   const next=trustedCorkMapalertsUrl(new URL(location,u));
+   if(u.pathname==="/planning"?next.pathname!=="/planning":next.searchParams.get("ref")!==u.searchParams.get("ref"))
+    throw Error("MapAlerts redirect changed publication identity");
+   u=next;continue;
+  }
+  if(!r.ok){
+   const error=Error("MapAlerts HTTP "+r.status);
+   if([401,403,429].includes(r.status))error.stopSource=true;
+   throw error;
+  }
+  const html=await r.text();
+  if(html.length<1200||html.length>9_000_000)throw Error("Unusual council document length");
+  return html;
+ }
+ throw Error("Unexpected MapAlerts redirect");
+}
+export async function discoverCorkMapalertsPublications(fetcher=fetch){
+ const html=await fetchCorkMapalertsHtml(CORK_MAPALERTS_INDEX,fetcher);
+ const docs=discoverCorkMapalertWeeks(html,CORK_MAPALERTS_INDEX);
+ if(!docs.length||docs.length>40)throw Error("Unexpected MapAlerts weekly publication count: "+docs.length+" at "+CORK_MAPALERTS_INDEX);
+ return docs;
 }
