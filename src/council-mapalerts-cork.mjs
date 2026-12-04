@@ -182,7 +182,11 @@ export async function fetchCorkMapalertsHtml(value,fetcher=fetch){
     throw Error("MapAlerts redirect changed publication identity");
    u=next;continue;
   }
-  if(!r.ok)throw Error("MapAlerts HTTP "+r.status);
+  if(!r.ok){
+   const error=Error("MapAlerts HTTP "+r.status);
+   if([401,403,429].includes(r.status))error.stopSource=true;
+   throw error;
+  }
   const html=await r.text();
   if(html.length<1200||html.length>9_000_000)throw Error("Unusual council document length");
   return html;
