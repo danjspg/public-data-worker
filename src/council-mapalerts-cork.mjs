@@ -108,10 +108,10 @@ function corkTableFields(html){
   const datePattern="([A-Za-z]{3,9}\\.?\\s+\\d{1,2},?\\s+20\\d{2}|\\d{1,2}/\\d{1,2}/20\\d{2})";
   // Extract the date from the explicitly labelled Received span. The
   // redesigned source may put whitespace or punctuation between label and date.
-  const receivedLabel=/<span\b[^>]*>\s*Received\s*<\/span>/i.exec(date);
+  const receivedLabel=/<span\b[^>]*>\s*Received(?:\s+Date)?\s*<\/span>/i.exec(date);
   const receivedTail=receivedLabel?clean(date.slice(receivedLabel.index+receivedLabel[0].length)):"";
   const receivedRaw=receivedTail.match(new RegExp("^\\s*(?:[:·–—|]|&[a-z]+;|&#(?:x[0-9a-f]+|\\d+);|\\s)*"+datePattern,"i"))?.[1]||
-    datesText.match(new RegExp("\\bReceived\\s*:?\\s*"+datePattern,"i"))?.[1];
+    datesText.match(new RegExp("\\bReceived(?:\\s+Date)?\\s*:?\\s*"+datePattern,"i"))?.[1];
   const registration_date=mapalertsDate(receivedRaw);
   const rawDecisionDate=datesText.match(new RegExp("\\b(?:Decision Date|Decided)\\s*:?\\s*(N/A|"+datePattern.slice(1,-1)+")","i"))?.[1];
   const hasDecisionLabel=/\b(?:Decision Date|Decided)\b/i.test(datesText);
