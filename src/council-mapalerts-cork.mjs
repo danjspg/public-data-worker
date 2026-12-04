@@ -94,7 +94,7 @@ function corkTableFields(html){
  if(candidates.length!==1)throw Error("Cork weekly table missing or ambiguous columns");
  const rows=[...candidates[0][0].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].filter(x=>/<td\b/i.test(x[1]));
  if(rows.length!==expected)throw Error("Cork weekly table count mismatch: declared="+expected+", rows="+rows.length);
- const fields=[];
+ const fields=[],issues=[];
  for(const row of rows){
   const cells=[...row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(x=>x[1]);
   if(cells.length!==3)throw Error("Cork weekly table unexpected column count");
@@ -110,15 +110,22 @@ function corkTableFields(html){
   const rawDecisionDate=datesText.match(new RegExp("\\b(?:Decision Date|Decided)\\s*:?\\s*(N/A|"+datePattern.slice(1,-1)+")","i"))?.[1];
   const hasDecisionLabel=/\b(?:Decision Date|Decided)\b/i.test(datesText);
   const decision_date=mapalertsDate(rawDecisionDate);
-  if(hasDecisionLabel&&!rawDecisionDate)throw Error("Cork weekly table unrecognized explicit decision date");
+  const invalidDecisionDate=hasDecisionLabel&&(!rawDecisionDate||(rawDecisionDate!=="N/A"&&!decision_date));
   const loc=development.match(/<strong\b[^>]*class=["'][^"']*\bma-planning-loc\b[^"']*["'][^>]*>([\s\S]*?)<\/strong>/i);
   const location=loc?clean(loc[1]):"";
   const proposal=loc?clean(development.slice(loc.index+loc[0].length)):"";
-  if(!reference||!status||!registration_date||registration_date>week)
-   throw Error("Cork weekly table missing explicit reference, status or valid received date");
-  fields.push({reference,status,application_type,registration_date,rawDecisionDate,decision_date,location,proposal});
+  if(registration_date&&registration_date>week)throw Error("Cork weekly table missing valid received date: after publication");
+  // Isolate malformed or incomplete individual rows, but report coverage.
+  // A neutral decision can exist without a received date, as in the legacy parser.
+  const issue=!reference?"missing_reference":!status?"missing_status":
+    invalidDecisionDate?"invalid_decision_date":
+    status==="Application Received"&&!registration_date?"missing_received_date":null;
+  if(issue)issues.push({issue,status:status||"(missing)",reference:reference||null});
+  fields.push({reference,status,application_type,registration_date,rawDecisionDate,decision_date,location,proposal,issue});
  }
- return {week,fields};
+ if(issues.filter(x=>x.issue==="missing_reference"||x.issue==="missing_status").length>Math.max(2,Math.floor(rows.length*0.1)))
+  throw Error("Cork weekly table excessive structural row failures: "+JSON.stringify(issues.slice(0,8)));
+ return {week,fields,issues};
 }
 function corkTableReceived(table,url,cutoff){
  const seen=new Map();
@@ -126,7 +133,7 @@ function corkTableReceived(table,url,cutoff){
  for(const row of table.fields){
   const {reference,status,registration_date,location,proposal}=row;
   const type=row.application_type;
-  if(status!=="Application Received"||registration_date<cutoff||row.decision_date||
+  if(row.issue||status!=="Application Received"||!registration_date||registration_date<cutoff||row.decision_date||
      (row.rawDecisionDate&&row.rawDecisionDate!=="N/A")||
      !/^(?:Permission(?: for Retention| Consequent)?|Retention)$/i.test(type)||
      location.length<7||location.length>1000||proposal.length<22||proposal.length>3000||
@@ -139,10 +146,10 @@ function corkTableReceived(table,url,cutoff){
   seen.set(reference,record);
  }
  if(seen.size<3)throw Error("Cork weekly table insufficient verified received records: "+seen.size+" of "+table.fields.length);
- const sourceStatusCounts={};
+ const sourceStatusCounts=Object.create(null);
  for(const row of table.fields)sourceStatusCounts[row.status]=(sourceStatusCounts[row.status]||0)+1;
  return {applications:[...seen.values()],headers:table.fields.length,skipped,week:table.week,sourceStatusCounts,
-  unverifiedReceived:(sourceStatusCounts["Application Received"]||0)-seen.size};
+  unverifiedReceived:(sourceStatusCounts["Application Received"]||0)-seen.size,sourceRowIssues:table.issues};
 }
 function corkTableDecisions(table,url,cutoff){
  if(table.week<cutoff)throw Error("Cork decision week outside recovery window");
@@ -152,8 +159,8 @@ function corkTableDecisions(table,url,cutoff){
   const {reference,status,registration_date,decision_date,rawDecisionDate}=row;
   const neutral=status==="Decision Made";
   const explicit=/^(?:Granted(?: \(Conditional\))?|Refused)$/.test(status);
-  if(!(neutral||explicit)||(!decision_date&&(!neutral||(rawDecisionDate&&rawDecisionDate!=="N/A")))||
-     (decision_date&&(decision_date>table.week||decision_date<registration_date))){
+  if(row.issue||!(neutral||explicit)||(!decision_date&&(!neutral||(rawDecisionDate&&rawDecisionDate!=="N/A")))||
+     (decision_date&&(decision_date>table.week||(registration_date&&decision_date<registration_date)))){
    skipped++;continue;
   }
   const record={reference,registration_date,decision_date:decision_date||null,decision_text:status,source_url:url,observed_week:table.week};
