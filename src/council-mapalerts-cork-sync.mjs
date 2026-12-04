@@ -2,7 +2,7 @@
 // No Agile API usage and no production database credentials.
 import pg from "pg";
 import {createHash} from "node:crypto";
-import {discoverCorkMapalertsPublications,fetchCorkMapalertsHtml,parseCorkMapalertsReceived,parseCorkMapalertsDecisions,corkMapalertsReceivedFingerprint} from "./council-mapalerts-cork.mjs";
+import {discoverCorkMapalertsPublications,fetchCorkMapalertsHtml,decodeCouncilHtml,parseCorkMapalertsReceived,parseCorkMapalertsDecisions,corkMapalertsReceivedFingerprint} from "./council-mapalerts-cork.mjs";
 const {Client}=pg;
 const JOB="council_weekly_received",DRY=process.argv.includes("--dry-run");
 const DOC_LIMIT=Math.max(1,Math.min(8,Number(process.env.CORK_MAPALERTS_DOCUMENT_LIMIT||6)));
@@ -27,8 +27,25 @@ if(DRY){
  const preview=[];
  for(const d of docs.slice(0,3)){
   const html=await official(d.url),sha=createHash("sha256").update(html).digest("hex");
-  const result=parseCorkMapalertsReceived(html,d.url);
-  const decisions=parseCorkMapalertsDecisions(html,d.url);
+  let result,decisions;
+  try{
+   result=parseCorkMapalertsReceived(html,d.url);
+   decisions=parseCorkMapalertsDecisions(html,d.url);
+  }catch(error){
+   // Read-only structural diagnostic; never log applicant names or proposals.
+   const clean=value=>decodeCouncilHtml(value.replace(/<[^>]*>/g," ")).replace(/\s+/g," ").trim();
+   const tables=[...html.matchAll(/<table\b[^>]*>[\s\S]*?<\/table>/gi)].slice(0,4).map(m=>{
+    const heads=[...m[0].matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/gi)].slice(0,20).map(x=>clean(x[1]).slice(0,90));
+    const rows=[...m[0].matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].filter(x=>/<td\b/i.test(x[1]));
+    const samples=rows.slice(0,3).map(row=>[...row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(x=>{
+     const v=clean(x[1]);
+     return /^(?:\d{2}\/\d{4,6}|\d{1,2}\/\d{1,2}\/20\d{2}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+20\d{2}|N\/A|Permission(?: for Retention| Consequent)?|Retention|Application Received|Decision Made|Granted(?: \(Conditional\))?|Refused|Invalid Application|Further Information(?: Received)?)$/i.test(v)?v:"[text "+v.length+"]";
+    }));
+    return {heads,rowCount:rows.length,samples};
+   });
+   console.log(JSON.stringify({diagnostic:"Cork detail format",week:d.week_ending,url:d.url,htmlLength:html.length,headings:[...html.matchAll(/<h[12]\b[^>]*>([\s\S]*?)<\/h[12]>/gi)].slice(0,8).map(x=>clean(x[1]).slice(0,140)),tables,containsLegacyMarker:html.includes("New and decided planning application updates issued by Cork County Council"),fileNumberLabels:(html.match(/File Number/gi)||[]).length,scriptTypes:[...html.matchAll(/<script\b[^>]*type=["']([^"']+)["']/gi)].map(x=>x[1])}));
+   throw error;
+  }
   if(result.week!==d.week_ending||decisions.week!==d.week_ending||decisions.total<result.headers||decisions.total>500)
    throw Error("Cork weekly dry-run publication identity/count mismatch");
   preview.push({week:d.week_ending,sha256:sha,headers:result.headers,newApplications:result.applications.length,
