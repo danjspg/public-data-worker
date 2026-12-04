@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 // Cork County Council's public MapAlerts weekly lists; independent of Agile API.
 // Strict new-application parser: grant/refusal/Decision Made is never a new record.
-export const CORK_MAPALERTS_INDEX="https://mapalerts.corkcoco.ie/en/alerts?view=form";
+export const CORK_MAPALERTS_INDEX="https://mapalerts.corkcoco.ie/planning";
 export const CORK_MAPALERTS_CUTOFF="2026-08-01";
 const MONTHS={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
 const ENTITIES={amp:"&",quot:'"',apos:"'",nbsp:" ",lt:"<",gt:">",ndash:"–",mdash:"—",rsquo:"’",ldquo:"“",rdquo:"”",euro:"€"};
@@ -36,10 +36,13 @@ export function discoverCorkMapalertWeeks(html,base=CORK_MAPALERTS_INDEX){
   if(!m)continue;
   const week_ending=mapalertsDate(m[1]);
   if(!week_ending||week_ending<CORK_MAPALERTS_CUTOFF)continue;
-  const url=new URL(decodeCouncilHtml(href),base);
+  let url;
+  try{url=new URL(decodeCouncilHtml(href),base);}catch{continue;}
   if(url.protocol!=="https:"||url.hostname!=="mapalerts.corkcoco.ie"||
-     !/^\/(?:en\/|ga\/)?alerts\/item$/i.test(url.pathname)||!url.searchParams.has("ref"))continue;
-  urls.set(url.searchParams.get("ref"),{url:url.href,week_ending,authority:"CORKCOCO",type:"html"});
+     !/^\/(?:en\/|ga\/)?alerts\/item$/i.test(url.pathname)||!url.searchParams.get("ref")||url.username||url.password||url.port)continue;
+  const ref=url.searchParams.get("ref");
+  if(urls.has(ref)&&urls.get(ref).week_ending!==week_ending)throw Error("Conflicting Cork publication dates for one reference");
+  urls.set(ref,{url:url.href,week_ending,authority:"CORKCOCO",type:"html"});
  }
  return [...urls.values()].sort((a,b)=>b.week_ending.localeCompare(a.week_ending));
 }
@@ -155,4 +158,40 @@ export function parseCorkMapalertsDecisions(html,url,cutoff=CORK_MAPALERTS_CUTOF
  }
  return {decisions:[...byRef.values()],total:headings.length,week,skipped,
    statusOnly:[...byRef.values()].filter(row=>row.decision_date===null).length};
+}
+
+/** Shared read-only acquisition for the pilot and scheduled job. Only the
+ * dedicated public index and genuine council item links are admitted. */
+export function trustedCorkMapalertsUrl(value){
+ const u=new URL(value);
+ const index=u.pathname==="/planning";
+ const item=/^\/(?:en\/|ga\/)?alerts\/item$/i.test(u.pathname)&&Boolean(u.searchParams.get("ref"));
+ if(u.protocol!=="https:"||u.hostname!=="mapalerts.corkcoco.ie"||u.port||u.username||u.password||!(index||item))
+  throw Error("Untrusted Cork County MapAlerts URL");
+ return u;
+}
+export async function fetchCorkMapalertsHtml(value,fetcher=fetch){
+ let u=trustedCorkMapalertsUrl(value);
+ for(let redirects=0;redirects<=2;redirects++){
+  const r=await fetcher(u.href,{redirect:"manual",headers:{"User-Agent":"OpenList weekly planning registers research"},signal:AbortSignal.timeout(30000)});
+  if([301,302,303,307,308].includes(r.status)){
+   const location=r.headers.get("location");
+   if(!location||redirects===2)throw Error("Unexpected MapAlerts redirect");
+   const next=trustedCorkMapalertsUrl(new URL(location,u));
+   if(u.pathname==="/planning"?next.pathname!=="/planning":next.searchParams.get("ref")!==u.searchParams.get("ref"))
+    throw Error("MapAlerts redirect changed publication identity");
+   u=next;continue;
+  }
+  if(!r.ok)throw Error("MapAlerts HTTP "+r.status);
+  const html=await r.text();
+  if(html.length<1200||html.length>9_000_000)throw Error("Unusual council document length");
+  return html;
+ }
+ throw Error("Unexpected MapAlerts redirect");
+}
+export async function discoverCorkMapalertsPublications(fetcher=fetch){
+ const html=await fetchCorkMapalertsHtml(CORK_MAPALERTS_INDEX,fetcher);
+ const docs=discoverCorkMapalertWeeks(html,CORK_MAPALERTS_INDEX);
+ if(!docs.length||docs.length>40)throw Error("Unexpected MapAlerts weekly publication count: "+docs.length+" at "+CORK_MAPALERTS_INDEX);
+ return docs;
 }
