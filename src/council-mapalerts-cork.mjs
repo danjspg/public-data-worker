@@ -145,7 +145,11 @@ function corkTableReceived(table,url,cutoff){
   if(previous&&JSON.stringify(previous)!==JSON.stringify(record))throw Error("Conflicting Cork table registrations "+reference);
   seen.set(reference,record);
  }
- if(seen.size<3)throw Error("Cork weekly table insufficient verified received records: "+seen.size+" of "+table.fields.length);
+ if(seen.size<3){
+  const candidates=table.fields.filter(r=>r.status==="Application Received");
+  const diagnostics=candidates.slice(0,4).map(r=>({reference:r.reference,issue:r.issue,type:r.application_type,received:r.registration_date,decisionDate:r.rawDecisionDate,locationLength:r.location.length,proposalLength:r.proposal.length,hasExcludedText:/\b(?:Applicant\s*:|view on cork county council planning system|cookie preferences)\b/i.test(r.proposal)}));
+  throw Error("Cork weekly table insufficient verified received records: "+seen.size+" of "+table.fields.length+"; candidates="+candidates.length+"; diagnostic="+JSON.stringify(diagnostics));
+ }
  const sourceStatusCounts=Object.create(null);
  for(const row of table.fields)sourceStatusCounts[row.status]=(sourceStatusCounts[row.status]||0)+1;
  return {applications:[...seen.values()],headers:table.fields.length,skipped,week:table.week,sourceStatusCounts,
