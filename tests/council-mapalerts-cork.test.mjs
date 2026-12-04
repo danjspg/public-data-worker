@@ -142,3 +142,42 @@ test("403 and 429 stop source acquisition without retrying",async()=>{
   assert.equal(calls,1);
  }
 });
+
+const tableRow=(ref,status,type="Permission",received="Nov 14, 2026",decision="",location="Test development site, County Cork",proposal="Construction of a dwelling and ancillary site works.")=>
+ '<tr><td><div class="ma-cell-icon"><div><a href="https://example.invalid/record">'+ref+'<span class="uk-hidden-visually">View planning application</span></a><div class="ma-planning-status"><span class="ma-tag">'+type+'</span><span class="ma-small">'+status+'</span></div></div></div></td>'+
+ '<td><span><span class="ma-muted ma-small ma-block">Received</span>'+received+'</span>'+decision+'</td>'+
+ '<td><strong class="ma-planning-loc">'+location+'</strong> '+proposal+'</td></tr>';
+const tableDoc=(rows,declared=rows.length,week="30/11/2026")=>'<h1>Weekly Planning Alert</h1><p>'+week+'</p><h2>Applications this week ('+declared+')</h2><table><thead><tr><th>Application</th><th>Date</th><th>Location and development</th></tr></thead><tbody>'+rows.join("")+'</tbody></table>';
+const receivedRows=[
+ tableRow("26/2954","Application Received"),tableRow("26/2955","Application Received","Retention"),tableRow("26/2956","Application Received","Permission for Retention")
+];
+test("redesigned Cork table separates received, decisions, further information and invalid applications",()=>{
+ const html=tableDoc([...receivedRows,tableRow("26/2512","Decision Made"),tableRow("25/6845","New Further Information Received"),tableRow("26/2624","Invalid Application","")]);
+ const result=parseCorkMapalertsReceived(html,url);
+ assert.equal(result.week,"2026-11-30");
+ assert.equal(result.headers,6);
+ assert.deepEqual(result.applications.map(x=>x.reference),["26/2954","26/2955","26/2956"]);
+ assert.deepEqual(result.applications.map(x=>x.application_type),["Permission","Retention","Permission for Retention"]);
+ assert.equal(result.applications[0].registration_date,"2026-11-14");
+ assert.equal(result.applications[0].proposal,"Construction of a dwelling and ancillary site works.");
+ const decisions=parseCorkMapalertsDecisions(html,url);
+ assert.deepEqual(decisions.decisions.map(x=>[x.reference,x.decision_text,x.decision_date]),[["26/2512","Decision Made",null]]);
+ assert.equal(decisions.statusOnly,1);
+});
+test("redesigned table never turns proposal text or unlabeled dates into a decision",()=>{
+ const html=tableDoc([...receivedRows,tableRow("26/2512","Decision Made","Permission","Nov 14, 2026","","Test development site, County Cork","Permission granted by previous application"),tableRow("26/2513","Granted","Permission"),tableRow("26/2514","Refused","Permission","Nov 14, 2026","<span>Decided 20/11/2026</span>")]);
+ const decisions=parseCorkMapalertsDecisions(html,url);
+ assert.deepEqual(decisions.decisions.map(x=>[x.reference,x.decision_text,x.decision_date]),[["26/2512","Decision Made",null],["26/2514","Refused","2026-11-20"]]);
+});
+test("redesigned table rejects an incorrect declared count, ambiguous date or missing column",()=>{
+ const rows=[...receivedRows,tableRow("26/2512","Decision Made"),tableRow("26/2624","Invalid Application","")];
+ assert.throws(()=>parseCorkMapalertsReceived(tableDoc(rows,6),url),/count mismatch/);
+ assert.throws(()=>parseCorkMapalertsReceived(tableDoc(rows,5,"30/11/2026 and 23/11/2026"),url),/publication date ambiguous/);
+ assert.throws(()=>parseCorkMapalertsReceived(tableDoc(rows).replace("Location and development","Other"),url),/ambiguous columns/);
+});
+test("redesigned table skips unknown application types and never accepts later received dates",()=>{
+ const rows=[...receivedRows,tableRow("26/2957","Application Received",""),tableRow("26/2512","Decision Made"),tableRow("26/2958","Application Received","Permission","Dec 01, 2026")];
+ assert.throws(()=>parseCorkMapalertsReceived(tableDoc(rows),url),/valid received date/);
+ const result=parseCorkMapalertsReceived(tableDoc(rows.slice(0,-1)),url);
+ assert.equal(result.applications.length,3);
+});
