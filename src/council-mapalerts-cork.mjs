@@ -106,7 +106,13 @@ function corkTableFields(html){
   const application_type=corkTableSpan(statusBlock,"ma-tag");
   const datesText=clean(date);
   const datePattern="([A-Za-z]{3,9}\\.?\\s+\\d{1,2},?\\s+20\\d{2}|\\d{1,2}/\\d{1,2}/20\\d{2})";
-  const registration_date=mapalertsDate(datesText.match(new RegExp("\\bReceived\\s*:?\\s*"+datePattern,"i"))?.[1]);
+  // Extract the date from the explicitly labelled Received span. The
+  // redesigned source may put whitespace or punctuation between label and date.
+  const receivedLabel=/<span\b[^>]*>\s*Received\s*<\/span>/i.exec(date);
+  const receivedTail=receivedLabel?clean(date.slice(receivedLabel.index+receivedLabel[0].length)):"";
+  const receivedRaw=receivedTail.match(new RegExp("^\\s*(?:[:·–—|]|&[a-z]+;|&#(?:x[0-9a-f]+|\\d+);|\\s)*"+datePattern,"i"))?.[1]||
+    datesText.match(new RegExp("\\bReceived\\s*:?\\s*"+datePattern,"i"))?.[1];
+  const registration_date=mapalertsDate(receivedRaw);
   const rawDecisionDate=datesText.match(new RegExp("\\b(?:Decision Date|Decided)\\s*:?\\s*(N/A|"+datePattern.slice(1,-1)+")","i"))?.[1];
   const hasDecisionLabel=/\b(?:Decision Date|Decided)\b/i.test(datesText);
   const decision_date=mapalertsDate(rawDecisionDate);
@@ -121,7 +127,7 @@ function corkTableFields(html){
     invalidDecisionDate?"invalid_decision_date":
     status==="Application Received"&&!registration_date?"missing_received_date":null;
   if(issue)issues.push({issue,status:status||"(missing)",reference:reference||null});
-  fields.push({reference,status,application_type,registration_date,rawDecisionDate,decision_date,location,proposal,issue});
+  fields.push({reference,status,application_type,registration_date,rawDecisionDate,decision_date,location,proposal,issue,dateDiagnostic:!registration_date?datesText.slice(0,100):undefined});
  }
  if(issues.filter(x=>x.issue==="missing_reference"||x.issue==="missing_status").length>Math.max(2,Math.floor(rows.length*0.1)))
   throw Error("Cork weekly table excessive structural row failures: "+JSON.stringify(issues.slice(0,8)));
@@ -147,7 +153,7 @@ function corkTableReceived(table,url,cutoff){
  }
  if(seen.size<3){
   const candidates=table.fields.filter(r=>r.status==="Application Received");
-  const diagnostics=candidates.slice(0,4).map(r=>({reference:r.reference,issue:r.issue,type:r.application_type,received:r.registration_date,decisionDate:r.rawDecisionDate,locationLength:r.location.length,proposalLength:r.proposal.length,hasExcludedText:/\b(?:Applicant\s*:|view on cork county council planning system|cookie preferences)\b/i.test(r.proposal)}));
+  const diagnostics=candidates.slice(0,4).map(r=>({reference:r.reference,issue:r.issue,type:r.application_type,received:r.registration_date,dateDiagnostic:r.dateDiagnostic,decisionDate:r.rawDecisionDate,locationLength:r.location.length,proposalLength:r.proposal.length,hasExcludedText:/\b(?:Applicant\s*:|view on cork county council planning system|cookie preferences)\b/i.test(r.proposal)}));
   throw Error("Cork weekly table insufficient verified received records: "+seen.size+" of "+table.fields.length+"; candidates="+candidates.length+"; diagnostic="+JSON.stringify(diagnostics));
  }
  const sourceStatusCounts=Object.create(null);
