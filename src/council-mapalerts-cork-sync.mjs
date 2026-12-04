@@ -41,13 +41,21 @@ if(DRY){
      const v=clean(x[1]);
      return /^(?:\d{2}\/\d{4,6}|\d{1,2}\/\d{1,2}\/20\d{2}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+20\d{2}|N\/A|Permission(?: for Retention| Consequent)?|Retention|Application Received|Decision Made|Granted(?: \(Conditional\))?|Refused|Invalid Application|Further Information(?: Received)?)$/i.test(v)?v:"[text "+v.length+"]";
     }));
-    const structure=rows.slice(0,4).map(row=>[...row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(cell=>{
+    const byStatus=new Map();
+    for(const row of rows){
+     const first=[...row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)][0]?.[1]||"";
+     const status=clean(first.match(/<span\b[^>]*class=["'][^"']*\bma-small\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1]||"");
+     if(!byStatus.has(status))byStatus.set(status,{row,count:0});
+     byStatus.get(status).count++;
+    }
+    const structure=[...byStatus.values()].slice(0,12).map(({row})=>[...row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(cell=>{
      const pieces=[...cell[1].matchAll(/<[^>]+>|[^<]+/g)].slice(0,100).map(part=>{
       const raw=part[0];
       if(raw.startsWith("<")){
        const tag=raw.match(/^<\/?([a-z0-9-]+)/i)?.[1];
        const cls=raw.match(/\bclass=["']([^"']+)["']/i)?.[1];
-       return tag?(raw.startsWith("</")?"/":"")+tag+(cls?"."+cls.replace(/[^a-z0-9 _-]/gi,"").slice(0,120):""):"";
+       const attrs=[...raw.matchAll(/\b(?:title|alt|aria-label|data-[a-z-]+)=["']([^"']*)["']/gi)].map(x=>{const val=clean(x[1]);return x[0].split("=")[0]+":"+(/^(?:Permission(?: for Retention| Consequent)?|Retention|Application Received|Decision Made|Granted(?: \(Conditional\))?|Refused|Invalid Application|Further Information(?: Received)?|Received|Decided|Planning Alert|N\/A)$/i.test(val)?val:"[text "+val.length+"]");});
+       return tag?(raw.startsWith("</")?"/":"")+tag+(cls?"."+cls.replace(/[^a-z0-9 _-]/gi,"").slice(0,120):"")+(attrs.length?" "+attrs.join(","):""):"";
       }
       const t=clean(raw);
       if(!t)return "";
@@ -56,7 +64,7 @@ if(DRY){
      }).filter(Boolean);
      return pieces;
     }));
-    return {heads,rowCount:rows.length,samples,structure};
+    return {heads,rowCount:rows.length,samples,statusCounts:[...byStatus].map(([status,v])=>[status,v.count]),structure};
    });
    console.log(JSON.stringify({diagnostic:"Cork detail format",week:d.week_ending,url:d.url,htmlLength:html.length,headings:[...html.matchAll(/<h[12]\b[^>]*>([\s\S]*?)<\/h[12]>/gi)].slice(0,8).map(x=>clean(x[1]).slice(0,140)),tables,headerContext:[...html.matchAll(/<h1\b[^>]*>[\s\S]*?<\/h1>/gi)].slice(0,1).map(x=>{const region=html.slice(x.index,x.index+2200);return [...region.matchAll(/\b(?:\d{1,2}\/\d{1,2}\/20\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\s+20\d{2}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+20\d{2})\b/g)].map(y=>y[0]);}),containsLegacyMarker:html.includes("New and decided planning application updates issued by Cork County Council"),fileNumberLabels:(html.match(/File Number/gi)||[]).length,scriptTypes:[...html.matchAll(/<script\b[^>]*type=["']([^"']+)["']/gi)].map(x=>x[1])}));
    throw error;
