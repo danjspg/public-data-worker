@@ -181,3 +181,12 @@ test("redesigned table skips unknown application types and never accepts later r
  const result=parseCorkMapalertsReceived(tableDoc(rows.slice(0,-1)),url);
  assert.equal(result.applications.length,3);
 });
+
+test("redesigned Cork table accepts the live Received Date label",()=>{
+ const rows=[...receivedRows,tableRow("26/2512","Decision Made"),tableRow("26/2624","Invalid Application","")].map(row=>row.replace(">Received</span>",">Received Date</span>"));
+ const html=tableDoc(rows);
+ const result=parseCorkMapalertsReceived(html,url);
+ assert.equal(result.applications.length,3);
+ assert.equal(result.applications[0].registration_date,"2026-11-14");
+ assert.equal(parseCorkMapalertsDecisions(html,url).decisions[0].registration_date,"2026-11-14");
+});
