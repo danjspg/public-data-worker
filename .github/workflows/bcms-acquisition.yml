@@ -41,6 +41,7 @@ jobs:
           BCMS_APPEND_PAGES: "5"
           BCMS_AUDIT_PAGES: "10"
           BCMS_RECENT_PAGES: "10"
+          BCMS_VERIFY_RECENT: ${{ github.event_name == 'push' && '1' || '0' }}
         run: |
           if [[ "${{ github.event_name }}" == "schedule" && "$(date -u +%u)" != "1" ]]; then
             export BCMS_RUN_MODE=recent
