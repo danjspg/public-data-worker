@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import pg from 'pg';
-import { recentSourceSql } from './bcms-recent-window.mjs';
+import { recentPageParams, recentPageResult } from './bcms-recent-window.mjs';
 
 const { Client } = pg;
 const connectionString = process.env.WORKER_DATABASE_URL;
@@ -34,7 +34,11 @@ async function fetchJson(url, timeoutMs = 30000) {
   for (let attempt = 1; attempt <= 4; attempt += 1) {
     try {
       const response = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(timeoutMs) });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) {
+        const error = await response.json().catch(()=>null);
+        const detail = typeof error?.error?.message === 'string' ? error.error.message.slice(0,250) : '';
+        throw new Error(`HTTP ${response.status}${detail ? ': '+detail : ''}`);
+      }
       const json = await response.json();
       if (json?.success === false || json?.error) throw new Error(json?.error?.message || 'source returned unsuccessful response');
       return json;
@@ -51,19 +55,24 @@ async function metadata() {
   return { sourceFreshnessAt: resource?.last_modified || payload.result?.metadata_modified || null };
 }
 async function sourcePage(mode, cursor, sourceFreshnessAt) {
-  const url = new URL(mode === 'audit' ? DATASTORE_URL : DATASTORE_SQL_URL);
+  const url = new URL(mode === 'audit' || mode === 'recent' ? DATASTORE_URL : DATASTORE_SQL_URL);
   if (mode === 'audit') {
     url.searchParams.set('resource_id', RESOURCE_ID);
     url.searchParams.set('limit', String(LIMIT));
     url.searchParams.set('offset', String(Math.max(0, Number(cursor) || 0)));
     url.searchParams.set('sort', '_id asc');
   } else if (mode === 'recent') {
-    url.searchParams.set('sql', recentSourceSql(RESOURCE_ID, cursor, LIMIT, sourceFreshnessAt));
+    const { params } = recentPageParams(cursor, LIMIT, RESOURCE_ID);
+    for (const [key,value] of Object.entries(params)) url.searchParams.set(key, value);
   } else {
     const highWater = Math.max(0, Number(cursor) || 0);
     url.searchParams.set('sql', `SELECT * FROM "${RESOURCE_ID}" WHERE "_id" > ${highWater} ORDER BY "_id" ASC LIMIT ${LIMIT}`);
   }
   const payload = await fetchJson(url);
+  if (mode === 'recent') {
+    const page = recentPageResult(payload.result?.records || [], cursor, LIMIT, sourceFreshnessAt);
+    return {rows:page.rows.map(row=>({...row,_openlist_content_hash:contentHash(row)})),endCursor:page.endCursor,sourceFreshnessAt};
+  }
   const rows = (payload.result?.records || []).map((row) => ({ ...row, _openlist_content_hash: contentHash(row) }));
   const next = mode === 'audit'
     ? Number(cursor || 0) + rows.length
@@ -109,7 +118,7 @@ async function runMode(client, mode, pageCount, sourceFreshnessAt) {
       pages += 1;
       rowCount += page.rows.length;
       cursor = page.endCursor;
-      if (page.rows.length === 0 || cursor === startCursor || ((mode === 'audit' || mode === 'recent') && cursor === '0')) break;
+      if ((mode !== 'recent' && page.rows.length === 0) || cursor === startCursor || ((mode === 'audit' || mode === 'recent') && cursor === '0')) break;
     }
     await setJob(client, jobKey, { cursor, source_freshness_at: sourceFreshnessAt }, 'ready', null, true);
     return { mode, pages, rows: rowCount, cursor, skippedUnchangedSource: false };
@@ -123,11 +132,14 @@ const client = new Client({ connectionString, ssl: { rejectUnauthorized: false }
 await client.connect();
 try {
   const { sourceFreshnessAt } = await metadata();
-  const recent = await runMode(client, 'recent', RECENT_PAGES, sourceFreshnessAt);
   const recentOnly = process.env.BCMS_RUN_MODE === 'recent';
+  let recent=null,recentError=null;
+  try { recent=await runMode(client, 'recent', RECENT_PAGES, sourceFreshnessAt); }
+  catch (error) { recentError=error; if (recentOnly) throw error; console.warn('Recent BCMS acquisition failed; continuing established append and audit modes.'); }
   const append = recentOnly ? null : await runMode(client, 'append', APPEND_PAGES, sourceFreshnessAt);
   const audit = recentOnly ? null : await runMode(client, 'audit', AUDIT_PAGES, sourceFreshnessAt);
   console.log(JSON.stringify({ sourceFreshnessAt, recent, append, audit }, null, 2));
+  if (recentError) throw recentError;
 } finally {
   await client.end().catch(() => {});
 }
