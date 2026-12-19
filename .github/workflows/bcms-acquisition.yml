@@ -6,10 +6,11 @@ on:
     paths:
       - ".github/workflows/bcms-acquisition.yml"
       - "src/bcms-acquisition.mjs"
+      - "src/bcms-recent-window.mjs"
       - "package.json"
   schedule:
     # NBCO publishes on Sunday; stage the weekly BCMS delta before OpenList's 03:20 UTC production maintenance window.
-    - cron: "15 1 * * 1"
+    - cron: "15 1 * * *"
   workflow_dispatch:
 
 permissions:
@@ -39,4 +40,9 @@ jobs:
           BCMS_SOURCE_PAGE_LIMIT: "250"
           BCMS_APPEND_PAGES: "5"
           BCMS_AUDIT_PAGES: "10"
-        run: npm run work:bcms
+          BCMS_RECENT_PAGES: "10"
+        run: |
+          if [[ "${{ github.event_name }}" == "schedule" && "$(date -u +%u)" != "1" ]]; then
+            export BCMS_RUN_MODE=recent
+          fi
+          npm run work:bcms

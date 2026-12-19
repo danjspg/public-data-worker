@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import pg from 'pg';
+import { recentSourceSql } from './bcms-recent-window.mjs';
 
 const { Client } = pg;
 const connectionString = process.env.WORKER_DATABASE_URL;
@@ -12,6 +13,7 @@ const METADATA_URL = 'https://data.nbco.gov.ie/api/3/action/package_show?id=bcnc
 const USER_AGENT = 'Public records data worker';
 const LIMIT = Math.max(1, Math.min(Number(process.env.BCMS_SOURCE_PAGE_LIMIT || 250), 1000));
 const APPEND_PAGES = Math.max(1, Math.min(Number(process.env.BCMS_APPEND_PAGES || 5), 25));
+const RECENT_PAGES = Math.max(1, Math.min(Number(process.env.BCMS_RECENT_PAGES || 10), 25));
 const AUDIT_PAGES = Math.max(1, Math.min(Number(process.env.BCMS_AUDIT_PAGES || 10), 25));
 
 function canonical(value) {
@@ -55,6 +57,8 @@ async function sourcePage(mode, cursor, sourceFreshnessAt) {
     url.searchParams.set('limit', String(LIMIT));
     url.searchParams.set('offset', String(Math.max(0, Number(cursor) || 0)));
     url.searchParams.set('sort', '_id asc');
+  } else if (mode === 'recent') {
+    url.searchParams.set('sql', recentSourceSql(RESOURCE_ID, cursor, LIMIT, sourceFreshnessAt));
   } else {
     const highWater = Math.max(0, Number(cursor) || 0);
     url.searchParams.set('sql', `SELECT * FROM "${RESOURCE_ID}" WHERE "_id" > ${highWater} ORDER BY "_id" ASC LIMIT ${LIMIT}`);
@@ -65,7 +69,7 @@ async function sourcePage(mode, cursor, sourceFreshnessAt) {
     ? Number(cursor || 0) + rows.length
     : Math.max(Number(cursor || 0), ...rows.map((row) => Number(row._id) || 0));
   const total = Number(payload.result?.total || 0);
-  return { rows, endCursor: mode === 'audit' && next >= total ? '0' : String(next), sourceFreshnessAt };
+  return { rows, endCursor: (mode === 'audit' && next >= total) || (mode === 'recent' && rows.length < LIMIT) ? '0' : String(next), sourceFreshnessAt };
 }
 async function setJob(client, jobKey, cursor, status, error = null, completed = false) {
   await client.query(`
@@ -78,14 +82,16 @@ async function setJob(client, jobKey, cursor, status, error = null, completed = 
 }
 async function runMode(client, mode, pageCount, sourceFreshnessAt) {
   const jobKey = `bcms-acquisition-${mode}`;
-  const state = await client.query('select cursor from worker_jobs where job_key=$1', [jobKey]);
+  const state = await client.query('select cursor,last_status from worker_jobs where job_key=$1', [jobKey]);
   let cursor = String(state.rows[0]?.cursor?.cursor ?? '0');
   const previousFreshness = state.rows[0]?.cursor?.source_freshness_at || null;
-  if (mode === 'audit' && cursor === '0' && sameTimestamp(sourceFreshnessAt, previousFreshness)) {
+  if (mode === 'recent' && !sourceFreshnessAt) throw new Error('BCMS metadata did not report source freshness');
+  if (mode === 'recent' && !sameTimestamp(sourceFreshnessAt, previousFreshness)) cursor = '0';
+  if ((mode === 'audit' || mode === 'recent') && cursor === '0' && sameTimestamp(sourceFreshnessAt, previousFreshness) && ['ready','idle'].includes(state.rows[0]?.last_status)) {
     await setJob(client, jobKey, { cursor, source_freshness_at: sourceFreshnessAt }, 'idle', null, true);
     return { mode, pages: 0, rows: 0, cursor, skippedUnchangedSource: true };
   }
-  await setJob(client, jobKey, { cursor, source_freshness_at: previousFreshness }, 'running');
+  await setJob(client, jobKey, { cursor, source_freshness_at: mode === 'recent' ? sourceFreshnessAt : previousFreshness }, 'running');
   let pages = 0, rowCount = 0;
   try {
     for (let index = 0; index < pageCount; index += 1) {
@@ -103,12 +109,12 @@ async function runMode(client, mode, pageCount, sourceFreshnessAt) {
       pages += 1;
       rowCount += page.rows.length;
       cursor = page.endCursor;
-      if (page.rows.length === 0 || cursor === startCursor || (mode === 'audit' && cursor === '0')) break;
+      if (page.rows.length === 0 || cursor === startCursor || ((mode === 'audit' || mode === 'recent') && cursor === '0')) break;
     }
     await setJob(client, jobKey, { cursor, source_freshness_at: sourceFreshnessAt }, 'ready', null, true);
     return { mode, pages, rows: rowCount, cursor, skippedUnchangedSource: false };
   } catch (error) {
-    await setJob(client, jobKey, { cursor, source_freshness_at: previousFreshness }, 'failed', String(error).slice(0,500), true).catch(() => {});
+    await setJob(client, jobKey, { cursor, source_freshness_at: mode === 'recent' ? sourceFreshnessAt : previousFreshness }, 'failed', String(error).slice(0,500), true).catch(() => {});
     throw error;
   }
 }
@@ -117,9 +123,11 @@ const client = new Client({ connectionString, ssl: { rejectUnauthorized: false }
 await client.connect();
 try {
   const { sourceFreshnessAt } = await metadata();
-  const append = await runMode(client, 'append', APPEND_PAGES, sourceFreshnessAt);
-  const audit = await runMode(client, 'audit', AUDIT_PAGES, sourceFreshnessAt);
-  console.log(JSON.stringify({ sourceFreshnessAt, append, audit }, null, 2));
+  const recent = await runMode(client, 'recent', RECENT_PAGES, sourceFreshnessAt);
+  const recentOnly = process.env.BCMS_RUN_MODE === 'recent';
+  const append = recentOnly ? null : await runMode(client, 'append', APPEND_PAGES, sourceFreshnessAt);
+  const audit = recentOnly ? null : await runMode(client, 'audit', AUDIT_PAGES, sourceFreshnessAt);
+  console.log(JSON.stringify({ sourceFreshnessAt, recent, append, audit }, null, 2));
 } finally {
   await client.end().catch(() => {});
 }
