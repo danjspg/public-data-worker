@@ -71,7 +71,7 @@ async function sourcePage(mode, cursor, sourceFreshnessAt) {
   const payload = await fetchJson(url);
   if (mode === 'recent') {
     const page = recentPageResult(payload.result?.records || [], cursor, LIMIT, sourceFreshnessAt);
-    return {rows:page.rows.map(row=>({...row,_openlist_content_hash:contentHash(row)})),endCursor:page.endCursor,sourceFreshnessAt};
+    return {rows:page.rows.map(row=>({...row,_openlist_content_hash:contentHash(row)})),endCursor:page.endCursor,sourceFreshnessAt,diagnostics:page.diagnostics};
   }
   const rows = (payload.result?.records || []).map((row) => ({ ...row, _openlist_content_hash: contentHash(row) }));
   const next = mode === 'audit'
@@ -96,16 +96,19 @@ async function runMode(client, mode, pageCount, sourceFreshnessAt) {
   const previousFreshness = state.rows[0]?.cursor?.source_freshness_at || null;
   if (mode === 'recent' && !sourceFreshnessAt) throw new Error('BCMS metadata did not report source freshness');
   if (mode === 'recent' && !sameTimestamp(sourceFreshnessAt, previousFreshness)) cursor = '0';
-  if ((mode === 'audit' || mode === 'recent') && cursor === '0' && sameTimestamp(sourceFreshnessAt, previousFreshness) && ['ready','idle'].includes(state.rows[0]?.last_status)) {
+  const forceRecent = mode === 'recent' && process.env.BCMS_VERIFY_RECENT === '1';
+  if (!forceRecent && (mode === 'audit' || mode === 'recent') && cursor === '0' && sameTimestamp(sourceFreshnessAt, previousFreshness) && ['ready','idle'].includes(state.rows[0]?.last_status)) {
     await setJob(client, jobKey, { cursor, source_freshness_at: sourceFreshnessAt }, 'idle', null, true);
     return { mode, pages: 0, rows: 0, cursor, skippedUnchangedSource: true };
   }
   await setJob(client, jobKey, { cursor, source_freshness_at: mode === 'recent' ? sourceFreshnessAt : previousFreshness }, 'running');
   let pages = 0, rowCount = 0;
+  const diagnostics=[];
   try {
     for (let index = 0; index < pageCount; index += 1) {
       const startCursor = cursor;
       const page = await sourcePage(mode, cursor, sourceFreshnessAt);
+      if (page.diagnostics) diagnostics.push(page.diagnostics);
       const workKey = `${mode}:${sourceFreshnessAt || 'unknown'}:${startCursor}`;
       await client.query(`
         insert into work_items (job_type,work_key,input,result,status,completed_at,updated_at)
@@ -114,14 +117,14 @@ async function runMode(client, mode, pageCount, sourceFreshnessAt) {
           input=excluded.input,result=excluded.result,status='completed',completed_at=now(),
           applied_at=case when work_items.result is distinct from excluded.result then null else work_items.applied_at end,
           last_error=null,updated_at=now()
-      `, [workKey, JSON.stringify({ mode, start_cursor: startCursor }), JSON.stringify({ mode, start_cursor: startCursor, end_cursor: page.endCursor, source_freshness_at: page.sourceFreshnessAt, rows: page.rows })]);
+      `, [workKey, JSON.stringify({ mode, start_cursor: startCursor }), JSON.stringify({ mode, start_cursor: startCursor, end_cursor: page.endCursor, source_freshness_at: page.sourceFreshnessAt, rows: page.rows, ...(page.diagnostics ? {diagnostics:page.diagnostics} : {}) })]);
       pages += 1;
       rowCount += page.rows.length;
       cursor = page.endCursor;
       if ((mode !== 'recent' && page.rows.length === 0) || cursor === startCursor || ((mode === 'audit' || mode === 'recent') && cursor === '0')) break;
     }
     await setJob(client, jobKey, { cursor, source_freshness_at: sourceFreshnessAt }, 'ready', null, true);
-    return { mode, pages, rows: rowCount, cursor, skippedUnchangedSource: false };
+    return { mode, pages, rows: rowCount, cursor, skippedUnchangedSource: false, diagnostics };
   } catch (error) {
     await setJob(client, jobKey, { cursor, source_freshness_at: mode === 'recent' ? sourceFreshnessAt : previousFreshness }, 'failed', String(error).slice(0,500), true).catch(() => {});
     throw error;

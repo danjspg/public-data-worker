@@ -14,11 +14,15 @@ export function recentPageParams(cursor,limit,resourceId) {
 export function recentPageResult(records,cursor,limit,sourceFreshnessAt) {
   const {field,fieldIndex,offset}=recentPageParams(cursor,limit,'');
   const cutoff=recentWindowStart(sourceFreshnessAt);
-  let prior=Infinity, old=false, sawNull=false;
+  let prior=Infinity, old=false, sawNull=false, observedNewest=null;
   const rows=[];
   for (const record of records) {
     const stamp=Date.parse(record[field]);
-    if (!Number.isFinite(stamp)) {sawNull=true;old=true;continue}
+    if (!Number.isFinite(stamp)) {
+      if (record[field] != null && String(record[field]).trim() !== '') throw new Error('Invalid nonempty BCMS source event date');
+      sawNull=true;old=true;continue
+    }
+    if (observedNewest===null) observedNewest=new Date(stamp).toISOString();
     if (sawNull || stamp>prior) throw new Error('BCMS source did not honor descending date and nulls-last ordering');
     prior=stamp;
     if (String(record[field]).slice(0,10)<cutoff) {old=true;continue}
@@ -29,5 +33,5 @@ export function recentPageResult(records,cursor,limit,sourceFreshnessAt) {
   if (offset===0 && records.length===limit && rows.length===0 && records.every(r=>!r[field])) throw new Error('BCMS date ordering returned a full null first page');
   const exhausted=records.length<limit || old;
   const endCursor=exhausted?(fieldIndex===FIELDS.length-1?'0':`${fieldIndex+1}:0`):`${fieldIndex}:${offset+records.length}`;
-  return {rows,endCursor};
+  return {rows,endCursor,diagnostics:{eventField:field,observedNewest,examinedRows:records.length,windowStart:cutoff}};
 }
