@@ -1,16 +1,5 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import { recentWindowStart, recentSourceSql } from '../src/bcms-recent-window.mjs';
-const id='0774e781-7af8-46da-b623-872e74cf541e';
-test('recent acquisition uses submitted and validated event dates and stable keyset pagination', () => {
-  const sql=recentSourceSql(id, 80, 250, '2026-12-19T12:00:00Z');
-  assert.equal(recentWindowStart('2026-12-19T12:00:00Z'), '2026-11-14');
-  for (const field of ['CN_Validation_Date','CN_Date_Submitted_or_Received','CCC_Date_Validated']) assert.ok(sql.includes(`"${field}" >= TIMESTAMP '2026-11-14'`));
-  assert.match(sql, /"_id" > 80 .*ORDER BY "_id" ASC LIMIT 250/);
-  assert.ok(!sql.includes('CN_Commencement_Date'));
-});
-test('recent acquisition rejects invalid dates and unbounded pages', () => {
-  assert.throws(()=>recentSourceSql(id,0,250,null));
-  assert.throws(()=>recentSourceSql(id,-1,250,'2026-12-19'));
-  assert.throws(()=>recentSourceSql(id,1,1001,'2026-12-19'));
-});
+import test from 'node:test';import assert from 'node:assert/strict';
+import {recentWindowStart,recentPageParams,recentPageResult} from '../src/bcms-recent-window.mjs';
+test('date sorted cursor and bounds',()=>{assert.equal(recentWindowStart('2026-12-19'),'2026-11-14');assert.equal(recentPageParams('0',250,'id').params.sort,'CN_Validation_Date desc nulls last, _id asc');assert.equal(recentPageParams('1:250',250,'id').offset,250);assert.throws(()=>recentPageParams('2:-1',250,'id'));});
+test('recent pages stop at cutoff and proceed to next field',()=>{const records=[{CN_Validation_Date:'2026-12-18'},{CN_Validation_Date:'2026-10-01'}];assert.deepEqual(recentPageResult(records,'0',2,'2026-12-19'),{rows:[records[0]],endCursor:'1:0'});assert.equal(recentPageResult([{CN_Validation_Date:'2026-12-17'}],'0',1,'2026-12-19').endCursor,'0:1');assert.equal(recentPageResult([],'2:0',250,'2026-12-19').endCursor,'0');});
+test('reject source ordering inconsistent with requested sort',()=>{assert.throws(()=>recentPageResult([{CN_Validation_Date:null},{CN_Validation_Date:'2026-12-19'}],'0',2,'2026-12-19'));assert.throws(()=>recentPageResult([{CN_Validation_Date:null}],'0',1,'2026-12-19'));});
