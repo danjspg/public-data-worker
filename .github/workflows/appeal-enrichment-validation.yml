@@ -1,0 +1,21 @@
+name: ACP enrichment selection validation
+on:
+  pull_request:
+    paths:
+      - 'src/current-appeals.mjs'
+      - 'src/appeal-enrichment-priority.mjs'
+      - 'tests/appeal-enrichment-priority.test.mjs'
+      - '.github/workflows/appeal-enrichment-validation.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node --check src/current-appeals.mjs
+      - run: node --test tests/appeal-enrichment-priority.test.mjs
