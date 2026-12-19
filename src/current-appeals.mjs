@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { appealSignature } from './meaningful-source-signature.mjs';
+import { caseUrl, selectAppealEnrichmentCandidates, parseRobots, usableReference } from './appeal-enrichment-priority.mjs';
 
 const { Client } = pg;
 const connectionString = process.env.WORKER_DATABASE_URL;
@@ -31,11 +32,14 @@ function labelledValue(text, labels) {
 function parseCasePage(html) {
   return { planningAuthorityCaseReference: labelledValue(pageText(html), ['Planning Authority Case Reference','Planning Authority Reference','PA Case Reference']) };
 }
-function canonicalCaseUrl(caseNumber, suppliedUrl) {
-  const supplied = clean(suppliedUrl);
-  if (supplied?.startsWith('https://www.pleanala.ie/')) return supplied;
-  const numeric = String(caseNumber || '').match(/\d{5,}/)?.[0];
-  return numeric ? `https://www.pleanala.ie/en-ie/case/${numeric}` : supplied;
+function canonicalCaseUrl(caseNumber) { return caseUrl(caseNumber); }
+async function getCaseRobotsPolicy() {
+  const response = await fetch('https://www.pleanala.ie/robots.txt', {
+    headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(10000), redirect:'error'
+  });
+  if (response.status === 404 || response.status === 410) return parseRobots('',USER_AGENT);
+  if (!response.ok) throw new Error('ACP robots policy unavailable: HTTP ' + response.status);
+  return parseRobots(await response.text(), USER_AGENT);
 }
 async function fetchJson(url, retries = 4) {
   let lastError;
@@ -57,7 +61,7 @@ async function fetchHtml(url, retries = 3) {
   let lastError;
   for (let attempt = 1; attempt <= retries; attempt += 1) {
     try {
-      const response = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(25000) });
+      const response = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(25000), redirect:'error' });
       if (response.status === 404) return null;
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return await response.text();
@@ -95,11 +99,14 @@ async function sourceSnapshot() {
   }
   return { metadata, sourceRecordCount, cases:[...byCase.values()] };
 }
-function enrichmentCandidates(cases) {
-  const appeals = cases.filter((row) => /^Appeals/i.test(clean(row.CATEGORY) || '') && canonicalCaseUrl(row.ABPCASEID,row.LINKABPWEB));
-  const open = appeals.filter((row) => !row.DECIDED_ON).sort((a,b) => Number(b.UPDATED_ON || b.LODGEDON || 0) - Number(a.UPDATED_ON || a.LODGEDON || 0));
-  const decided = appeals.filter((row) => row.DECIDED_ON).sort((a,b) => Number(b.DECIDED_ON || 0) - Number(a.DECIDED_ON || 0));
-  return [...open, ...decided].slice(0, ENRICH_LIMIT);
+async function readReferenceCache(client) {
+  const prior = await client.query(`
+    select work_key, result->>'planning_authority_case_reference' as reference,
+           result->>'reference_lookup_at' as "attemptedAt", result->>'reference_lookup_status' as status
+    from work_items where job_type='acp_current_case'
+      and (nullif(result->>'planning_authority_case_reference','') is not null or result ? 'reference_lookup_at')
+  `);
+  return new Map(prior.rows.map(row=>[row.work_key,row]));
 }
 async function upsertJob(client, values) {
   await client.query(`insert into worker_jobs(job_key,cursor,last_started_at,last_completed_at,last_status,last_error,updated_at)
@@ -107,7 +114,7 @@ async function upsertJob(client, values) {
     on conflict(job_key) do update set cursor=excluded.cursor,last_started_at=excluded.last_started_at,last_completed_at=excluded.last_completed_at,last_status=excluded.last_status,last_error=excluded.last_error,updated_at=now()`,
     [JSON.stringify(values.cursor || {}), values.startedAt || null, values.completedAt || null, values.status || null, values.error || null]);
 }
-async function stageCases(client, cases, refs) {
+async function stageCases(client, cases, refs, lookupStates) {
   let staged = 0, changesStaged = 0, unchangedChecked = 0;
   for (let offset = 0; offset < cases.length; offset += 250) {
     const sourceBatch = cases.slice(offset, offset + 250).map((attrs) => {
@@ -124,6 +131,11 @@ async function stageCases(client, cases, refs) {
     const previousByKey=new Map(previous.rows.map((row)=>[row.work_key,row]));
     const batch=sourceBatch.map((row)=>{
       const prior=previousByKey.get(row.work_key);
+      const previousReference=clean(prior?.result?.planning_authority_case_reference);
+      if (!row.baseResult.planning_authority_case_reference && previousReference) row.baseResult.planning_authority_case_reference=previousReference;
+      const lookup=lookupStates.get(row.work_key);
+      if(lookup?.attemptedAt) row.baseResult.reference_lookup_at=lookup.attemptedAt;
+      if(lookup?.status) row.baseResult.reference_lookup_status=lookup.status;
       const sourceSignature=appealSignature(row.baseResult);
       const previousSignature=prior?.result?.source_signature || appealSignature(prior?.result);
       const changeDetected=!prior?.applied_at || !sourceSignature || !previousSignature || sourceSignature!==previousSignature;
@@ -172,28 +184,40 @@ const startedAt = new Date().toISOString();
 try {
   await withClient(client => upsertJob(client,{startedAt,status:'running'}));
   const { metadata, sourceRecordCount, cases } = await sourceSnapshot();
-  const candidates = enrichmentCandidates(cases);
-  const refs = new Map();
-  let enriched = 0, enrichmentFailures = 0;
+  const lookupStates = await withClient(readReferenceCache);
+  const refs = new Map([...lookupStates].filter(([,v])=>v.reference).map(([id,v])=>[id,v.reference]));
+  const candidates = selectAppealEnrichmentCandidates(cases,lookupStates,ENRICH_LIMIT);
+  let enriched = 0, enrichmentFailures = 0, attempted = 0, robotsBlocked = 0;
+  let robots;
+  if(candidates.length) {
+    try { robots = await getCaseRobotsPolicy(); }
+    catch(error) { console.warn('ACP detail lookup paused:', error.message); }
+  }
   for (const [index,row] of candidates.entries()) {
     const caseNumber = clean(row.ABPCASEID);
     const url = canonicalCaseUrl(caseNumber,row.LINKABPWEB);
+    if (!robots?.allowed(url)) { robotsBlocked++; continue; }
+    attempted++;
+    const attemptedAt=new Date().toISOString();
     try {
       const html = await fetchHtml(url);
-      const ref = html ? parseCasePage(html).planningAuthorityCaseReference : null;
-      if (ref) { refs.set(caseNumber,ref); enriched += 1; }
+      const ref = html ? usableReference(parseCasePage(html).planningAuthorityCaseReference) : null;
+      if (ref) { refs.set(caseNumber,ref); enriched += 1; lookupStates.set(caseNumber,{reference:ref,attemptedAt,status:'found'}); }
+      else lookupStates.set(caseNumber,{attemptedAt,status:'not_found'});
     } catch (error) {
       enrichmentFailures += 1;
+      lookupStates.set(caseNumber,{attemptedAt,status:"failed"});
       console.warn(`ACP detail ${caseNumber}: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (index < candidates.length - 1 && ENRICH_DELAY_MS) await sleep(ENRICH_DELAY_MS);
+    if (index < candidates.length - 1) await sleep(Math.max(ENRICH_DELAY_MS,robots.delay));
   }
-  const stageReport = await withClient(client => stageCases(client,cases,refs));
+  const stageReport = await withClient(client => stageCases(client,cases,refs,lookupStates));
   const staged=stageReport.staged;
-  const cursor = { source_record_count:sourceRecordCount, unique_cases:cases.length, enriched, enrichment_attempted:candidates.length, enrichment_failures:enrichmentFailures, source_last_edit_at: metadata.editingInfo?.lastEditDate ? new Date(metadata.editingInfo.lastEditDate).toISOString() : null, changes_staged:stageReport.changesStaged, unchanged_checked:stageReport.unchangedChecked };
-  await withClient(client => upsertJob(client,{cursor,startedAt,completedAt:new Date().toISOString(),status:'complete',error:enrichmentFailures ? `${enrichmentFailures} detail lookups failed; core source snapshot staged` : null}));
+  const cursor = { source_record_count:sourceRecordCount, unique_cases:cases.length, enriched, enrichment_attempted:attempted, enrichment_failures:enrichmentFailures, enrichment_robots_blocked:robotsBlocked, cached_references:refs.size, source_last_edit_at: metadata.editingInfo?.lastEditDate ? new Date(metadata.editingInfo.lastEditDate).toISOString() : null, changes_staged:stageReport.changesStaged, unchanged_checked:stageReport.unchangedChecked };
+  await withClient(client => upsertJob(client,{cursor,startedAt,completedAt:new Date().toISOString(),status:'complete',error:(enrichmentFailures || robotsBlocked) ? `${enrichmentFailures} detail lookups failed; ${robotsBlocked} blocked by robots policy; core source snapshot staged` : null}));
   console.log(JSON.stringify({ ...cursor, staged, changes_staged:stageReport.changesStaged, unchanged_checked:stageReport.unchangedChecked },null,2));
 } catch (error) {
   await withClient(client => upsertJob(client,{startedAt,completedAt:new Date().toISOString(),status:'failed',error:error instanceof Error ? error.message : String(error)})).catch(e=>console.warn('ACP failure status write:',e.message));
   throw error;
 }
+
