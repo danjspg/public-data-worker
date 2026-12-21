@@ -1,6 +1,7 @@
 # Testing and reliability audit progress
 
 Branch: `audit/offline-test-reliability`
+Draft PR: https://github.com/danjspg/public-data-worker/pull/70
 Checkout: separate clone of `danjspg/public-data-worker` (no OpenList changes, no production DB access, no live ingestion, no deployment).
 
 ## Baseline (before changes)
