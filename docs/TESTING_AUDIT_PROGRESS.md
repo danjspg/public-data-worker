@@ -43,4 +43,8 @@ Regression coverage added:
 - Duplicate events: historical appeal reference recovery/replacement, OGP unchanged fingerprint skipping, BCMS recent cursor/field progression and malformed ordering/date handling.
 - Strengthened existing BCMS recent-window assertions (bounds, invalid dates, empty/null pages, ordering, exhaustion) and planning-category-sweep transaction/lock assertions without weakening original tests.
 
-Verification: `npm test` — 132 passing, 0 failing across 25 test files; `npm run test:syntax` — 93 files OK.
+Verification: `npm test` — 132 passing, 0 failing across 25 test files; `npm run test:syntax` — 93 files OK. Also verified with `node_modules` temporarily removed and with fake inherited `WORKER_DATABASE_URL`, `DATABASE_URL`, and `OPENAI_API_KEY` environment variables present: the isolated suite still passed 132/132 and the credentials were stripped.
+
+Final before/after counts:
+- Before: 18 test files; 95 existing tests passing after local dependency install; offline baseline without dependencies was 90 passing + 1 failing test file (91 total) because one unit test required `pg`.
+- After: 25 test files; 132 passing, 0 failing; zero runtime dependencies required to run `npm test`; `npm run test:syntax` checks 93 `.mjs` files.
