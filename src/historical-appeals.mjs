@@ -132,45 +132,53 @@ export async function stageResult(client, row, lookupStatus, planningReference =
   if (!caseNumber) return false;
   const sourceKey = `${SOURCE_KEY_PREFIX}${caseNumber}`;
 
-  const existing = await client.query('select fingerprint, state from source_state where source_key = $1', [sourceKey]);
-  const before = existing.rows[0]?.state || null;
-  const previousReference = cleanText(before?.planning_authority_case_reference);
-  const incomingReference = cleanText(planningReference);
-  const resolvedReference = incomingReference || previousReference || null;
-  const state = {
-    acp_case_number: caseNumber,
-    source_url: canonicalCaseUrl(caseNumber, row.LINKABPWEB),
-    decision_date: row.DECIDED_ON ? new Date(row.DECIDED_ON).toISOString().slice(0, 10) : null,
-    source_updated_at: row.UPDATED_ON ? new Date(row.UPDATED_ON).toISOString() : null,
-    category: cleanText(row.CATEGORY),
-    lookup_status: lookupStatus,
-    planning_authority_case_reference: resolvedReference,
-    lookup_error: errorMessage ? String(errorMessage).slice(0, 500) : null,
-  };
-  const currentFingerprint = fingerprint(state);
+  await client.query('begin');
+  try {
+    // Serialize per case so overlapping runs cannot both emit the same alert.
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [sourceKey]);
+    const existing = await client.query('select fingerprint, state from source_state where source_key = $1', [sourceKey]);
+    const before = existing.rows[0]?.state || null;
+    const previousReference = cleanText(before?.planning_authority_case_reference);
+    const incomingReference = cleanText(planningReference);
+    const resolvedReference = incomingReference || previousReference || null;
+    const state = {
+      acp_case_number: caseNumber,
+      source_url: canonicalCaseUrl(caseNumber, row.LINKABPWEB),
+      decision_date: row.DECIDED_ON ? new Date(row.DECIDED_ON).toISOString().slice(0, 10) : null,
+      source_updated_at: row.UPDATED_ON ? new Date(row.UPDATED_ON).toISOString() : null,
+      category: cleanText(row.CATEGORY),
+      lookup_status: lookupStatus,
+      planning_authority_case_reference: resolvedReference,
+      lookup_error: errorMessage ? String(errorMessage).slice(0, 500) : null,
+    };
+    const currentFingerprint = fingerprint(state);
 
-  await client.query(`
-    insert into source_state (source_key, fingerprint, state, first_seen_at, last_seen_at, updated_at)
-    values ($1, $2, $3::jsonb, now(), now(), now())
-    on conflict (source_key) do update set
-      fingerprint = excluded.fingerprint,
-      state = excluded.state,
-      last_seen_at = now(),
-      updated_at = now()
-  `, [sourceKey, currentFingerprint, JSON.stringify(state)]);
-
-  // Emit only newly discovered or changed planning-authority references. A
-  // transient lookup failure must not clear a verified reference and cause a
-  // duplicate event when the same reference is recovered on a later run.
-  const referenceChanged = Boolean(incomingReference) && incomingReference !== previousReference;
-  if (referenceChanged) {
     await client.query(`
-      insert into change_events (source_key, event_type, before_state, after_state)
-      values ($1, 'historical_appeal_reference', $2::jsonb, $3::jsonb)
-    `, [sourceKey, JSON.stringify(before), JSON.stringify(state)]);
-    return true;
+      insert into source_state (source_key, fingerprint, state, first_seen_at, last_seen_at, updated_at)
+      values ($1, $2, $3::jsonb, now(), now(), now())
+      on conflict (source_key) do update set
+        fingerprint = excluded.fingerprint,
+        state = excluded.state,
+        last_seen_at = now(),
+        updated_at = now()
+    `, [sourceKey, currentFingerprint, JSON.stringify(state)]);
+
+    // Emit only newly discovered or changed planning-authority references. A
+    // transient lookup failure must not clear a verified reference and cause a
+    // duplicate event when the same reference is recovered on a later run.
+    const referenceChanged = Boolean(incomingReference) && incomingReference !== previousReference;
+    if (referenceChanged) {
+      await client.query(`
+        insert into change_events (source_key, event_type, before_state, after_state)
+        values ($1, 'historical_appeal_reference', $2::jsonb, $3::jsonb)
+      `, [sourceKey, JSON.stringify(before), JSON.stringify(state)]);
+    }
+    await client.query('commit');
+    return referenceChanged;
+  } catch (error) {
+    await client.query('rollback').catch(() => {});
+    throw error;
   }
-  return false;
 }
 
 export async function main() {
@@ -207,26 +215,35 @@ export async function main() {
       const url = canonicalCaseUrl(caseNumber, row.LINKABPWEB);
       if (!caseNumber || !url) continue;
 
+      let lookup;
       try {
         const html = await fetchHtml(url);
         if (!html) {
-          await stageResult(client, row, 'not_found');
-          notFound += 1;
+          lookup = { status: 'not_found', reference: null };
         } else {
           const parsed = parseCasePage(html);
-          if (parsed.planningAuthorityCaseReference) {
-            const emitted = await stageResult(client, row, 'found', parsed.planningAuthorityCaseReference);
-            if (emitted) events += 1;
-            found += 1;
-          } else {
-            await stageResult(client, row, 'not_found');
-            notFound += 1;
-          }
+          lookup = parsed.planningAuthorityCaseReference
+            ? { status: 'found', reference: parsed.planningAuthorityCaseReference }
+            : { status: 'not_found', reference: null };
         }
       } catch (error) {
         failed += 1;
-        await stageResult(client, row, 'failed', null, error instanceof Error ? error.message : String(error));
-        console.warn(`Case ${caseNumber} failed: ${error instanceof Error ? error.message : String(error)}`);
+        const message = error instanceof Error ? error.message : String(error);
+        // A database staging error must abort the run without advancing the
+        // cursor; only a source lookup failure is recorded as a failed lookup.
+        await stageResult(client, row, 'failed', null, message);
+        console.warn(`Case ${caseNumber} failed: ${message}`);
+        if (index < features.length - 1) await sleep(LOOKUP_DELAY_MS);
+        continue;
+      }
+
+      if (lookup.status === 'found') {
+        const emitted = await stageResult(client, row, 'found', lookup.reference);
+        if (emitted) events += 1;
+        found += 1;
+      } else {
+        await stageResult(client, row, 'not_found');
+        notFound += 1;
       }
 
       if (index < features.length - 1) await sleep(LOOKUP_DELAY_MS);

@@ -40,12 +40,20 @@ export async function runProcurementOgp({
         .filter(({ record }) => {
           const latest = [record.publication_date, record.award_date].filter(Boolean).sort().at(-1) || '';
           return latest >= cutoffText;
-        })
-        .slice(-batch);
-      for (const { record } of candidates) {
+        });
+      const fingerprints = new Map();
+      for (let offset = 0; offset < candidates.length; offset += 500) {
+        const keys = candidates.slice(offset, offset + 500).map(({ record }) => `procurement:ogp:${record.source_record_key}`);
+        const prior = await client.query('select source_key,fingerprint from source_state where source_key = any($1::text[])', [keys]);
+        for (const row of prior.rows) fingerprints.set(row.source_key, row.fingerprint);
+      }
+      const pending = candidates.filter(({ record }) => fingerprints.get(`procurement:ogp:${record.source_record_key}`) !== record.source_hash);
+      unchanged = candidates.length - pending.length;
+      // Process a bounded batch of pending records, not a fixed slice of the
+      // source file, so large recent windows eventually drain without skips.
+      const batchCandidates = pending.slice(0, batch);
+      for (const { record } of batchCandidates) {
         const stateKey = `procurement:ogp:${record.source_record_key}`;
-        const prior = await client.query('select fingerprint from source_state where source_key=$1', [stateKey]);
-        if (prior.rows[0]?.fingerprint === record.source_hash) { unchanged += 1; continue; }
         await stageProcurement(client, 'procurement_ogp_record', record);
         await client.query(`insert into source_state(source_key,fingerprint,state,first_seen_at,last_seen_at,updated_at)
           values($1,$2,$3::jsonb,now(),now(),now()) on conflict(source_key) do update set fingerprint=excluded.fingerprint,state=excluded.state,last_seen_at=now(),updated_at=now()`,
@@ -53,7 +61,7 @@ export async function runProcurementOgp({
         staged += 1;
       }
       start = Math.max(0, rows.length - candidates.length); end = rows.length;
-      await setJob(client, 'procurement-ogp-incremental', { file_hash: fileHash, row_count: rows.length, cutoff: cutoffText }, 'ready');
+      await setJob(client, 'procurement-ogp-incremental', { file_hash: fileHash, row_count: rows.length, cutoff: cutoffText, candidates: candidates.length, pending: pending.length - staged }, 'ready');
     } else {
       const state = await client.query("select cursor from worker_jobs where job_key='procurement-ogp-backfill'");
       start = Math.max(0, Number(state.rows[0]?.cursor?.row || 0));

@@ -63,6 +63,34 @@ test('OGP first-run failure still records a failed job instead of an empty curso
   assert.equal(failedSave.args[2], 'failed');
 });
 
+function statefulOgpClient() {
+  const sourceState = new Map();
+  const workItems = new Map();
+  const calls = [];
+  const client = {
+    async query(sql, args = []) {
+      calls.push({ sql, args });
+      if (sql === 'select source_key,fingerprint from source_state where source_key = any($1::text[])') {
+        return { rows: args[0].filter((key) => sourceState.has(key)).map((key) => ({ source_key: key, fingerprint: sourceState.get(key) })) };
+      }
+      if (sql.includes('insert into source_state')) {
+        sourceState.set(args[0], args[1]);
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes('insert into work_items')) {
+        const key = `${args[0]}:${args[1]}`;
+        const next = args[3];
+        const prior = workItems.get(key);
+        if (!prior || prior.rawResult !== next) workItems.set(key, { rawResult: next, result: JSON.parse(next), appliedAt: null });
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes('insert into worker_jobs')) return { rows: [], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    },
+  };
+  return { client, sourceState, workItems, calls };
+}
+
 test('OGP incremental run skips unchanged fingerprints and stages only changed records', async () => {
   const csv = [
     'Tender ID,Title,Publication Date,Buyer Name,Description,Awarded Value',
@@ -71,13 +99,11 @@ test('OGP incremental run skips unchanged fingerprints and stages only changed r
   ].join('\n');
   const client = fakeClient();
   const priorFingerprint = normalizeOgpRow(parseCsv(csv)[0], 0).source_hash;
-  let fingerprintLookups = 0;
   const realQuery = client.query;
   client.query = async (sql, args = []) => {
-    if (sql === 'select fingerprint from source_state where source_key=$1') {
+    if (sql === 'select source_key,fingerprint from source_state where source_key = any($1::text[])') {
       client.calls.push({ sql, args });
-      fingerprintLookups += 1;
-      return { rows: fingerprintLookups === 1 ? [{ fingerprint: priorFingerprint }] : [] };
+      return { rows: [{ source_key: args[0][0], fingerprint: priorFingerprint }] };
     }
     return realQuery(sql, args);
   };
@@ -133,4 +159,55 @@ test('setJob keeps timestamps and failure text in worker_jobs', async () => {
   const call = client.calls[0];
   assert.match(call.sql, /on conflict\(job_key\) do update/);
   assert.deepEqual(call.args, ['procurement-ogp-test', JSON.stringify({ row: 10 }), 'failed', 'boom']);
+});
+
+test('repeated OGP incremental runs are idempotent and only changed records reset applied_at', async () => {
+  const { client, workItems } = statefulOgpClient();
+  const base = [
+    'Tender ID,Title,Publication Date,Buyer Name,Description,Awarded Value',
+    'T1,First tender,2026-12-01,Buyer One,First description,100',
+    'T2,Second tender,2026-12-02,Buyer Two,Second description,200',
+  ].join('\n');
+  const options = { client, mode: 'incremental', recentDays: 210, now: new Date('2026-12-21T00:00:00Z') };
+  const first = await runProcurementOgp({ ...options, fetchTextImpl: async () => base });
+  assert.equal(first.staged, 2);
+  assert.equal(first.unchanged, 0);
+  assert.equal(workItems.size, 2);
+  for (const item of workItems.values()) item.appliedAt = 'applied';
+  const second = await runProcurementOgp({ ...options, fetchTextImpl: async () => base });
+  assert.equal(second.staged, 0);
+  assert.equal(second.unchanged, 2);
+  assert.equal(workItems.size, 2);
+  for (const item of workItems.values()) assert.equal(item.appliedAt, 'applied');
+  const changed = base.replace('First description', 'Updated first description');
+  const third = await runProcurementOgp({ ...options, fetchTextImpl: async () => changed });
+  assert.equal(third.staged, 1);
+  assert.equal(third.unchanged, 1);
+  const changedEntry = [...workItems.values()].find((entry) => entry.result.description === 'Updated first description');
+  assert.ok(changedEntry);
+  assert.equal(changedEntry.appliedAt, null);
+  assert.equal([...workItems.values()].filter((entry) => entry.appliedAt === 'applied').length, 1);
+});
+
+test('OGP incremental batching drains every pending record without skipping older rows', async () => {
+  const { client, workItems } = statefulOgpClient();
+  const csv = [
+    'Tender ID,Title,Publication Date,Buyer Name,Description,Awarded Value',
+    ...Array.from({ length: 5 }, (_, i) => `T${i + 1},Tender ${i + 1},2026-12-0${i + 1},Buyer ${i + 1},Description ${i + 1},${100 + i}`),
+  ].join('\n');
+  const options = { client, mode: 'incremental', batch: 2, recentDays: 210, now: new Date('2026-12-21T00:00:00Z') };
+  const first = await runProcurementOgp({ ...options, fetchTextImpl: async () => csv });
+  assert.equal(first.staged, 2);
+  assert.equal(first.unchanged, 0);
+  const second = await runProcurementOgp({ ...options, fetchTextImpl: async () => csv });
+  assert.equal(second.staged, 2);
+  assert.equal(second.unchanged, 2);
+  const third = await runProcurementOgp({ ...options, fetchTextImpl: async () => csv });
+  assert.equal(third.staged, 1);
+  assert.equal(third.unchanged, 4);
+  assert.equal(workItems.size, 5);
+  assert.deepEqual([...workItems.values()].map((entry) => entry.result.source_notice_id).sort(), ['T1', 'T2', 'T3', 'T4', 'T5']);
+  const fourth = await runProcurementOgp({ ...options, fetchTextImpl: async () => csv });
+  assert.equal(fourth.staged, 0);
+  assert.equal(fourth.unchanged, 5);
 });

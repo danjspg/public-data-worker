@@ -49,3 +49,18 @@ Verification: `npm test` — 132 passing, 0 failing across 25 test files; `npm r
 Final before/after counts:
 - Before: 18 test files; 95 existing tests passing after local dependency install; offline baseline without dependencies was 90 passing + 1 failing test file (91 total) because one unit test required `pg`.
 - After: 25 test files; 132 passing, 0 failing; zero runtime dependencies required to run `npm test`; `npm run test:syntax` checks 93 `.mjs` files.
+
+## Final production-readiness review (PR #70)
+
+Findings and follow-up fixes:
+- GitHub CI `offline-tests` failed on Node 22 because `node --test test tests` treated directory arguments as unsupported ESM directory imports. Added `scripts/run-tests.mjs` to discover both directories explicitly and invoke `node --test` with the preload and explicit file list; updated `npm test` / `npm run test:all`.
+- `historical-appeals.mjs` staging was not atomic: a `change_events` insert failure after updating `source_state` could permanently suppress the alert. `stageResult` now wraps state + event writes in a transaction with a per-case advisory lock, rolls back on failure, and main propagates staging errors without advancing the batch cursor. Added rollback/retry and concurrency/idempotency regression tests.
+- `procurement-ogp.mjs` incremental mode selected a fixed tail slice (`slice(-batch)`) after filtering, so when a 210-day window contained more pending records than the batch size, older pending records could be skipped forever. It now checks fingerprints for all recent candidates and stages a bounded batch of pending records, draining across runs without skipping. Added a multi-run drain regression test plus repeat-run idempotency/changed-record `applied_at` test.
+- Added an ePlan lifecycle regression test proving a partial `source_sync_state` failure rolls back the completion transaction and restores the pending lease.
+
+Verification: `npm test` — 136 passing, 0 failing; `npm run test:syntax` — 94 files OK.
+
+Remaining operational risks (unchanged, documented for review):
+- Historical appeal source-lookup failures are recorded as `lookup_status=failed` while the batch cursor advances; they are logged/reported and require a manual rescan to retry, rather than silently generating an alert.
+- OGP backfill still resumes by CSV row index; it assumes the upstream CSV row order is stable between daily runs (duplicate staging is idempotent, but reordering could skip rows).
+- ePlan/professional source outages intentionally leave gaps pending with bounded per-run retries/circuit breaking; backlog drains only when sources recover.

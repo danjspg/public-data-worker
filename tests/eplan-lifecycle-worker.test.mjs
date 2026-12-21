@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runEplanLifecycle, lifecycleDelta, resolveSourceLifecycle } from '../src/eplan-lifecycle.mjs';
 
-function fakeDb({ rows = [], superseded = 0, queues = [], dead = [], health = [] } = {}) {
+function fakeDb({ rows = [], superseded = 0, queues = [], dead = [], health = [], failSourceState = 0 } = {}) {
   const calls = [];
+  let sourceStateFailures = failSourceState;
   return {
     calls,
     async query(sql, args = []) {
@@ -13,6 +14,10 @@ function fakeDb({ rows = [], superseded = 0, queues = [], dead = [], health = []
       if (sql.includes('group by job_type,status')) return { rows: queues };
       if (sql.includes("coalesce(last_error,'') like 'dead_letter:%'")) return { rows: dead };
       if (sql.includes("source_key like 'health:%'")) return { rows: health };
+      if (sql.includes('insert into source_sync_state') && sourceStateFailures > 0) {
+        sourceStateFailures -= 1;
+        throw new Error('simulated source_sync_state failure');
+      }
       return { rows: [], rowCount: 1 };
     },
   };
@@ -106,6 +111,28 @@ test('ePlan lifecycle consumes no-change active checks and records source state'
   assert.equal(completion.args[2], true);
   assert.ok(db.calls.some(({ sql }) => sql.includes('insert into source_sync_state')));
   assert.ok(db.calls.some(({ sql }) => sql === 'commit'));
+});
+
+test('ePlan lifecycle rolls back partial state and restores the lease when state persistence fails', async () => {
+  const rows = [item(1, { input: { status: 'Registered' } })];
+  const db = fakeDb({ rows, failSourceState: 1 });
+  const report = await runEplanLifecycle({
+    client: db,
+    fetchApplication: async () => ({ ok: true, status: 'Registered' }),
+    limit: 1,
+    concurrency: 1,
+    paceMs: 0,
+    sleepImpl: async () => {},
+  });
+  assert.equal(report.completed, 0);
+  assert.equal(report.deferred, 1);
+  assert.equal(report.stateRecorded, 0);
+  assert.ok(db.calls.some(({ sql }) => sql === 'begin'));
+  assert.ok(db.calls.some(({ sql }) => sql === 'rollback'));
+  assert.equal(db.calls.some(({ sql }) => sql === 'commit'), false);
+  const deferral = db.calls.filter(({ sql }) => sql.includes("set status='pending'") && sql.includes('leased_at=null'));
+  assert.equal(deferral.length, 1);
+  assert.match(deferral[0].args[1], /simulated source_sync_state failure/);
 });
 
 test('ePlan lifecycle stops before claiming any row when the time budget is exhausted', async () => {
