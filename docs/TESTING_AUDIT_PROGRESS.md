@@ -60,7 +60,21 @@ Findings and follow-up fixes:
 
 Verification: `npm test` — 136 passing, 0 failing; `npm run test:syntax` — 94 files OK.
 
-Remaining operational risks (unchanged, documented for review):
-- Historical appeal source-lookup failures are recorded as `lookup_status=failed` while the batch cursor advances; they are logged/reported and require a manual rescan to retry, rather than silently generating an alert.
-- OGP backfill still resumes by CSV row index; it assumes the upstream CSV row order is stable between daily runs (duplicate staging is idempotent, but reordering could skip rows).
+## Historical appeals recovery follow-up (pre-merge)
+
+- `RESET_WORKER_CURSOR=true` now genuinely restarts at offset `0` and clears the persisted retry queue instead of retaining the completed cursor offset.
+- Transient failed historical lookups are persisted in the `worker_jobs.cursor` JSON as a bounded, deduplicated retry queue (`retry` entries with minimal row data and attempt counts). Future normal scheduled runs automatically retry them:
+  - default maximum **3 lookup attempts total** (`CATCHUP_MAX_LOOKUP_ATTEMPTS`, bounded 1–10);
+  - default **50 retry lookups per run** (`CATCHUP_RETRY_LIMIT`, bounded 1–500) so runs stay within schedule timeouts;
+  - default retry queue limit **1000** (`CATCHUP_RETRY_QUEUE_LIMIT`); new scanning pauses while the queue is full and resumes as retries drain;
+  - failed retries keep `source_state` at `lookup_status=failed` and are logged when attempts are exhausted.
+- A run with the main scan finished but retries pending stays `last_status='ready'` (not `complete`) so scheduled runs continue retrying; it transitions to `complete` only when scan and retry queue are empty.
+- Added `tests/historical-appeals-run.test.mjs` covering manual reset, transient retry success with exactly-once event emission, per-run retry limits and exhaustion, retry-queue scan pausing, and staging DB error cursor preservation.
+- OGP backfill positional-cursor limitation documented as separate follow-up issue: https://github.com/danjspg/public-data-worker/issues/71 (no schedule or workflow changes).
+
+Verification: `npm test` — 141 passing, 0 failing; `npm run test:syntax` — 95 files OK.
+
+Remaining operational risks:
+- Historical appeal lookups that exhaust the bounded automatic attempts are recorded as `lookup_status=failed`/logged; a manual `RESET_WORKER_CURSOR=true` rescan can retry them later (no silent success).
+- OGP backfill ordering limitation is tracked separately in issue #71.
 - ePlan/professional source outages intentionally leave gaps pending with bounded per-run retries/circuit breaking; backlog drains only when sources recover.

@@ -6,6 +6,9 @@ const SOURCE_KEY_PREFIX = 'appeal:';
 const ARC_LAYER = 'https://services-eu1.arcgis.com/o56BSnENmD5mYs3j/ArcGIS/rest/services/Cases_2016_Onwards/FeatureServer/3';
 const BATCH_SIZE = Math.max(1, Math.min(Number(process.env.CATCHUP_BATCH_SIZE || 300), 500));
 const LOOKUP_DELAY_MS = Math.max(500, Number(process.env.CATCHUP_DELAY_MS || 750));
+const MAX_LOOKUP_ATTEMPTS = Math.max(1, Math.min(Number(process.env.CATCHUP_MAX_LOOKUP_ATTEMPTS || 3) || 3, 10));
+const RETRY_LIMIT_PER_RUN = Math.max(1, Math.min(Number(process.env.CATCHUP_RETRY_LIMIT || 50) || 50, 500));
+const RETRY_QUEUE_LIMIT = Math.max(1, Number(process.env.CATCHUP_RETRY_QUEUE_LIMIT || 1000) || 1000);
 const USER_AGENT = 'Public records data worker';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -181,85 +184,188 @@ export async function stageResult(client, row, lookupStatus, planningReference =
   }
 }
 
-export async function main() {
-  const connectionString = process.env.WORKER_DATABASE_URL;
-  if (!connectionString) throw new Error('WORKER_DATABASE_URL is required');
-  const { default: pg } = await import('pg');
-  const { Client } = pg;
-  const client = new Client({ connectionString, ssl: { rejectUnauthorized: false } });
-  await client.connect();
-  const startedAt = new Date().toISOString();
+function retryRow(row) {
+  return {
+    ABPCASEID: cleanText(row?.ABPCASEID),
+    LINKABPWEB: cleanText(row?.LINKABPWEB),
+    DECIDED_ON: row?.DECIDED_ON ?? null,
+    UPDATED_ON: row?.UPDATED_ON ?? null,
+    CATEGORY: cleanText(row?.CATEGORY),
+  };
+}
+
+function compactRetryQueue(entries, maxAttempts) {
+  const byCase = new Map();
+  if (!Array.isArray(entries)) return [];
+  for (const entry of entries) {
+    const row = retryRow(entry?.row || {});
+    const attempts = Math.max(1, Math.floor(Number(entry?.attempts) || 1));
+    if (!row.ABPCASEID || !row.LINKABPWEB || attempts >= maxAttempts) continue;
+    const prior = byCase.get(row.ABPCASEID);
+    if (!prior || attempts > prior.attempts) byCase.set(row.ABPCASEID, { row, attempts });
+  }
+  return [...byCase.values()];
+}
+
+async function lookupCase(row, url, fetchHtmlImpl) {
+  try {
+    const html = await fetchHtmlImpl(url);
+    if (!html) return { status: 'not_found', reference: null };
+    const parsed = parseCasePage(html);
+    return parsed.planningAuthorityCaseReference
+      ? { status: 'found', reference: parsed.planningAuthorityCaseReference }
+      : { status: 'not_found', reference: null };
+  } catch (error) {
+    return { status: 'failed', error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export async function runHistoricalAppeals({
+  client,
+  fetchSourceBatchImpl = fetchSourceBatch,
+  fetchHtmlImpl = fetchHtml,
+  sleepImpl = sleep,
+  now = () => new Date(),
+  batchSize = BATCH_SIZE,
+  lookupDelayMs = LOOKUP_DELAY_MS,
+  maxLookupAttempts = MAX_LOOKUP_ATTEMPTS,
+  retryLimitPerRun = RETRY_LIMIT_PER_RUN,
+  retryQueueLimit = RETRY_QUEUE_LIMIT,
+  reset = process.env.RESET_WORKER_CURSOR === 'true',
+  logger = console,
+} = {}) {
+  if (!client) throw new Error('runHistoricalAppeals requires a database client');
+  const clock = () => {
+    const value = now();
+    return value instanceof Date ? value : new Date(value);
+  };
+  const startedAt = clock().toISOString();
   let savedCursor = {};
 
   try {
     const jobResult = await client.query('select cursor, last_status from worker_jobs where job_key = $1', [JOB_KEY]);
     const current = jobResult.rows[0];
-    savedCursor = current?.cursor || {};
-    if (current?.last_status === 'complete' && process.env.RESET_WORKER_CURSOR !== 'true') {
-      console.log(JSON.stringify({ status: 'complete', message: 'Historical catch-up already completed. Set RESET_WORKER_CURSOR=true to rescan.' }, null, 2));
-      return;
+    const existingCursor = current?.cursor && typeof current.cursor === 'object' && !Array.isArray(current.cursor)
+      ? current.cursor
+      : {};
+    if (!reset && current?.last_status === 'complete') {
+      return { status: 'complete', message: 'Historical catch-up already completed. Set RESET_WORKER_CURSOR=true to rescan.' };
     }
 
-    const offset = Number(savedCursor.offset || 0);
-    await upsertJob(client, { cursor: { ...savedCursor, offset }, lastStartedAt: startedAt, status: 'running', error: null });
+    const offset = reset ? 0 : Math.max(0, Math.floor(Number(existingCursor.offset) || 0));
+    const initialRetries = reset ? [] : compactRetryQueue(existingCursor.retry, maxLookupAttempts);
+    savedCursor = { ...existingCursor, offset, retry: initialRetries };
+    await upsertJob(client, { cursor: savedCursor, lastStartedAt: startedAt, status: 'running', error: null });
 
-    const features = await fetchSourceBatch(offset);
     let found = 0;
     let notFound = 0;
     let failed = 0;
     let events = 0;
+    let retried = 0;
+    let retrySucceeded = 0;
+    let retryFailed = 0;
+    let retryExhausted = 0;
 
-    for (const [index, feature] of features.entries()) {
-      const row = feature.attributes || {};
-      const caseNumber = cleanText(row.ABPCASEID);
-      const url = canonicalCaseUrl(caseNumber, row.LINKABPWEB);
+    const queue = initialRetries.slice();
+    const deferredRetries = [];
+    while (queue.length && retried < retryLimitPerRun) {
+      const entry = queue.shift();
+      const caseNumber = cleanText(entry.row.ABPCASEID);
+      const url = canonicalCaseUrl(caseNumber, entry.row.LINKABPWEB);
+      retried += 1;
       if (!caseNumber || !url) continue;
-
-      let lookup;
-      try {
-        const html = await fetchHtml(url);
-        if (!html) {
-          lookup = { status: 'not_found', reference: null };
+      const lookup = await lookupCase(entry.row, url, fetchHtmlImpl);
+      if (lookup.status === 'failed') {
+        retryFailed += 1;
+        await stageResult(client, entry.row, 'failed', null, lookup.error);
+        const attempts = entry.attempts + 1;
+        if (attempts < maxLookupAttempts) {
+          deferredRetries.push({ row: entry.row, attempts });
         } else {
-          const parsed = parseCasePage(html);
-          lookup = parsed.planningAuthorityCaseReference
-            ? { status: 'found', reference: parsed.planningAuthorityCaseReference }
-            : { status: 'not_found', reference: null };
+          retryExhausted += 1;
+          logger.warn(`Case ${caseNumber} failed after ${attempts} lookup attempts: ${lookup.error}`);
         }
-      } catch (error) {
-        failed += 1;
-        const message = error instanceof Error ? error.message : String(error);
-        // A database staging error must abort the run without advancing the
-        // cursor; only a source lookup failure is recorded as a failed lookup.
-        await stageResult(client, row, 'failed', null, message);
-        console.warn(`Case ${caseNumber} failed: ${message}`);
-        if (index < features.length - 1) await sleep(LOOKUP_DELAY_MS);
-        continue;
-      }
-
-      if (lookup.status === 'found') {
-        const emitted = await stageResult(client, row, 'found', lookup.reference);
+      } else if (lookup.status === 'found') {
+        retrySucceeded += 1;
+        const emitted = await stageResult(client, entry.row, 'found', lookup.reference);
         if (emitted) events += 1;
         found += 1;
       } else {
-        await stageResult(client, row, 'not_found');
+        retrySucceeded += 1;
+        await stageResult(client, entry.row, 'not_found');
         notFound += 1;
       }
+      if (queue.length && retried < retryLimitPerRun) await sleepImpl(lookupDelayMs);
+    }
+    let pendingRetries = compactRetryQueue([...queue, ...deferredRetries], maxLookupAttempts);
 
-      if (index < features.length - 1) await sleep(LOOKUP_DELAY_MS);
+    let features = [];
+    let scanPausedForRetries = false;
+    if (pendingRetries.length >= retryQueueLimit) {
+      scanPausedForRetries = true;
+    } else {
+      features = await fetchSourceBatchImpl(offset);
+      for (const [index, feature] of features.entries()) {
+        const row = feature.attributes || {};
+        const caseNumber = cleanText(row.ABPCASEID);
+        const url = canonicalCaseUrl(caseNumber, row.LINKABPWEB);
+        if (!caseNumber || !url) continue;
+
+        const lookup = await lookupCase(row, url, fetchHtmlImpl);
+        if (lookup.status === 'failed') {
+          failed += 1;
+          // A database staging error must abort the run without advancing the
+          // cursor; only a source lookup failure is recorded as a failed lookup.
+          await stageResult(client, row, 'failed', null, lookup.error);
+          if (maxLookupAttempts > 1) pendingRetries.push({ row: retryRow(row), attempts: 1 });
+          logger.warn(`Case ${caseNumber} failed: ${lookup.error}`);
+        } else if (lookup.status === 'found') {
+          const emitted = await stageResult(client, row, 'found', lookup.reference);
+          if (emitted) events += 1;
+          found += 1;
+        } else {
+          await stageResult(client, row, 'not_found');
+          notFound += 1;
+        }
+
+        if (index < features.length - 1) await sleepImpl(lookupDelayMs);
+      }
     }
 
-    const complete = features.length < BATCH_SIZE;
-    const nextOffset = complete ? offset + features.length : offset + BATCH_SIZE;
+    pendingRetries = compactRetryQueue(pendingRetries, maxLookupAttempts);
+    const completeScan = features.length < batchSize;
+    const nextOffset = completeScan ? offset + features.length : offset + batchSize;
+    const complete = completeScan && pendingRetries.length === 0;
+    const errors = [];
+    if (failed) errors.push(`${failed} source lookups failed in latest batch`);
+    if (pendingRetries.length) errors.push(`${pendingRetries.length} failed lookups queued for automatic retry`);
+    if (retryExhausted) errors.push(`${retryExhausted} failed lookups exhausted ${maxLookupAttempts} attempts`);
+    if (scanPausedForRetries) errors.push('historical scan paused while retry queue drains');
     await upsertJob(client, {
-      cursor: { ...savedCursor, offset: nextOffset },
+      cursor: { ...savedCursor, offset: nextOffset, retry: pendingRetries },
       lastStartedAt: startedAt,
-      lastCompletedAt: new Date().toISOString(),
+      lastCompletedAt: clock().toISOString(),
       status: complete ? 'complete' : 'ready',
-      error: failed ? `${failed} source lookups failed in latest batch` : null,
+      error: errors.length ? errors.join('; ') : null,
     });
 
-    console.log(JSON.stringify({ offset, attempted: features.length, found, notFound, failed, stagedEvents: events, nextOffset, complete }, null, 2));
+    return {
+      status: complete ? 'complete' : 'ready',
+      offset,
+      attempted: features.length,
+      found,
+      notFound,
+      failed,
+      stagedEvents: events,
+      nextOffset,
+      complete,
+      retried,
+      retrySucceeded,
+      retryFailed,
+      retryExhausted,
+      pendingRetries: pendingRetries.length,
+      scanPausedForRetries,
+    };
   } catch (error) {
     await upsertJob(client, {
       cursor: savedCursor,
@@ -268,6 +374,19 @@ export async function main() {
       error: error instanceof Error ? error.message : String(error),
     }).catch(() => {});
     throw error;
+  }
+}
+
+export async function main() {
+  const connectionString = process.env.WORKER_DATABASE_URL;
+  if (!connectionString) throw new Error('WORKER_DATABASE_URL is required');
+  const { default: pg } = await import('pg');
+  const { Client } = pg;
+  const client = new Client({ connectionString, ssl: { rejectUnauthorized: false } });
+  await client.connect();
+  try {
+    const report = await runHistoricalAppeals({ client });
+    console.log(JSON.stringify(report, null, 2));
   } finally {
     await client.end().catch(() => {});
   }
