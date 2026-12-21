@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { isSourceUnavailable, observeSource } from './source-circuit.mjs';
 import { fetchEplanApplication } from './eplan-source.mjs';
 
 const { Client } = pg;
@@ -80,13 +81,14 @@ const client = new Client({ connectionString, ssl: { rejectUnauthorized: false }
 await client.connect();
 let processed = 0, completed = 0, deferred = 0, failed = 0, fieldChanges = 0, lifecycleChanges = 0, rawStatusChanges = 0, stateRecorded = 0;
 let stoppedForTimeBudget = false;
+const sourceCircuits = new Map();
 
 async function persistFetched(item,result){
   try {
-    if (!result.ok && result.reason === 'fetch_error') {
+    if (isSourceUnavailable(result)) {
       await client.query(`
         update work_items
-        set status='pending', result=null, available_at=now()+interval '30 minutes', last_error=$2, completed_at=null, updated_at=now()
+        set status='pending', leased_at=null, result=null, available_at=now()+interval '30 minutes', last_error=$2, completed_at=null, updated_at=now()
         where id=$1
       `,[item.id,String(result.error || result.reason).slice(0,500)]);
       deferred += 1;
@@ -151,7 +153,7 @@ async function persistFetched(item,result){
     const message = error instanceof Error ? error.message : String(error);
     await client.query(`
       update work_items
-      set status='pending', available_at=now()+interval '30 minutes', last_error=$2, completed_at=null, updated_at=now()
+      set status='pending', leased_at=null, available_at=now()+interval '30 minutes', last_error=$2, completed_at=null, updated_at=now()
       where id=$1
     `, [item.id, message.slice(0,500)]).catch(()=>{});
     deferred += 1;
@@ -218,10 +220,14 @@ try {
       catch(error){return {ok:false,reason:'fetch_error',error:String(error)};}
     }));
 
-    for(let index=0;index<chunk.length;index++)await persistFetched(chunk[index],fetched[index]);
+    for(let index=0;index<chunk.length;index++) {
+      await persistFetched(chunk[index],fetched[index]);
+      observeSource(sourceCircuits,'eplan',fetched[index]);
+    }
+    if (sourceCircuits.get('eplan')?.open) break;
   }
 
-  console.log(JSON.stringify({ selected: rows.length, processed, completed, changed:lifecycleChanges, lifecycleChanges, rawStatusChanges, fieldChanges, deferred, failed, stateRecorded, concurrency:CONCURRENCY, paceMs:PACE_MS, timeBudgetMs:TIME_BUDGET_MS, stoppedForTimeBudget, supersededPending: supersededPending.rowCount || 0 }, null, 2));
+  console.log(JSON.stringify({ selected: rows.length, processed, completed, changed:lifecycleChanges, lifecycleChanges, rawStatusChanges, fieldChanges, deferred, failed, stateRecorded, concurrency:CONCURRENCY, paceMs:PACE_MS, timeBudgetMs:TIME_BUDGET_MS, stoppedForTimeBudget, sourceCircuitOpen: Boolean(sourceCircuits.get('eplan')?.open), remainingUnattempted: rows.length-processed, supersededPending: supersededPending.rowCount || 0 }, null, 2));
 } finally {
   await client.end().catch(() => {});
 }

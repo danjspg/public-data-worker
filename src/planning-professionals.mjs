@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { isSourceUnavailable, observeSource } from './source-circuit.mjs';
 
 const { Client } = pg;
 const connectionString = process.env.WORKER_DATABASE_URL;
@@ -212,6 +213,7 @@ const startedAt = Date.now();
 const activeAuthorities = new Set();
 const activeByFamily = new Map();
 const familyCooldownUntil = new Map();
+const sourceCircuits = new Map();
 const statsByAuthority = {};
 const statsByFamily = {};
 const statsByReason = {};
@@ -232,6 +234,7 @@ function claimNext(items) {
     if (!item) continue;
     const authority = String(item.input.local_authority_code || '').toUpperCase();
     const family = sourceFamilyForAuthority(authority);
+    if (sourceCircuits.get(family)?.open) continue;
     if (activeAuthorities.has(authority)) continue;
     if ((activeByFamily.get(family) || 0) >= familyLimit(family)) continue;
     if ((familyCooldownUntil.get(family) || 0) > now) continue;
@@ -278,7 +281,8 @@ try {
     bump(statsByFamily, family, 'attempted');
 
     const result = await fetchProfessional(authority, item.input.reference);
-    const transient = !result.ok && (result.reason === 'timeout' || result.reason === 'fetch_error' || /^http_(408|425|429|500|502|503|504)$/.test(result.reason || ''));
+    const transient = isSourceUnavailable(result);
+    observeSource(sourceCircuits, family, result);
     const reasonKey = result.ok ? ((result.professionals || []).length ? 'found' : 'no_agent') : (result.reason || 'unknown');
     bump(statsByReason, reasonKey, transient ? 'deferred' : 'completed');
 
@@ -311,7 +315,7 @@ try {
       }
       const claimed = claimNext(items);
       if (!claimed) {
-        if (remainingCount(items) === 0) return;
+        if (!items.some(item => item && !sourceCircuits.get(sourceFamilyForAuthority(String(item.input.local_authority_code || '').toUpperCase()))?.open)) return;
         await sleep(100);
         continue;
       }
@@ -356,6 +360,7 @@ try {
     completed,
     deferred,
     rateLimited,
+      sourceCircuits: Object.fromEntries(sourceCircuits),
     runtimeStopped,
     unattemptedSelected:remainingCount(items),
     runtimeSeconds:Math.round((Date.now()-startedAt)/1000),
