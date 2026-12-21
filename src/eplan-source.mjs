@@ -78,17 +78,17 @@ function parseEplanApplication(html,authorityCode,expectedReference){
     source_api_url:url,
   };
 }
-async function fetchWithRetry(url,options={},timeoutMs=20000){
+async function fetchWithRetry(url,options={},timeoutMs=20000,maxAttempts=4){
   let lastError=null;
-  for(let attempt=1;attempt<=4;attempt++){
+  for(let attempt=1;attempt<=maxAttempts;attempt++){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
     try{
       const response=await fetch(url,{...options,headers:{'User-Agent':'Public records data worker',...(options.headers||{})},signal:controller.signal});
-      if(response.ok)return response;
+      if(response.ok || response.status===429)return response;
       lastError=new Error(`HTTP ${response.status}`);
       if(!RETRYABLE.has(response.status))return response;
     }catch(error){lastError=error;}finally{clearTimeout(timer);}
-    if(attempt<4)await sleep(attempt*750);
+    if(attempt<maxAttempts)await sleep(attempt*750);
   }
   throw lastError||new Error('request failed');
 }
@@ -98,11 +98,11 @@ async function fetchEplanApplication(authorityCode,reference){
   const ref=normaliseReference(reference);
   const url=`${EPLAN_BASE_URL}/${config.path}/AppFileRefDetails/${encodeURIComponent(ref)}/0`;
   try{
-    const response=await fetchWithRetry(url,{},20000);
+    const response=await fetchWithRetry(url,{},20000,2);
     if(response.status===404)return {ok:false,reason:'not_found',url};
     if(!response.ok)return {ok:false,reason:`http_${response.status}`,url};
     return {...parseEplanApplication(await response.text(),authorityCode,ref),url};
-  }catch(error){return {ok:false,reason:'fetch_error',error:String(error),url};}
+  }catch(error){return {ok:false,reason:'fetch_error',error:[String(error),error?.cause?.code,error?.cause?.message].filter(Boolean).join(' | ').slice(0,500),url};}
 }
 function extractRequestToken(html){
   const tokens=[...String(html||'').matchAll(/name=["']__RequestVerificationToken["'][^>]*value=["']([^"']+)["']/gi)];

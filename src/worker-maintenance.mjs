@@ -11,6 +11,12 @@ try {
   const {rows:queues}=await client.query(`
     select job_type,status,count(*)::int as count,
            count(*) filter(where applied_at is null)::int as unapplied,
+           count(*) filter(where status='pending' and available_at<=now())::int as due_now,
+           count(*) filter(where status='pending' and available_at>now())::int as deferred,
+           count(*) filter(where status='pending' and attempts=0)::int as never_attempted,
+           count(*) filter(where status='pending' and last_error is not null)::int as retrying,
+           count(*) filter(where completed_at>=now()-interval '24 hours')::int as completed_last_24h,
+           min(created_at) filter(where status='pending') as oldest_pending_created,
            min(available_at) filter(where status='pending' and applied_at is null) as oldest_available
     from work_items group by job_type,status order by job_type,status
   `);
