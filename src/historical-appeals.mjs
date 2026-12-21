@@ -1,10 +1,5 @@
 import crypto from 'node:crypto';
-import pg from 'pg';
-
-const { Client } = pg;
-
-const connectionString = process.env.WORKER_DATABASE_URL;
-if (!connectionString) throw new Error('WORKER_DATABASE_URL is required');
+import { pathToFileURL } from 'node:url';
 
 const JOB_KEY = 'historical-appeal-reference-catchup';
 const SOURCE_KEY_PREFIX = 'appeal:';
@@ -118,7 +113,7 @@ async function fetchSourceBatch(offset) {
   return payload.features || [];
 }
 
-async function upsertJob(client, values) {
+export async function upsertJob(client, values) {
   await client.query(`
     insert into worker_jobs (job_key, cursor, last_started_at, last_completed_at, last_status, last_error, updated_at)
     values ($1, $2::jsonb, $3, $4, $5, $6, now())
@@ -132,10 +127,16 @@ async function upsertJob(client, values) {
   `, [JOB_KEY, JSON.stringify(values.cursor || {}), values.lastStartedAt || null, values.lastCompletedAt || null, values.status || null, values.error || null]);
 }
 
-async function stageResult(client, row, lookupStatus, planningReference = null, errorMessage = null) {
+export async function stageResult(client, row, lookupStatus, planningReference = null, errorMessage = null) {
   const caseNumber = cleanText(row.ABPCASEID);
   if (!caseNumber) return false;
   const sourceKey = `${SOURCE_KEY_PREFIX}${caseNumber}`;
+
+  const existing = await client.query('select fingerprint, state from source_state where source_key = $1', [sourceKey]);
+  const before = existing.rows[0]?.state || null;
+  const previousReference = cleanText(before?.planning_authority_case_reference);
+  const incomingReference = cleanText(planningReference);
+  const resolvedReference = incomingReference || previousReference || null;
   const state = {
     acp_case_number: caseNumber,
     source_url: canonicalCaseUrl(caseNumber, row.LINKABPWEB),
@@ -143,14 +144,10 @@ async function stageResult(client, row, lookupStatus, planningReference = null, 
     source_updated_at: row.UPDATED_ON ? new Date(row.UPDATED_ON).toISOString() : null,
     category: cleanText(row.CATEGORY),
     lookup_status: lookupStatus,
-    planning_authority_case_reference: planningReference,
+    planning_authority_case_reference: resolvedReference,
     lookup_error: errorMessage ? String(errorMessage).slice(0, 500) : null,
   };
   const currentFingerprint = fingerprint(state);
-
-  const existing = await client.query('select fingerprint, state from source_state where source_key = $1', [sourceKey]);
-  const before = existing.rows[0]?.state || null;
-  const previousFingerprint = existing.rows[0]?.fingerprint || null;
 
   await client.query(`
     insert into source_state (source_key, fingerprint, state, first_seen_at, last_seen_at, updated_at)
@@ -162,7 +159,11 @@ async function stageResult(client, row, lookupStatus, planningReference = null, 
       updated_at = now()
   `, [sourceKey, currentFingerprint, JSON.stringify(state)]);
 
-  if (planningReference && previousFingerprint !== currentFingerprint) {
+  // Emit only newly discovered or changed planning-authority references. A
+  // transient lookup failure must not clear a verified reference and cause a
+  // duplicate event when the same reference is recovered on a later run.
+  const referenceChanged = Boolean(incomingReference) && incomingReference !== previousReference;
+  if (referenceChanged) {
     await client.query(`
       insert into change_events (source_key, event_type, before_state, after_state)
       values ($1, 'historical_appeal_reference', $2::jsonb, $3::jsonb)
@@ -172,21 +173,27 @@ async function stageResult(client, row, lookupStatus, planningReference = null, 
   return false;
 }
 
-async function main() {
+export async function main() {
+  const connectionString = process.env.WORKER_DATABASE_URL;
+  if (!connectionString) throw new Error('WORKER_DATABASE_URL is required');
+  const { default: pg } = await import('pg');
+  const { Client } = pg;
   const client = new Client({ connectionString, ssl: { rejectUnauthorized: false } });
   await client.connect();
   const startedAt = new Date().toISOString();
+  let savedCursor = {};
 
   try {
     const jobResult = await client.query('select cursor, last_status from worker_jobs where job_key = $1', [JOB_KEY]);
     const current = jobResult.rows[0];
+    savedCursor = current?.cursor || {};
     if (current?.last_status === 'complete' && process.env.RESET_WORKER_CURSOR !== 'true') {
       console.log(JSON.stringify({ status: 'complete', message: 'Historical catch-up already completed. Set RESET_WORKER_CURSOR=true to rescan.' }, null, 2));
       return;
     }
 
-    const offset = Number(current?.cursor?.offset || 0);
-    await upsertJob(client, { cursor: { offset }, lastStartedAt: startedAt, status: 'running', error: null });
+    const offset = Number(savedCursor.offset || 0);
+    await upsertJob(client, { cursor: { ...savedCursor, offset }, lastStartedAt: startedAt, status: 'running', error: null });
 
     const features = await fetchSourceBatch(offset);
     let found = 0;
@@ -228,7 +235,7 @@ async function main() {
     const complete = features.length < BATCH_SIZE;
     const nextOffset = complete ? offset + features.length : offset + BATCH_SIZE;
     await upsertJob(client, {
-      cursor: { offset: nextOffset },
+      cursor: { ...savedCursor, offset: nextOffset },
       lastStartedAt: startedAt,
       lastCompletedAt: new Date().toISOString(),
       status: complete ? 'complete' : 'ready',
@@ -238,7 +245,7 @@ async function main() {
     console.log(JSON.stringify({ offset, attempted: features.length, found, notFound, failed, stagedEvents: events, nextOffset, complete }, null, 2));
   } catch (error) {
     await upsertJob(client, {
-      cursor: {},
+      cursor: savedCursor,
       lastStartedAt: startedAt,
       status: 'failed',
       error: error instanceof Error ? error.message : String(error),
@@ -249,4 +256,4 @@ async function main() {
   }
 }
 
-await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

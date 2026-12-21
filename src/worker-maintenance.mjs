@@ -1,13 +1,8 @@
-import pg from 'pg';
+import { pathToFileURL } from 'node:url';
 import { recoverStaleLeases } from './worker-platform.mjs';
 
-const { Client } = pg;
-const connectionString = process.env.WORKER_DATABASE_URL;
-if (!connectionString) throw new Error('WORKER_DATABASE_URL is required');
-
-const client = new Client({connectionString,ssl:{rejectUnauthorized:false}}); await client.connect();
-try {
-  const recovered = await recoverStaleLeases(client, Number(process.env.STALE_LEASE_MINUTES || 120));
+export async function collectMaintenance(client, staleLeaseMinutes = 120) {
+  const recovered = await recoverStaleLeases(client, staleLeaseMinutes);
   const {rows:queues}=await client.query(`
     select job_type,status,count(*)::int as count,
            count(*) filter(where applied_at is null)::int as unapplied,
@@ -32,5 +27,22 @@ try {
     order by greatest(coalesce((state->>'consecutive_failures')::int,0),coalesce((state->>'http_429')::int,0)) desc, source_key
     limit 50
   `);
-  console.log(JSON.stringify({recoveredStaleLeases:recovered,queues,deadLetters:dead,sourceHealth:health},null,2));
-} finally { await client.end().catch(()=>{}); }
+  return {recoveredStaleLeases:recovered,queues,deadLetters:dead,sourceHealth:health};
+}
+
+async function main() {
+  const connectionString = process.env.WORKER_DATABASE_URL;
+  if (!connectionString) throw new Error('WORKER_DATABASE_URL is required');
+  const { default: pg } = await import('pg');
+  const { Client } = pg;
+  const client = new Client({ connectionString, ssl: { rejectUnauthorized: false } });
+  await client.connect();
+  try {
+    const report = await collectMaintenance(client, Number(process.env.STALE_LEASE_MINUTES || 120));
+    console.log(JSON.stringify(report, null, 2));
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

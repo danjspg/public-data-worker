@@ -24,3 +24,23 @@ Checkout: separate clone of `danjspg/public-data-worker` (no OpenList changes, n
 - Added `tests/offline-isolation.test.mjs`.
 
 Verification: `npm test` — 97 passing, 0 failing (95 existing + 2 isolation tests), including with `node_modules` temporarily removed. `npm run test:syntax` — 87 files OK.
+
+## Step 2: reliability fixes and regression coverage
+
+Genuine defects repaired:
+- `src/procurement-ogp.mjs`: incremental date filtering used `Math.max()` on date strings, which coerces to `NaN`, so incremental runs selected and staged nothing. Replaced with deterministic ISO-string ordering; added regression coverage.
+- `src/procurement-ogp.mjs`: failure handling overwrote the durable backfill cursor with `{ failed_at }`; now preserves the prior cursor.
+- `src/historical-appeals.mjs`: failure handling overwrote the durable offset cursor with `{}`; now preserves the loaded cursor. Transient failure/not-found lookups also clobbered verified planning references and caused duplicate `historical_appeal_reference` events on recovery; verified references are now preserved and events emit only for newly discovered/changed references. CLI entrypoint is now guarded and exported helpers are testable offline.
+- `src/worker-platform.mjs`: retry/dead-letter and stale-lease recovery now clear `leased_at`, and stale recovery repairs the error-message separator.
+- `src/current-appeals.mjs`: job status updates no longer erase a previously persisted cursor when no new cursor is supplied, and preserve last completion timestamps.
+- `src/eplan-source.mjs`: bounded retry helper now preserves the final retryable HTTP status (e.g. `http_503`) instead of losing it as `fetch_error`, while still bounding detail lookups to two attempts and immediately returning 403/429/404. Exported retry helper for offline tests.
+- `src/eplan-lifecycle.mjs` and `src/worker-maintenance.mjs`: split pure/worker logic from CLI connection setup so PR #69 behavior can be tested offline without inheriting credentials or opening a database connection.
+
+Regression coverage added:
+- PR #69 behavior: 12-failure source circuit, immediate 403/429 circuit opening, blocked responses deferred not completed, lease restoration on every deferral path, time-budget stop, busy scheduler rollback, maintenance backlog fields.
+- Retry limits: dead-letter boundary/delays, stale lease recovery, ePlan detail max 2 attempts, no-retry statuses.
+- Cursor persistence: durable campaign cursor helpers, historical appeals cursor updates, OGP failure cursor preservation, bounded backfill advancement.
+- Duplicate events: historical appeal reference recovery/replacement, OGP unchanged fingerprint skipping, BCMS recent cursor/field progression and malformed ordering/date handling.
+- Strengthened existing BCMS recent-window assertions (bounds, invalid dates, empty/null pages, ordering, exhaustion) and planning-category-sweep transaction/lock assertions without weakening original tests.
+
+Verification: `npm test` — 132 passing, 0 failing across 25 test files; `npm run test:syntax` — 93 files OK.
