@@ -83,14 +83,16 @@ export async function deferOrDeadLetter(client, item, error, { maxAttempts = 8, 
   const message = String(error instanceof Error ? error.message : error).slice(0, 500);
   if (attempts >= maxAttempts) {
     await client.query(`
-      update work_items set status='failed',last_error=$2,completed_at=now(),updated_at=now() where id=$1
+      update work_items
+      set status='failed',leased_at=null,last_error=$2,completed_at=now(),updated_at=now()
+      where id=$1
     `, [item.id, `dead_letter:${message}`]);
     return { deadLettered: true, delayMinutes: null };
   }
   const delayMinutes = Math.min(360, Math.round(baseMinutes * (2 ** Math.min(attempts - 1, 6))));
   await client.query(`
     update work_items
-    set status='pending',result=null,available_at=now()+($2 || ' minutes')::interval,last_error=$3,completed_at=null,updated_at=now()
+    set status='pending',leased_at=null,result=null,available_at=now()+($2 || ' minutes')::interval,last_error=$3,completed_at=null,updated_at=now()
     where id=$1
   `, [item.id, String(delayMinutes), `retryable:${message}`]);
   return { deadLettered: false, delayMinutes };
@@ -99,7 +101,12 @@ export async function deferOrDeadLetter(client, item, error, { maxAttempts = 8, 
 export async function recoverStaleLeases(client, minutes = 120) {
   const { rowCount } = await client.query(`
     update work_items
-    set status='pending',available_at=now(),last_error=coalesce(last_error,'') || ' | recovered_stale_lease',updated_at=now()
+    set status='pending',leased_at=null,completed_at=null,available_at=now(),
+        last_error=case
+          when coalesce(last_error,'') = '' then 'recovered_stale_lease'
+          else last_error || ' | recovered_stale_lease'
+        end,
+        updated_at=now()
     where status='running' and applied_at is null and leased_at < now()-($1 || ' minutes')::interval
   `, [String(minutes)]);
   return rowCount || 0;

@@ -79,17 +79,19 @@ function parseEplanApplication(html,authorityCode,expectedReference){
   };
 }
 async function fetchWithRetry(url,options={},timeoutMs=20000,maxAttempts=4){
-  let lastError=null;
+  let lastError=null,lastResponse=null;
   for(let attempt=1;attempt<=maxAttempts;attempt++){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
     try{
       const response=await fetch(url,{...options,headers:{'User-Agent':'Public records data worker',...(options.headers||{})},signal:controller.signal});
       if(response.ok || response.status===429)return response;
+      lastResponse=response;
       lastError=new Error(`HTTP ${response.status}`);
       if(!RETRYABLE.has(response.status))return response;
-    }catch(error){lastError=error;}finally{clearTimeout(timer);}
+    }catch(error){lastError=error;lastResponse=null;}finally{clearTimeout(timer);}
     if(attempt<maxAttempts)await sleep(attempt*750);
   }
+  if(lastResponse)return lastResponse;
   throw lastError||new Error('request failed');
 }
 async function fetchEplanApplication(authorityCode,reference){
@@ -198,4 +200,4 @@ async function fetchEplanReceivedReferences(authorityCode,days=42){
   return {references:[...refs],listing_url:listingUrl,search_url:searchUrl,window_days:windowDays,authority_id:authorityId,pages_checked:pages.length+1};
 }
 
-export { normaliseReference, parseEplanApplication, fetchEplanApplication, fetchEplanReceivedReferences };
+export { normaliseReference, parseEplanApplication, fetchWithRetry, fetchEplanApplication, fetchEplanReceivedReferences };

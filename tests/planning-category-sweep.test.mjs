@@ -49,4 +49,34 @@ test('corrupt cursors fail closed', async () => {
 test('duplicate cursor cannot silently advance a campaign', async () => {
   const db = fake({ collision: true });
   await assert.rejects(enqueuePlanningCategorySweep(db), /Duplicate category-corpus/);
+  assert.ok(db.calls.some(({ sql }) => sql === 'rollback'));
+});
+
+test('concurrent scheduler cannot enqueue or commit work', async () => {
+  const calls = [];
+  const db = {
+    async query(sql, args = []) {
+      calls.push({ sql, args });
+      if (sql.includes('pg_try_advisory_xact_lock')) return { rows: [{ acquired: false }] };
+      return { rows: [] };
+    }
+  };
+  const result = await enqueuePlanningCategorySweep(db);
+  assert.deepEqual(result, { queued: false, reason: 'another_scheduler_running' });
+  assert.ok(calls.some(({ sql }) => sql === 'rollback'));
+  assert.ok(!calls.some(({ sql }) => sql === 'commit'));
+  assert.ok(!calls.some(({ sql }) => sql.includes('insert into work_items')));
+});
+
+test('outstanding and corrupt-cursor outcomes commit or roll back explicitly', async () => {
+  const outstanding = fake({ outstanding: { id: 5, status: 'pending' } });
+  const result = await enqueuePlanningCategorySweep(outstanding);
+  assert.equal(result.reason, 'outstanding');
+  assert.ok(outstanding.calls.some(({ sql }) => sql === 'commit'));
+  assert.ok(!outstanding.calls.some(({ sql }) => sql === 'rollback'));
+
+  const complete = fake({ complete: true });
+  await enqueuePlanningCategorySweep(complete);
+  assert.ok(complete.calls.some(({ sql }) => sql === 'commit'));
+  assert.ok(!complete.calls.some(({ sql }) => sql === 'rollback'));
 });

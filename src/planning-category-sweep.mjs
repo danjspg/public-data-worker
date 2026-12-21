@@ -1,6 +1,4 @@
-import pg from 'pg';
 import { pathToFileURL } from 'node:url';
-const { Client } = pg;
 export const CATEGORY_SWEEP_JOB = 'planning-category-corpus-v1';
 export const CATEGORY_SWEEP_TYPE = 'planning_category_corpus';
 export const ZERO_CURSOR = '00000000-0000-0000-0000-000000000000';
@@ -46,6 +44,8 @@ export async function enqueuePlanningCategorySweep(client) {
 
 async function main() {
   if (!process.env.WORKER_DATABASE_URL) throw new Error('WORKER_DATABASE_URL is required');
+  const { default: pg } = await import('pg');
+  const { Client } = pg;
   const client = new Client({ connectionString: process.env.WORKER_DATABASE_URL, ssl: { rejectUnauthorized: false } });
   await client.connect();
   try {

@@ -1,16 +1,7 @@
-import pg from 'pg';
+import { pathToFileURL } from 'node:url';
 import { isSourceUnavailable, observeSource } from './source-circuit.mjs';
 import { fetchEplanApplication } from './eplan-source.mjs';
 
-const { Client } = pg;
-const connectionString = process.env.WORKER_DATABASE_URL;
-if (!connectionString) throw new Error('WORKER_DATABASE_URL is required');
-
-const LIMIT = Math.max(1, Math.min(Number(process.env.EPLAN_WORKER_LIMIT || 12000), 12000));
-const CONCURRENCY = Math.max(1, Math.min(Number(process.env.EPLAN_WORKER_CONCURRENCY || 6), 8));
-const PACE_MS = Math.max(100, Number(process.env.EPLAN_WORKER_PACE_MS || 250));
-const TIME_BUDGET_MS = Math.max(60_000, Number(process.env.EPLAN_WORKER_TIME_BUDGET_MS || 70 * 60 * 1000));
-const startedAt = Date.now();
 const TRACKED_FIELDS = [
   'status','decision_text','valid_date','decision_date','decision_due_date','final_grant_date',
   'further_information_requested_date','further_information_received_date','withdrawal_date',
@@ -22,7 +13,7 @@ function statusComparable(value){
   const comparableValue=comparable(value);
   return comparableValue===null?null:comparableValue.normalize('NFKC').toLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();
 }
-function lifecycleDelta(input,result){
+export function lifecycleDelta(input,result){
   const delta={};
   for(const field of TRACKED_FIELDS){
     const incoming=field==='status'?statusComparable(result?.[field]):comparable(result?.[field]);
@@ -57,7 +48,7 @@ function decisionStatus(value){
   if(/\b(?:grant|granted|refuse|refused|refusal|conditional|unconditional|approve|approved|approval)\b/.test(key))return 'decision_made';
   return 'unknown';
 }
-function resolveSourceLifecycle(result){
+export function resolveSourceLifecycle(result){
   const raw=normaliseSourceStatus(result?.status);
   const decision=decisionStatus(result?.decision_text);
   if(result?.appeal_decision_date)return 'appeal_decided';
@@ -77,90 +68,99 @@ function resolveSourceLifecycle(result){
   return raw;
 }
 
-const client = new Client({ connectionString, ssl: { rejectUnauthorized: false } });
-await client.connect();
-let processed = 0, completed = 0, deferred = 0, failed = 0, fieldChanges = 0, lifecycleChanges = 0, rawStatusChanges = 0, stateRecorded = 0;
-let stoppedForTimeBudget = false;
-const sourceCircuits = new Map();
+export async function runEplanLifecycle({
+  client,
+  fetchApplication = fetchEplanApplication,
+  limit = 12000,
+  concurrency = 6,
+  paceMs = 250,
+  timeBudgetMs = 70 * 60 * 1000,
+  sleepImpl = sleep,
+  now = () => Date.now(),
+} = {}) {
+  if (!client) throw new Error('runEplanLifecycle requires a database client');
+  const startedAt = now();
+  let processed = 0, completed = 0, deferred = 0, failed = 0, fieldChanges = 0, lifecycleChanges = 0, rawStatusChanges = 0, stateRecorded = 0;
+  let stoppedForTimeBudget = false;
+  const sourceCircuits = new Map();
 
-async function persistFetched(item,result){
-  try {
-    if (isSourceUnavailable(result)) {
-      await client.query(`
-        update work_items
-        set status='pending', leased_at=null, result=null, available_at=now()+interval '30 minutes', last_error=$2, completed_at=null, updated_at=now()
-        where id=$1
-      `,[item.id,String(result.error || result.reason).slice(0,500)]);
-      deferred += 1;
-      return;
-    }
-
-    const delta=result.ok ? lifecycleDelta(item.input,result) : {};
-    const changeDetected=Object.keys(delta).length>0;
-    const sourceResolvedStatus=result.ok?resolveSourceLifecycle(result):null;
-    const previousResolvedStatus=comparable(item.input?.normalized_status);
-    const lifecycleChangeDetected=Boolean(sourceResolvedStatus&&sourceResolvedStatus!=='unknown'&&sourceResolvedStatus!==previousResolvedStatus);
-    const rawStatusChangeDetected=Object.hasOwn(delta,'status');
-    const consumeInWorker=item.job_type==='eplan_active_lifecycle' && (!result.ok || !changeDetected);
-    const checkedAt=new Date().toISOString();
-    const enrichedResult={...result,change_detected:changeDetected,lifecycle_change_detected:lifecycleChangeDetected,status_change_detected:lifecycleChangeDetected,raw_status_change_detected:rawStatusChangeDetected,source_resolved_status:sourceResolvedStatus,previous_normalized_status:previousResolvedStatus,delta,checked_at:checkedAt,source_type:'eplan'};
-    await client.query('begin');
+  async function persistFetched(item,result){
     try {
+      if (isSourceUnavailable(result)) {
+        await client.query(`
+          update work_items
+          set status='pending', leased_at=null, result=null, available_at=now()+interval '30 minutes', last_error=$2, completed_at=null, updated_at=now()
+          where id=$1
+        `,[item.id,String(result.error || result.reason).slice(0,500)]);
+        deferred += 1;
+        return;
+      }
+
+      const delta=result.ok ? lifecycleDelta(item.input,result) : {};
+      const changeDetected=Object.keys(delta).length>0;
+      const sourceResolvedStatus=result.ok?resolveSourceLifecycle(result):null;
+      const previousResolvedStatus=comparable(item.input?.normalized_status);
+      const lifecycleChangeDetected=Boolean(sourceResolvedStatus&&sourceResolvedStatus!=='unknown'&&sourceResolvedStatus!==previousResolvedStatus);
+      const rawStatusChangeDetected=Object.hasOwn(delta,'status');
+      const consumeInWorker=item.job_type==='eplan_active_lifecycle' && (!result.ok || !changeDetected);
+      const checkedAt=new Date().toISOString();
+      const enrichedResult={...result,change_detected:changeDetected,lifecycle_change_detected:lifecycleChangeDetected,status_change_detected:lifecycleChangeDetected,raw_status_change_detected:rawStatusChangeDetected,source_resolved_status:sourceResolvedStatus,previous_normalized_status:previousResolvedStatus,delta,checked_at:checkedAt,source_type:'eplan'};
+      await client.query('begin');
+      try {
+        await client.query(`
+          update work_items
+          set status='completed', result=$2::jsonb,
+              applied_at=case when $3 then now() else applied_at end,
+              completed_at=now(), last_error=null, updated_at=now()
+          where id=$1
+        `, [item.id, JSON.stringify(enrichedResult), consumeInWorker]);
+        if(item.job_type==='eplan_active_lifecycle' && item.input?.application_id){
+          await client.query(`
+            insert into source_sync_state(job_family,application_key,last_checked_at,last_seen_change_at,metadata,updated_at)
+            values(
+              'eplan_active_lifecycle',$1,$2::timestamptz,
+              case when $3 then $2::timestamptz else null::timestamptz end,
+              jsonb_build_object(
+                'source_type','eplan',
+                'last_source_status',case when $4 then 'found' else 'unavailable' end,
+                'last_source_error',case when $4 then null else $5::text end,
+                'reference',$6::text,
+                'authority',$7::text,
+                'pending_prod_change',$3::boolean,
+                'lifecycle_change_detected',$8::boolean,
+                'status_change_detected',$8::boolean,
+                'source_resolved_status',$9::text,
+                'previous_normalized_status',$10::text
+              ),now()
+            )
+            on conflict(job_family,application_key) do update
+            set last_checked_at=excluded.last_checked_at,
+                last_seen_change_at=case when $3 then excluded.last_checked_at else source_sync_state.last_seen_change_at end,
+                metadata=coalesce(source_sync_state.metadata,'{}'::jsonb)||excluded.metadata,
+                updated_at=now()
+          `,[String(item.input.application_id),checkedAt,changeDetected,result.ok,result.reason||null,item.input.reference||null,item.input.local_authority_code||null,lifecycleChangeDetected,sourceResolvedStatus,previousResolvedStatus]);
+          stateRecorded += 1;
+        }
+        await client.query('commit');
+      } catch (stateError) {
+        await client.query('rollback').catch(()=>{});
+        throw stateError;
+      }
+      completed += 1;
+      if(changeDetected)fieldChanges += 1;
+      if(lifecycleChangeDetected)lifecycleChanges += 1;
+      if(rawStatusChangeDetected)rawStatusChanges += 1;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       await client.query(`
         update work_items
-        set status='completed', result=$2::jsonb,
-            applied_at=case when $3 then now() else applied_at end,
-            completed_at=now(), last_error=null, updated_at=now()
+        set status='pending', leased_at=null, available_at=now()+interval '30 minutes', last_error=$2, completed_at=null, updated_at=now()
         where id=$1
-      `, [item.id, JSON.stringify(enrichedResult), consumeInWorker]);
-      if(item.job_type==='eplan_active_lifecycle' && item.input?.application_id){
-        await client.query(`
-          insert into source_sync_state(job_family,application_key,last_checked_at,last_seen_change_at,metadata,updated_at)
-          values(
-            'eplan_active_lifecycle',$1,$2::timestamptz,
-            case when $3 then $2::timestamptz else null::timestamptz end,
-            jsonb_build_object(
-              'source_type','eplan',
-              'last_source_status',case when $4 then 'found' else 'unavailable' end,
-              'last_source_error',case when $4 then null else $5::text end,
-              'reference',$6::text,
-              'authority',$7::text,
-              'pending_prod_change',$3::boolean,
-              'lifecycle_change_detected',$8::boolean,
-              'status_change_detected',$8::boolean,
-              'source_resolved_status',$9::text,
-              'previous_normalized_status',$10::text
-            ),now()
-          )
-          on conflict(job_family,application_key) do update
-          set last_checked_at=excluded.last_checked_at,
-              last_seen_change_at=case when $3 then excluded.last_checked_at else source_sync_state.last_seen_change_at end,
-              metadata=coalesce(source_sync_state.metadata,'{}'::jsonb)||excluded.metadata,
-              updated_at=now()
-        `,[String(item.input.application_id),checkedAt,changeDetected,result.ok,result.reason||null,item.input.reference||null,item.input.local_authority_code||null,lifecycleChangeDetected,sourceResolvedStatus,previousResolvedStatus]);
-        stateRecorded += 1;
-      }
-      await client.query('commit');
-    } catch (stateError) {
-      await client.query('rollback').catch(()=>{});
-      throw stateError;
+      `, [item.id, message.slice(0,500)]).catch(()=>{});
+      deferred += 1;
     }
-    completed += 1;
-    if(changeDetected)fieldChanges += 1;
-    if(lifecycleChangeDetected)lifecycleChanges += 1;
-    if(rawStatusChangeDetected)rawStatusChanges += 1;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await client.query(`
-      update work_items
-      set status='pending', leased_at=null, available_at=now()+interval '30 minutes', last_error=$2, completed_at=null, updated_at=now()
-      where id=$1
-    `, [item.id, message.slice(0,500)]).catch(()=>{});
-    deferred += 1;
   }
-}
 
-try {
   // Every source fetch is live. When the daily enqueue has accumulated several
   // pending checks for one application, fetching the older copies would repeat
   // the same work. Keep the newest pending check and retire older unstarted ones.
@@ -198,25 +198,26 @@ try {
       and status = 'pending'
       and applied_at is null
       and available_at <= now()
-    order by case when job_type='eplan_active_lifecycle' then 0 else 1 end,\n      case when job_type='eplan_active_lifecycle' then coalesce((input->>'priority')::int,0) else 0 end desc, id
+    order by case when job_type='eplan_active_lifecycle' then 0 else 1 end,
+      case when job_type='eplan_active_lifecycle' then coalesce((input->>'priority')::int,0) else 0 end desc, id
     limit $1
-  `, [LIMIT]);
+  `, [limit]);
 
-  for(let offset=0;offset<rows.length;offset+=CONCURRENCY){
-    if (Date.now() - startedAt >= TIME_BUDGET_MS) {
+  for(let offset=0;offset<rows.length;offset+=concurrency){
+    if (now() - startedAt >= timeBudgetMs) {
       stoppedForTimeBudget = true;
       break;
     }
 
-    const chunk=rows.slice(offset,offset+CONCURRENCY);
+    const chunk=rows.slice(offset,offset+concurrency);
     for(const item of chunk){
       processed += 1;
       await client.query("update work_items set status='running', leased_at=now(), attempts=attempts+1, updated_at=now() where id=$1", [item.id]);
     }
 
     const fetched=await Promise.all(chunk.map(async(item,index)=>{
-      if(index>0)await sleep(index*PACE_MS);
-      try{return await fetchEplanApplication(item.input.local_authority_code,item.input.reference);}
+      if(index>0)await sleepImpl(index*paceMs);
+      try{return await fetchApplication(item.input.local_authority_code,item.input.reference);}
       catch(error){return {ok:false,reason:'fetch_error',error:String(error)};}
     }));
 
@@ -227,7 +228,28 @@ try {
     if (sourceCircuits.get('eplan')?.open) break;
   }
 
-  console.log(JSON.stringify({ selected: rows.length, processed, completed, changed:lifecycleChanges, lifecycleChanges, rawStatusChanges, fieldChanges, deferred, failed, stateRecorded, concurrency:CONCURRENCY, paceMs:PACE_MS, timeBudgetMs:TIME_BUDGET_MS, stoppedForTimeBudget, sourceCircuitOpen: Boolean(sourceCircuits.get('eplan')?.open), remainingUnattempted: rows.length-processed, supersededPending: supersededPending.rowCount || 0 }, null, 2));
-} finally {
-  await client.end().catch(() => {});
+  return { selected: rows.length, processed, completed, changed:lifecycleChanges, lifecycleChanges, rawStatusChanges, fieldChanges, deferred, failed, stateRecorded, concurrency, paceMs, timeBudgetMs, stoppedForTimeBudget, sourceCircuitOpen: Boolean(sourceCircuits.get('eplan')?.open), remainingUnattempted: rows.length-processed, supersededPending: supersededPending.rowCount || 0 };
 }
+
+async function main() {
+  const connectionString = process.env.WORKER_DATABASE_URL;
+  if (!connectionString) throw new Error('WORKER_DATABASE_URL is required');
+  const { default: pg } = await import('pg');
+  const { Client } = pg;
+  const client = new Client({ connectionString, ssl: { rejectUnauthorized: false } });
+  await client.connect();
+  try {
+    const report = await runEplanLifecycle({
+      client,
+      limit: Math.max(1, Math.min(Number(process.env.EPLAN_WORKER_LIMIT || 12000), 12000)),
+      concurrency: Math.max(1, Math.min(Number(process.env.EPLAN_WORKER_CONCURRENCY || 6), 8)),
+      paceMs: Math.max(100, Number(process.env.EPLAN_WORKER_PACE_MS || 250)),
+      timeBudgetMs: Math.max(60_000, Number(process.env.EPLAN_WORKER_TIME_BUDGET_MS || 70 * 60 * 1000)),
+    });
+    console.log(JSON.stringify(report, null, 2));
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

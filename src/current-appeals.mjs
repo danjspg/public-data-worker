@@ -111,7 +111,11 @@ async function readReferenceCache(client) {
 async function upsertJob(client, values) {
   await client.query(`insert into worker_jobs(job_key,cursor,last_started_at,last_completed_at,last_status,last_error,updated_at)
     values('acp-current-refresh',$1::jsonb,$2,$3,$4,$5,now())
-    on conflict(job_key) do update set cursor=excluded.cursor,last_started_at=excluded.last_started_at,last_completed_at=excluded.last_completed_at,last_status=excluded.last_status,last_error=excluded.last_error,updated_at=now()`,
+    on conflict(job_key) do update set
+      cursor=case when excluded.cursor = '{}'::jsonb then worker_jobs.cursor else excluded.cursor end,
+      last_started_at=coalesce(excluded.last_started_at,worker_jobs.last_started_at),
+      last_completed_at=coalesce(excluded.last_completed_at,worker_jobs.last_completed_at),
+      last_status=excluded.last_status,last_error=excluded.last_error,updated_at=now()`,
     [JSON.stringify(values.cursor || {}), values.startedAt || null, values.completedAt || null, values.status || null, values.error || null]);
 }
 async function stageCases(client, cases, refs, lookupStates) {

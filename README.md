@@ -25,3 +25,9 @@ The workflow needs one repository secret: `WORKER_DATABASE_URL`.
 4. Apply `sql/001_worker_schema.sql`.
 5. Run `npm run health`.
 6. Run `npm run catchup:appeals` for a bounded catch-up pass.
+
+## Offline regression tests
+
+Run `npm test` to execute every regression test in `test/` and `tests/`. The suite is fully offline: a preload removes inherited database/API credentials and blocks `fetch`, HTTP/HTTPS, TCP and TLS connections. It runs without installing runtime dependencies.
+
+Run `npm run test:syntax` to syntax-check every `.mjs` file, or `npm run test:all` for both checks.
