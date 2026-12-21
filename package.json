@@ -7,6 +7,9 @@
     "node": ">=22"
   },
   "scripts": {
+    "test": "node --import ./test/offline-setup.mjs --test test tests",
+    "test:syntax": "node scripts/check-syntax.mjs",
+    "test:all": "node scripts/check-syntax.mjs && node --import ./test/offline-setup.mjs --test test tests",
     "health": "node src/health.mjs",
     "catchup:appeals": "node src/historical-appeals.mjs",
     "work:eplan-lifecycle": "node src/eplan-lifecycle.mjs",
