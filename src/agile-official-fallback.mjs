@@ -8,7 +8,8 @@ import { FINGAL_ARCGIS_URL, FINGAL_REF } from './council-fingal-arcgis.mjs';
 import { eplanDecisionText, NATIONAL_ARCGIS_QUERY_URL } from './eplan-national-fallback.mjs';
 
 export const AGILE_FALLBACK_MAX_AGE_DAYS = 21;
-export const AGILE_FALLBACK_MAX_BATCH = 100;
+// Keep GET query URLs safely below the ~2 KB official ArcGIS gateway limit.
+export const AGILE_FALLBACK_MAX_BATCH = 40;
 export const CORK_MAPALERTS_LIFECYCLE_CUTOFF = '2026-08-01';
 export const CORK_COUNTY_REF = /^\d{2}\/\d{4,6}$/;
 
