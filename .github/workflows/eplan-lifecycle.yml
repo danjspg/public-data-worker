@@ -1,6 +1,8 @@
 name: "[PUBLIC] Process queued ePlan lifecycle work"
 
 on:
+  # Hourly execution is owned by Cloudflare ops-scheduler (12 * * * *).
+  # A second GitHub schedule here duplicated every hourly run.
   push:
     branches: [main]
     paths:
@@ -9,8 +11,6 @@ on:
       - "src/eplan-source.mjs"
       - "src/planning-source-registry.mjs"
       - "package.json"
-  schedule:
-    - cron: "15 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -43,4 +43,4 @@ jobs:
         run: npm run work:eplan-lifecycle
 
 # Public source fetching is isolated here; production writes remain private.
-# Hourly fallback passes let the worker use the full 24-hour day. Completed/no-change items are consumed in the worker, so later passes only retry or finish remaining work. Source concurrency remains capped at 6.
+# Cloudflare ops-scheduler dispatches the hourly passes via OpenList. Completed/no-change items are consumed in the worker, so later passes only retry or finish remaining work. Source concurrency remains capped at 6.

@@ -8,6 +8,10 @@ on:
       - '.github/workflows/appeal-enrichment-validation.yml'
 permissions:
   contents: read
+concurrency:
+  group: appeal-enrichment-validation-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate:
     runs-on: ubuntu-latest

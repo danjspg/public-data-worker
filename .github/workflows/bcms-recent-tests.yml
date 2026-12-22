@@ -8,9 +8,14 @@ on:
       - ".github/workflows/bcms-recent-tests.yml"
 permissions:
   contents: read
+concurrency:
+  group: bcms-recent-tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
