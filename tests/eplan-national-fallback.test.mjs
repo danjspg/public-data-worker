@@ -68,7 +68,10 @@ test('ArcGIS fallback replaces unreachable ePlan detail fetches and records hone
   assert.equal(syncCalls.every(({ args }) => args[10] === 'national_arcgis' && args[11] === true), true);
   const completed = db.calls.filter(({ sql }) => sql.includes("set status='completed'") && sql.includes('result=$2::jsonb'));
   assert.equal(completed.length, 3);
-  assert.equal(completed.every(({ args }) => JSON.parse(args[1]).fallback_used === true), true);
+  assert.equal(completed.every(({ args }) => {
+    const value = JSON.parse(args[1]);
+    return value.fallback_used === true && value.source_type === 'national_arcgis' && value.source_preferred === 'eplan';
+  }), true);
 });
 
 test('missing fallback records remain pending and are deferred, never marked checked', async () => {
