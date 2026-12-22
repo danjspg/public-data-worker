@@ -21,17 +21,21 @@ jobs:
       - name: Fetch pending official records from runner
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
-        run: node --input-type=module <<'NODE'
+        run: |
+          node --input-type=module <<'NODE'
           import pg from 'pg'
           const db = new pg.Client({ connectionString: process.env.WORKER_DATABASE_URL, ssl:{rejectUnauthorized:false} })
           await db.connect()
-          const { rows } = await db.query(`select input->>'local_authority_code' authority, input->>'reference' reference
-            from work_items where job_type='active_planning_agile_detail' and status='pending' and applied_at is null
-            and input->>'local_authority_code' in ('CORKCITY','FINGAL','WEXFORD','SOUTHDUBLIN')
-            order by id limit 120`)
+          const rows = []
+          for (const authority of ['CORKCITY','FINGAL','SOUTHDUBLIN','WEXFORD']) {
+            const result = await db.query(`select input->>'reference' reference
+              from work_items where job_type='active_planning_agile_detail' and status='pending' and applied_at is null
+              and input->>'local_authority_code'=$1 order by id limit 25`, [authority])
+            for (const row of result.rows) rows.push({ authority, reference: row.reference })
+          }
           await db.end()
           for (const authority of ['CORKCITY','FINGAL','SOUTHDUBLIN','WEXFORD']) {
-            const refs = rows.filter(r=>r.authority===authority).map(r=>r.reference.replace(/\s+/g,'').toUpperCase())
+            const refs = rows.filter(r=>r.authority===authority).map(r=>String(r.reference).replace(/\s+/g,'').toUpperCase())
             console.log('AUTH', authority, 'refs', refs.length, refs.slice(0,3))
             if (!refs.length) continue
             const bases = {
