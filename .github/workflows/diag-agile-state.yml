@@ -1,4 +1,4 @@
-﻿name: Diagnostic ArcGIS pending batches
+﻿name: Reset Agile fallback transient fetch deferrals
 
 on:
   push:
@@ -9,16 +9,16 @@ permissions:
   contents: read
 
 jobs:
-  probe:
+  reset:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund >/dev/null 2>&1
-      - name: Fetch pending official records from runner
+      - name: Make only failed-fetch fallback checks immediately due again
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
         run: |
@@ -26,36 +26,13 @@ jobs:
           import pg from 'pg'
           const db = new pg.Client({ connectionString: process.env.WORKER_DATABASE_URL, ssl:{rejectUnauthorized:false} })
           await db.connect()
-          const rows = []
-          for (const authority of ['CORKCITY','FINGAL','SOUTHDUBLIN','WEXFORD']) {
-            const result = await db.query(`select input->>'reference' reference
-              from work_items where job_type='active_planning_agile_detail' and status='pending' and applied_at is null
-              and input->>'local_authority_code'=$1 order by id limit 25`, [authority])
-            for (const row of result.rows) rows.push({ authority, reference: row.reference })
-          }
-          await db.end()
-          for (const authority of ['CORKCITY','FINGAL','SOUTHDUBLIN','WEXFORD']) {
-            const refs = rows.filter(r=>r.authority===authority).map(r=>String(r.reference).replace(/\s+/g,'').toUpperCase())
-            console.log('AUTH', authority, 'refs', refs.length, refs.slice(0,3))
-            if (!refs.length) continue
-            const bases = {
-              CORKCITY: ['https://services-eu1.arcgis.com/f0ZQOHXBIeLonX0V/arcgis/rest/services/PlanningPolygonAPAS_view/FeatureServer/0', 'PlanningRefNo', 'PlanningRefNo,recievedDate,appStatus,publicStatus,Decision,decisionDate,finalgrantdate,fiRequestDate,fiRecievedDate,decisionDueDate,dateAppealSubmitted,appealdecision,dateAppealDecision'],
-              FINGAL: ['https://services5.arcgis.com/CI1e5PKQXvJgmJK8/arcgis/rest/services/PlanningApplicationsFingal/FeatureServer/0', 'PLANNING_REFERENCE', 'PLANNING_REFERENCE,CURRENT_STATUS,DECISION_DATE,REGISTRATION_DATE'],
-              SOUTHDUBLIN: ['https://services.arcgis.com/NzlPQPKn5QF9v2US/ArcGIS/rest/services/IrishPlanningApplications/FeatureServer/0', 'ApplicationNumber', 'ApplicationNumber,PlanningAuthority,ApplicationStatus,Decision,DecisionDate,ETL_DATE'],
-              WEXFORD: ['https://services.arcgis.com/NzlPQPKn5QF9v2US/ArcGIS/rest/services/IrishPlanningApplications/FeatureServer/0', 'ApplicationNumber', 'ApplicationNumber,PlanningAuthority,ApplicationStatus,Decision,DecisionDate,ETL_DATE'],
-            }
-            const [base, field, outFields] = bases[authority]
-            const authorityName = {SOUTHDUBLIN:'South Dublin County Council', WEXFORD:'Wexford County Council'}[authority]
-            for (const n of [1, Math.min(refs.length, 20)]) {
-              const slice = refs.slice(0,n)
-              const where = authorityName ? `PlanningAuthority = '${authorityName}' AND ${field} IN (${slice.map(r=>`'${r}'`).join(',')})` : `${field} IN (${slice.map(r=>`'${r}'`).join(',')})`
-              const params = new URLSearchParams({ where, outFields, returnGeometry:'false', f:'json', resultRecordCount:'100' })
-              const url = `${base}/query?${params}`
-              try {
-                const res = await fetch(url, { headers:{'User-Agent':'Public records data worker'}, signal: AbortSignal.timeout(25000) })
-                const body = await res.text()
-                console.log('RESULT', authority, n, res.status, 'urlLen', url.length, body.slice(0,250).replace(/\s+/g,' '))
-              } catch(e) { console.log('RESULT', authority, n, 'ERR', e.message) }
-            }
-          }
+          try {
+            const result = await db.query(`update work_items
+              set available_at=now(), last_error=null, updated_at=now()
+              where job_type='active_planning_agile_detail'
+                and status='pending' and applied_at is null
+                and last_error like 'source_unavailable:%official_fetch_failed'
+              returning id`)
+            console.log('RESET_TRANSIENT_FETCH_DEFERRALS', result.rowCount)
+          } finally { await db.end() }
           NODE
