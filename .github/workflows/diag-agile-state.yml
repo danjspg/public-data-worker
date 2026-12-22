@@ -1,4 +1,4 @@
-﻿name: Reset Agile fallback transient fetch deferrals
+﻿name: Reset Cork County Agile source-blocked checks after MapAlerts staging
 
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund >/dev/null 2>&1
-      - name: Make only failed-fetch fallback checks immediately due again
+      - name: Make only Cork County fallback checks due after official lifecycle staging
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
         run: |
@@ -31,8 +31,9 @@ jobs:
               set available_at=now(), last_error=null, updated_at=now()
               where job_type='active_planning_agile_detail'
                 and status='pending' and applied_at is null
-                and last_error like 'source_unavailable:%official_fetch_failed'
+                and input->>'local_authority_code'='CORKCOCO'
+                and last_error like 'source_blocked:%'
               returning id`)
-            console.log('RESET_TRANSIENT_FETCH_DEFERRALS', result.rowCount)
+            console.log('RESET_CORKCOCO_SOURCE_BLOCKED', result.rowCount)
           } finally { await db.end() }
           NODE
