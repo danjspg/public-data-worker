@@ -13,7 +13,7 @@ Scope: `danjspg/public-data-worker` (public repository; standard GitHub-hosted r
 ## Changes
 
 - Removed the duplicate native `schedule` triggers from `active-planning-exact.yml`, `active-planning-recent.yml`, `eplan-lifecycle.yml` and `active-planning-agile.yml`. Cloudflare's `ops-scheduler` (OpenList) is the single clock owner; `workflow_dispatch` remains for scheduler/manual calls and push checks remain for code changes. Expected effect: roughly 450 fewer runs/week, lower ePlan lifecycle queueing and less concurrent source/database pressure. No monitoring or freshness cadence was reduced.
-- Added pull-request-only concurrency cancellation to nine validation workflows: `appeal-enrichment-validation.yml`, `bcms-recent-tests.yml`, `council-dublincity-pilot.yml`, `council-fingal-pilot.yml`, `council-southdublin-pilot.yml`, `council-weekly-dlr.yml`, `fingal-legacy-verify.yml`, `verify-active-eplan-worker.yml`, `verify-discovery-retention.yml`.
+- Added pull-request-only concurrency cancellation to seven validation workflows: `appeal-enrichment-validation.yml`, `bcms-recent-tests.yml`, `council-fingal-pilot.yml`, `council-southdublin-pilot.yml`, `fingal-legacy-verify.yml`, `verify-active-eplan-worker.yml`, `verify-discovery-retention.yml`.
 - Added Markdown/docs `paths-ignore` to `offline-quality-gate.yml` for both PRs and pushes to main.
 
 ## Monitoring thresholds
@@ -21,3 +21,4 @@ Scope: `danjspg/public-data-worker` (public repository; standard GitHub-hosted r
 - Watch duplicate schedule + workflow_dispatch runs per workflow: alert if a workflow receives more than one non-push run in the same UTC hour.
 - Queue health: ePlan lifecycle pending/oldest work item should trend down; alert if queue age exceeds the existing pipeline freshness threshold (20h) or if scheduled runs remain queued for more than 30 minutes.
 - Keep full offline quality gate on non-documentation changes; no production release process is owned by this repository.
+
