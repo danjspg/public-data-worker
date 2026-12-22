@@ -1,4 +1,4 @@
-﻿name: Diagnostic ArcGIS fetch variants
+﻿name: Diagnostic ArcGIS pending batches
 
 on:
   push:
@@ -11,27 +11,47 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: Compare official ArcGIS fetch variants from runner
-        run: |
-          node --input-type=module <<'NODE'
-          const base = "https://services-eu1.arcgis.com/f0ZQOHXBIeLonX0V/arcgis/rest/services/PlanningPolygonAPAS_view/FeatureServer/0";
-          const variants = [
-            ["our-url-object", () => { const p = new URLSearchParams({ where: "PlanningRefNo IN ('26/44587')", outFields: "PlanningRefNo,recievedDate,appStatus,publicStatus,Decision,decisionDate,finalgrantdate,fiRequestDate,fiRecievedDate,decisionDueDate,dateAppealSubmitted,appealdecision,dateAppealDecision", returnGeometry: "false", f: "json", resultRecordCount: "100" }); return `${base}/query?${p}`; }, { "User-Agent": "Public records data worker" }],
-            ["existing-style", () => { const u = new URL(base + "/query"); for (const [k,v] of Object.entries({f:"json",where:"PlanningRefNo IN ('26/44587')",outFields:"PlanningRefNo,appStatus,decisionDate",returnGeometry:"false",resultRecordCount:"100"})) u.searchParams.set(k,v); return u; }, { Accept: "application/json", "User-Agent": "openlist-bot/2.0 (+https://openlist.ie/bot; contact@openlist.ie)" }],
-            ["our-no-outfields", () => { const u = new URL(base + "/query"); u.searchParams.set("f","json"); u.searchParams.set("where","PlanningRefNo='26/44587'"); u.searchParams.set("outFields","*"); u.searchParams.set("returnGeometry","false"); return u; }, { "User-Agent": "Public records data worker" }],
-          ];
-          for (const [name, build, headers] of variants) {
-            try {
-              const url = build();
-              const res = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(20000) });
-              const body = (await res.text()).slice(0, 300);
-              console.log("VARIANT", name, res.status, res.headers.get("content-type"), body.replace(/\s+/g," "));
-            } catch (e) { console.log("VARIANT", name, "ERR", e.message); }
+      - run: npm install --no-audit --no-fund >/dev/null 2>&1
+      - name: Fetch pending official records from runner
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+        run: node --input-type=module <<'NODE'
+          import pg from 'pg'
+          const db = new pg.Client({ connectionString: process.env.WORKER_DATABASE_URL, ssl:{rejectUnauthorized:false} })
+          await db.connect()
+          const { rows } = await db.query(`select input->>'local_authority_code' authority, input->>'reference' reference
+            from work_items where job_type='active_planning_agile_detail' and status='pending' and applied_at is null
+            and input->>'local_authority_code' in ('CORKCITY','FINGAL','WEXFORD','SOUTHDUBLIN')
+            order by id limit 120`)
+          await db.end()
+          for (const authority of ['CORKCITY','FINGAL','SOUTHDUBLIN','WEXFORD']) {
+            const refs = rows.filter(r=>r.authority===authority).map(r=>r.reference.replace(/\s+/g,'').toUpperCase())
+            console.log('AUTH', authority, 'refs', refs.length, refs.slice(0,3))
+            if (!refs.length) continue
+            const bases = {
+              CORKCITY: ['https://services-eu1.arcgis.com/f0ZQOHXBIeLonX0V/arcgis/rest/services/PlanningPolygonAPAS_view/FeatureServer/0', 'PlanningRefNo', 'PlanningRefNo,recievedDate,appStatus,publicStatus,Decision,decisionDate,finalgrantdate,fiRequestDate,fiRecievedDate,decisionDueDate,dateAppealSubmitted,appealdecision,dateAppealDecision'],
+              FINGAL: ['https://services5.arcgis.com/CI1e5PKQXvJgmJK8/arcgis/rest/services/PlanningApplicationsFingal/FeatureServer/0', 'PLANNING_REFERENCE', 'PLANNING_REFERENCE,CURRENT_STATUS,DECISION_DATE,REGISTRATION_DATE'],
+              SOUTHDUBLIN: ['https://services.arcgis.com/NzlPQPKn5QF9v2US/ArcGIS/rest/services/IrishPlanningApplications/FeatureServer/0', 'ApplicationNumber', 'ApplicationNumber,PlanningAuthority,ApplicationStatus,Decision,DecisionDate,ETL_DATE'],
+              WEXFORD: ['https://services.arcgis.com/NzlPQPKn5QF9v2US/ArcGIS/rest/services/IrishPlanningApplications/FeatureServer/0', 'ApplicationNumber', 'ApplicationNumber,PlanningAuthority,ApplicationStatus,Decision,DecisionDate,ETL_DATE'],
+            }
+            const [base, field, outFields] = bases[authority]
+            const authorityName = {SOUTHDUBLIN:'South Dublin County Council', WEXFORD:'Wexford County Council'}[authority]
+            for (const n of [1, Math.min(refs.length, 20)]) {
+              const slice = refs.slice(0,n)
+              const where = authorityName ? `PlanningAuthority = '${authorityName}' AND ${field} IN (${slice.map(r=>`'${r}'`).join(',')})` : `${field} IN (${slice.map(r=>`'${r}'`).join(',')})`
+              const params = new URLSearchParams({ where, outFields, returnGeometry:'false', f:'json', resultRecordCount:'100' })
+              const url = `${base}/query?${params}`
+              try {
+                const res = await fetch(url, { headers:{'User-Agent':'Public records data worker'}, signal: AbortSignal.timeout(25000) })
+                const body = await res.text()
+                console.log('RESULT', authority, n, res.status, 'urlLen', url.length, body.slice(0,250).replace(/\s+/g,' '))
+              } catch(e) { console.log('RESULT', authority, n, 'ERR', e.message) }
+            }
           }
           NODE
