@@ -1,8 +1,8 @@
 name: "[PUBLIC] Process active Planning exact source checks"
 
 on:
-  schedule:
-    - cron: "15 * * * *"
+  # Hourly execution is owned by Cloudflare ops-scheduler (12 * * * *).
+  # A second GitHub schedule here duplicated every hourly run.
   push:
     branches: [main]
     paths:
