@@ -2,7 +2,7 @@
 // No Agile API usage and no production database credentials.
 import pg from "pg";
 import {createHash} from "node:crypto";
-import {discoverCorkMapalertsPublications,fetchCorkMapalertsHtml,decodeCouncilHtml,parseCorkMapalertsReceived,parseCorkMapalertsDecisions,corkMapalertsReceivedFingerprint} from "./council-mapalerts-cork.mjs";
+import {discoverCorkMapalertsPublications,fetchCorkMapalertsHtml,decodeCouncilHtml,parseCorkMapalertsReceived,parseCorkMapalertsDecisions,parseCorkMapalertsLifecycle,corkMapalertsReceivedFingerprint} from "./council-mapalerts-cork.mjs";
 const {Client}=pg;
 const JOB="council_weekly_received",DRY=process.argv.includes("--dry-run");
 const DOC_LIMIT=Math.max(1,Math.min(8,Number(process.env.CORK_MAPALERTS_DOCUMENT_LIMIT||6)));
@@ -156,7 +156,31 @@ try{
    report.push({week:d.week_ending,decisionsError:String(e.message||e).slice(0,170)});
   }
  }
+ // Stage explicit weekly lifecycle observations from the same already-fetched
+ // official publications. This is durable evidence for Agile lifecycle fallback;
+ // absence from a weekly alert is never treated as a verified check.
+ let lifecycleStaged=0,lifecycleExisting=0,lifecycleObservations=0,lifecycleFailures=0;
+ for(const d of docs.slice(0,DOC_LIMIT)){
+  try{
+   const html=await official(d.url),sha256=createHash("sha256").update(html).digest("hex");
+   const parsed=parseCorkMapalertsLifecycle(html,d.url);
+   if(parsed.week!==d.week_ending)throw Error("Cork lifecycle publication week mismatch");
+   if(!parsed.observations.length)throw Error("Cork lifecycle document yielded no observations");
+   const result={ok:true,authority:"CORKCOCO",url:d.url,week_ending:d.week_ending,
+    sha256,observations:parsed.observations,total:parsed.total,skipped:parsed.skipped,
+    parser_version:1,source:"cork_county_mapalerts_weekly",checked_at:new Date().toISOString()};
+   const workKey="CORKCOCO:MAPALERTS_LIFECYCLE:"+createHash("sha256").update(d.url).digest("hex").slice(0,20)+":"+sha256.slice(0,20);
+   const inserted=await db.query(
+    "insert into work_items(job_type,work_key,input,status,result,applied_at,available_at,completed_at,updated_at) values('council_mapalerts_lifecycle',$1,$2::jsonb,'completed',$3::jsonb,now(),now(),now(),now()) on conflict(job_type,work_key) do nothing returning id",
+    [workKey,JSON.stringify({authority:"CORKCOCO",url:d.url,week_ending:d.week_ending}),JSON.stringify(result)]);
+   if(inserted.rowCount){lifecycleStaged++;lifecycleObservations+=parsed.observations.length;}
+   else lifecycleExisting++;
+  }catch(e){
+   if(e.stopSource)throw e;
+   lifecycleFailures++;report.push({week:d.week_ending,lifecycleError:String(e.message||e).slice(0,170)});
+  }
+ }
  if(decisionFailures && !decisionStaged && !decisionExisting)process.exitCode=1;
- console.log(JSON.stringify({seeded,complete,failed,discovered:docs.length,decisionStaged,decisionExisting,decisionEvents,decisionFailures,report},null,2));
+ console.log(JSON.stringify({seeded,complete,failed,discovered:docs.length,decisionStaged,decisionExisting,decisionEvents,decisionFailures,lifecycleStaged,lifecycleExisting,lifecycleObservations,lifecycleFailures,report},null,2));
  if(failed&&!complete)process.exitCode=1;
 }finally{await db.end();}

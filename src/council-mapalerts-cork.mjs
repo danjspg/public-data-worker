@@ -181,6 +181,103 @@ function corkTableDecisions(table,url,cutoff){
  return {decisions:[...seen.values()],total:table.fields.length,week:table.week,skipped,statusOnly:[...seen.values()].filter(r=>r.decision_date===null).length};
 }
 
+const MAPALERTS_LIFECYCLE_STATUS = new Map([
+  ["application received", { normalized_status: "registered", status_label: "Application Received" }],
+  ["decision made", { normalized_status: "decision_made", status_label: "Decision Made" }],
+  ["granted", { normalized_status: "decision_made", status_label: "Decision Made", decision_text: "Granted" }],
+  ["granted (conditional)", { normalized_status: "decision_made", status_label: "Decision Made", decision_text: "Granted (Conditional)" }],
+  ["refused", { normalized_status: "decision_made", status_label: "Decision Made", decision_text: "Refused" }],
+  ["invalid application", { normalized_status: "invalid", status_label: "Invalid Application" }],
+  ["new further information received", { normalized_status: "further_information_received", status_label: "Further Information Received" }],
+  ["further information received", { normalized_status: "further_information_received", status_label: "Further Information Received" }],
+  ["further information", { normalized_status: "further_information_requested", status_label: "Further Information Requested" }],
+  ["further information requested", { normalized_status: "further_information_requested", status_label: "Further Information Requested" }],
+  ["withdrawn", { normalized_status: "withdrawn", status_label: "Withdrawn" }],
+]);
+
+function lifecycleObservation(row, week, url) {
+  const mapping = MAPALERTS_LIFECYCLE_STATUS.get(String(row.status || "").trim().toLowerCase());
+  if (!mapping || !/^\d{2}\/\d{4,6}$/.test(String(row.reference || ""))) return null;
+  if (row.issue) return null;
+  const decision_date = mapping.normalized_status === "decision_made" &&
+    /^\d{4}-\d\d-\d\d$/.test(String(row.decision_date || "")) ? row.decision_date : null;
+  const registration_date = /^\d{4}-\d\d-\d\d$/.test(String(row.registration_date || "")) ? row.registration_date : null;
+  if (decision_date && registration_date && decision_date < registration_date) return null;
+  return {
+    reference: row.reference,
+    normalized_status: mapping.normalized_status,
+    status_label: mapping.status_label,
+    ...(mapping.decision_text ? { decision_text: mapping.decision_text } : {}),
+    ...(decision_date ? { decision_date } : {}),
+    ...(registration_date ? { registration_date } : {}),
+    observed_week: week,
+    source_url: url,
+  };
+}
+
+/**
+ * Official MapAlerts weekly lifecycle rows. Every row is an explicit council
+ * status from that week's publication; absence from a publication is never
+ * treated as a successful check. Never infer a missing date, grant or refusal.
+ */
+export function parseCorkMapalertsLifecycle(html, url, cutoff = CORK_MAPALERTS_CUTOFF) {
+  const table = corkTableFields(html);
+  if (table) {
+    if (!table.week || table.week < cutoff) throw Error("Cork alert week outside recovery window");
+    const observations = [], seen = new Map();
+    let skipped = 0;
+    for (const row of table.fields) {
+      const observation = lifecycleObservation(row, table.week, url);
+      if (!observation) { skipped++; continue; }
+      const prior = seen.get(observation.reference);
+      if (prior && (prior.normalized_status !== observation.normalized_status ||
+          prior.decision_date !== observation.decision_date ||
+          prior.decision_text !== observation.decision_text)) {
+        throw Error("Conflicting Cork lifecycle observations " + observation.reference);
+      }
+      if (!prior) { seen.set(observation.reference, observation); observations.push(observation); }
+    }
+    return { observations, total: table.fields.length, skipped, week: table.week, parser_version: 1 };
+  }
+  const lines = asLines(html);
+  const header = lines.findIndex((line) => /^Weekly Planning Alert,\s*\d{1,2}\/\d{1,2}\/20\d{2}$/i.test(line));
+  if (header < 0 || !lines.some((line) => /New and decided planning application updates issued by Cork County Council/i.test(line)))
+    throw Error("Not a Cork County weekly planning alert");
+  const week = mapalertsDate(lines[header].split(",").slice(1).join(",").trim());
+  if (!week || week < cutoff) throw Error("Cork alert week outside recovery window");
+  const headingRx = /^(Permission(?:\s+for\s+Retention|\s+Consequent)?|Retention)\s*\/\/\s*(.+)$/i;
+  const headings = [];
+  for (let i = header + 1; i < lines.length; i++) if (headingRx.test(lines[i])) headings.push(i);
+  const observations = [], seen = new Map();
+  let skipped = 0;
+  for (let i = 0; i < headings.length; i++) {
+    const section = lines.slice(headings[i] + 1, headings[i + 1] ?? lines.length).join("\n");
+    const reference = section.match(/\bFile\s+Number\s*:\s*(\d{2}\/\d{4,6})\b/i)?.[1];
+    const rawStatus = section.match(/\bDecision\s*:\s*(Application Received|Decision Made|Invalid Application|New Further Information Received|Further Information(?: Received)?|Granted(?:\s*\(Conditional\))?|Refused|Withdrawn)(?=\s|$)/i)?.[1];
+    if (!reference || !rawStatus) { skipped++; continue; }
+    const rawDate = section.match(/\bDecision Date\s*:\s*(N\/A|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+20\d{2}|\d{1,2}\/\d{1,2}\/20\d{2})\b/i)?.[1];
+    const decision_date = mapalertsDate(rawDate);
+    const registration_date = mapalertsDate(section.match(/\bReceived\s*:\s*([A-Za-z]{3,9}\.?\s+\d{1,2},?\s+20\d{2})\b/i)?.[1]);
+    const mapping = MAPALERTS_LIFECYCLE_STATUS.get(rawStatus.trim().toLowerCase());
+    if (!mapping) { skipped++; continue; }
+    if (mapping.normalized_status === "decision_made" && rawDate && rawDate.toUpperCase() !== "N/A" && !decision_date) { skipped++; continue; }
+    if (decision_date && (decision_date > week || (registration_date && decision_date < registration_date))) { skipped++; continue; }
+    const observation = lifecycleObservation({
+      reference, status: rawStatus, decision_date,
+      registration_date, issue: null,
+    }, week, url);
+    if (!observation) { skipped++; continue; }
+    const prior = seen.get(observation.reference);
+    if (prior && (prior.normalized_status !== observation.normalized_status ||
+        prior.decision_date !== observation.decision_date ||
+        prior.decision_text !== observation.decision_text)) {
+      throw Error("Conflicting Cork lifecycle observations " + observation.reference);
+    }
+    if (!prior) { seen.set(observation.reference, observation); observations.push(observation); }
+  }
+  return { observations, total: headings.length, skipped, week, parser_version: 1 };
+}
+
 export function parseCorkMapalertsReceived(html,url,cutoff=CORK_MAPALERTS_CUTOFF){
  const table=corkTableFields(html);
  if(table)return corkTableReceived(table,url,cutoff);
