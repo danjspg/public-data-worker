@@ -16,12 +16,21 @@ const CHECKED_AT = NOW.toISOString();
 
 function fakeDb(rows) {
   const calls = [];
+  const completionResults = [];
   return {
     calls,
+    completionResults,
     async query(sql, args = []) {
       calls.push({ sql, args });
       if (sql.includes("order by coalesce((input->>'priority')::numeric, 0) desc")) return { rows };
-      if (sql.includes("update work_items") && sql.includes("returning id")) return { rows: [{ id: args[0] }], rowCount: 1 };
+      if (sql.includes('with batch as (')) {
+        const entries = JSON.parse(args[0]);
+        completionResults.push(...entries.map((entry) => entry.result));
+        return { rows: [{ completed: entries.length, state_written: entries.length }], rowCount: 1 };
+      }
+      if (sql.includes('update work_items') && sql.includes('where id=any($1::bigint[])')) {
+        return { rows: [], rowCount: Array.isArray(args[0]) ? args[0].length : 0 };
+      }
       return { rows: [], rowCount: 1 };
     },
   };
@@ -237,9 +246,11 @@ test('fallback lifecycle completes verified official observations and keeps unve
   assert.equal(report.deferred, 2);
   assert.equal(report.failed, 0);
   assert.equal(fetchCalls, 1);
-  const completions = db.calls.filter(({ sql }) => sql.includes("set status='completed'") && sql.includes('result=$2::jsonb'));
-  assert.equal(completions.length, 2);
-  const results = completions.map(({ args }) => JSON.parse(args[1]));
+  const batchWrites = db.calls.filter(({ sql }) => sql.includes('with batch as ('));
+  assert.equal(batchWrites.length, 2);
+  assert.equal(batchWrites.every(({ sql }) => sql.includes('insert into source_sync_state')), true);
+  assert.equal(db.completionResults.length, 2);
+  const results = db.completionResults;
   const city = results.find((result) => result.authority === 'CORKCITY');
   assert.equal(city.fallback_used, true);
   assert.equal(city.source_type, 'corkcity_apas_arcgis');
@@ -252,9 +263,9 @@ test('fallback lifecycle completes verified official observations and keeps unve
   assert.equal(invalid.observation.decision_date, undefined);
   const stateWrites = db.calls.filter(({ sql }) => sql.includes('insert into source_sync_state'));
   assert.equal(stateWrites.length, 2);
-  const deferred = db.calls.filter(({ sql, args }) => sql.includes('available_at=now()+($3::bigint') && args.length === 3);
+  const deferred = db.calls.filter(({ sql, args }) => sql.includes('last_error=$2') && sql.includes('available_at=now()+($3::bigint') && args.length === 3);
   assert.equal(deferred.length, 2);
   assert.ok(deferred.some(({ args }) => args[1] === 'source_blocked:mapalerts_change_feed_no_verified_observation'));
   assert.ok(deferred.some(({ args }) => args[1] === 'source_blocked:no_fresh_official_lifecycle_source'));
-  assert.equal(db.calls.filter(({ sql }) => sql.includes('source_sync_state')).length, 2);
+  assert.equal(db.calls.filter(({ sql }) => sql.includes('insert into source_sync_state')).length, 2);
 });

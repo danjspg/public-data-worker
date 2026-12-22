@@ -400,19 +400,21 @@ const chunk = (items, size) => {
   return output;
 };
 
-async function deferItem(client, item, reason, delayMs) {
-  await client.query(`
+async function deferItems(client, ids, reason, delayMs) {
+  if (!ids.length) return 0;
+  const result = await client.query(`
     update work_items
     set status='pending', applied_at=null, completed_at=null,
         attempts=attempts+1, last_error=$2,
         available_at=now()+($3::bigint * interval '1 millisecond'), updated_at=now()
-    where id=$1 and status='pending' and applied_at is null
-  `, [item.id, String(reason).slice(0, 500), Math.max(1, Math.floor(delayMs))]);
+    where id=any($1::bigint[]) and status='pending' and applied_at is null
+  `, [ids, String(reason).slice(0, 500), Math.max(1, Math.floor(delayMs))]);
+  return result.rowCount || 0;
 }
 
-async function completeObservation(client, item, observation) {
+function observationResult(item, observation) {
   const checkedAt = observation.source_observed_at || new Date().toISOString();
-  const result = {
+  return {
     ok: true,
     found: true,
     authority: item.input.local_authority_code,
@@ -428,51 +430,60 @@ async function completeObservation(client, item, observation) {
     baseline_missing: false,
     observation,
   };
-  await client.query('begin');
-  try {
-    const updated = await client.query(`
-      update work_items
-      set status='completed', result=$2::jsonb, applied_at=null, completed_at=now(),
-          last_error=null, attempts=attempts+1, updated_at=now()
-      where id=$1 and status='pending' and applied_at is null
-      returning id
-    `, [item.id, JSON.stringify(result)]);
-    if (!updated.rowCount) { await client.query('rollback'); return false; }
-    await client.query(`
+}
+
+async function completeObservationBatch(client, entries) {
+  if (!entries.length) return 0;
+  const payload = entries.map(({ item, observation }) => ({
+    id: item.id,
+    result: observationResult(item, observation),
+  }));
+  const { rows } = await client.query(`
+    with batch as (
+      select (entry->>'id')::bigint as id, entry->'result' as result
+      from jsonb_array_elements($1::jsonb) entry
+    ),
+    updated as (
+      update work_items w
+      set status='completed', result=b.result, applied_at=null, completed_at=now(),
+          last_error=null, attempts=w.attempts+1, updated_at=now()
+      from batch b
+      where w.id=b.id and w.status='pending' and w.applied_at is null
+      returning w.id, w.input, w.result
+    ),
+    state as (
       insert into source_sync_state(job_family,application_key,last_checked_at,last_seen_change_at,metadata,updated_at)
-      values(
-        'active_planning_agile_detail',$1,$2::timestamptz,null,
-        jsonb_build_object(
-          'source_type',$3::text,
-          'fallback_used',true,
-          'fallback_reason','agile_source_unavailable',
-          'last_source_status','found',
-          'last_source_error',null,
-          'reference',$4::text,
-          'authority',$5::text,
-          'pending_prod_change',true,
-          'lifecycle_change_detected',true,
-          'checked_against','official_fallback',
-          'official_source_url',$6::text,
-          'source_observed_week',$7::text,
-          'national_etl_date',$8::text
-        ),now()
-      )
+      select 'active_planning_agile_detail',
+             u.input->>'application_id',
+             (u.result->>'checked_at')::timestamptz,
+             null,
+             jsonb_build_object(
+               'source_type',u.result->>'source_type',
+               'fallback_used',true,
+               'fallback_reason','agile_source_unavailable',
+               'last_source_status','found',
+               'last_source_error',null,
+               'reference',u.input->>'reference',
+               'authority',u.input->>'local_authority_code',
+               'pending_prod_change',true,
+               'lifecycle_change_detected',true,
+               'checked_against','official_fallback',
+               'official_source_url',u.result->'observation'->>'source_url',
+               'source_observed_week',u.result->'observation'->>'observed_week',
+               'national_etl_date',u.result->'observation'->>'national_etl_date'
+             ),
+             now()
+      from updated u
       on conflict(job_family,application_key) do update
       set last_checked_at=excluded.last_checked_at,
           metadata=coalesce(source_sync_state.metadata,'{}'::jsonb)||excluded.metadata,
           updated_at=now()
-    `, [
-      String(item.input.application_id), checkedAt, observation.source_type,
-      item.input.reference || null, item.input.local_authority_code || null,
-      observation.source_url || null, observation.observed_week || null, observation.national_etl_date || null,
-    ]);
-    await client.query('commit');
-    return true;
-  } catch (error) {
-    await client.query('rollback').catch(() => {});
-    throw error;
-  }
+      returning 1
+    )
+    select (select count(*)::int from updated) as completed,
+           (select count(*)::int from state) as state_written
+  `, [JSON.stringify(payload)]);
+  return Number(rows[0]?.completed || 0);
 }
 
 async function observationsForAuthority({
@@ -587,11 +598,17 @@ export async function runAgileOfficialFallbackLifecycle({
       errors.push({ authority, error: message.slice(0, 300) });
     }
     const stats = byAuthority[authority] || { selected: items.length, completed: 0, deferred: 0, failed: 0 };
+    const observationEntries = [];
+    const deferredGroups = new Map();
+    const deferGroup = (reason, delayMs) => {
+      const key = `${reason}|${delayMs}`;
+      if (!deferredGroups.has(key)) deferredGroups.set(key, { reason, delayMs, ids: [] });
+      return deferredGroups.get(key).ids;
+    };
     for (const item of items) {
       if (Date.now() - startedAt >= timeBudgetMs) { stoppedForTimeBudget = true; break; }
       if (fetchFailed && authority !== 'CORKCOCO') {
-        stats.deferred += 1; deferred += 1;
-        await deferItem(client, item, `source_unavailable:${authority.toLowerCase()}_official_fetch_failed`, 6 * 3600 * 1000).catch(() => {});
+        deferGroup(`source_unavailable:${authority.toLowerCase()}_official_fetch_failed`, 6 * 3600 * 1000).push(item.id);
         continue;
       }
       const observation = byReference.get(item.reference);
@@ -599,17 +616,32 @@ export async function runAgileOfficialFallbackLifecycle({
         const reason = fetchFailed && authority === 'CORKCOCO'
           ? 'source_unavailable:cork_mapalerts_lifecycle_fetch_failed'
           : AUTHORITY_BLOCKED_REASON[authority] || 'source_blocked:no_verified_official_observation';
-        stats.deferred += 1; deferred += 1;
-        await deferItem(client, item, reason, reason.startsWith('source_unavailable:') ? 6 * 3600 * 1000 : 24 * 3600 * 1000).catch(() => {});
+        deferGroup(reason, reason.startsWith('source_unavailable:') ? 6 * 3600 * 1000 : 24 * 3600 * 1000).push(item.id);
         continue;
       }
+      observationEntries.push({ item, observation });
+    }
+
+    for (const batch of chunk(observationEntries, 25)) {
       try {
-        const written = await completeObservation(client, item, observation);
-        if (written) { stats.completed += 1; completed += 1; }
-        else { stats.deferred += 1; deferred += 1; }
+        const written = await completeObservationBatch(client, batch);
+        completed += written; stats.completed += written;
+        const unwritten = batch.length - written;
+        if (unwritten > 0) { deferred += unwritten; stats.deferred += unwritten; }
       } catch (error) {
-        stats.failed += 1; failed += 1;
-        await deferItem(client, item, `write_error:${error instanceof Error ? error.message : String(error)}`, 30 * 60 * 1000).catch(() => {});
+        failed += batch.length; stats.failed += batch.length;
+        const ids = batch.map(({ item }) => item.id);
+        await deferItems(client, ids, `write_error:${error instanceof Error ? error.message : String(error)}`, 30 * 60 * 1000).catch(() => {});
+      }
+    }
+    for (const group of deferredGroups.values()) {
+      for (const ids of chunk(group.ids, 500)) {
+        try {
+          const deferredRows = await deferItems(client, ids, group.reason, group.delayMs);
+          deferred += deferredRows; stats.deferred += deferredRows;
+        } catch {
+          stats.failed += ids.length; failed += ids.length;
+        }
       }
     }
     byAuthority[authority] = stats;
