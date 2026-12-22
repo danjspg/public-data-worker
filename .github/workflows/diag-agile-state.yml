@@ -35,7 +35,7 @@ jobs:
                 count(*) filter (where result->>'fallback_used'='true' and result ? 'observation' and result->>'production_lifecycle_changed'='true')::int as lifecycle_changed,
                 count(*) filter (where result->>'fallback_used'='true' and result ? 'observation' and result->>'production_updated'='true')::int as production_updated
               from work_items
-              where job_type='active_planning_agile_detail'`)
+              where job_type='active_planning_agile_detail' group by status`)
             console.log('FALLBACK_APPLY_PROGRESS', JSON.stringify(stats.rows))
             const pending = await db.query(`select input->>'local_authority_code' authority,
                 count(*) filter (where status='pending' and applied_at is null)::int as pending,
