@@ -1,4 +1,4 @@
-﻿name: Diagnostic Agile fallback apply progress
+﻿name: Diagnostic popular Cork Agile lifecycle rows
 
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund >/dev/null 2>&1
-      - name: Count staged and applied Agile official fallback observations
+      - name: Inspect popular Cork references in staged official observations
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
         run: |
@@ -27,22 +27,26 @@ jobs:
           const db = new pg.Client({ connectionString: process.env.WORKER_DATABASE_URL, ssl:{rejectUnauthorized:false} })
           await db.connect()
           try {
-            const stats = await db.query(`select status,
-                count(*) filter (where result->>'fallback_used'='true' and result ? 'observation')::int as fallback_results,
-                count(*) filter (where result->>'fallback_used'='true' and result ? 'observation' and applied_at is null)::int as unapplied_fallback,
-                count(*) filter (where result->>'fallback_used'='true' and result ? 'observation' and applied_at is not null)::int as applied_fallback,
-                max(applied_at) filter (where result->>'fallback_used'='true' and result ? 'observation') as latest_applied,
-                count(*) filter (where result->>'fallback_used'='true' and result ? 'observation' and result->>'production_lifecycle_changed'='true')::int as lifecycle_changed,
-                count(*) filter (where result->>'fallback_used'='true' and result ? 'observation' and result->>'production_updated'='true')::int as production_updated
+            const items = await db.query(`select input->>'reference' reference, status, applied_at, last_error,
+                result->>'fallback_used' fallback, result->>'source_type' source_type,
+                result->>'skipped_reason' skipped_reason,
+                result->'observation'->>'normalized_status' observed_status
               from work_items
-              where job_type='active_planning_agile_detail' group by status`)
-            console.log('FALLBACK_APPLY_PROGRESS', JSON.stringify(stats.rows))
-            const pending = await db.query(`select input->>'local_authority_code' authority,
-                count(*) filter (where status='pending' and applied_at is null)::int as pending,
-                count(*) filter (where status='pending' and applied_at is null and coalesce(last_error,'') like 'source_blocked:%')::int as source_blocked,
-                count(*) filter (where status='pending' and applied_at is null and coalesce(last_error,'') not like 'source_blocked:%')::int as actionable_pending,
-                min(available_at) filter (where status='pending' and applied_at is null and coalesce(last_error,'') not like 'source_blocked:%') as oldest_actionable
-              from work_items where job_type='active_planning_agile_detail' group by 1 order by 1`)
-            console.log('AGILE_PENDING_BY_AUTHORITY', JSON.stringify(pending.rows))
+              where job_type='active_planning_agile_detail'
+                and input->>'reference' in ('26/2796','26/2817','26/2810','26/2626','26/2844')
+              order by id desc limit 20`)
+            console.log('POPULAR_ROWS', JSON.stringify(items.rows))
+            for (const ref of ['26/2796','26/2817','26/2810']) {
+              const count = await db.query(`select count(*)::int n from work_items
+                where job_type='council_mapalerts_lifecycle' and status='completed'
+                and exists (select 1 from jsonb_array_elements(result->'observations') o where o->>'reference'=$1)`, [ref])
+              console.log('STAGED_MAPALERTS', ref, count.rows[0].n)
+            }
+            const sync = await db.query(`select application_key, last_checked_at, metadata->>'source_type' source_type,
+                metadata->>'pending_prod_change' pending_prod_change
+              from source_sync_state where job_family='active_planning_agile_detail'
+                and application_key in (select input->>'application_id' from work_items
+                  where job_type='active_planning_agile_detail' and input->>'reference' in ('26/2796','26/2817','26/2810'))`)
+            console.log('POPULAR_SYNC', JSON.stringify(sync.rows))
           } finally { await db.end() }
           NODE
