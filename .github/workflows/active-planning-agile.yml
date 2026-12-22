@@ -8,7 +8,13 @@ on:
     paths:
       - ".github/workflows/active-planning-agile.yml"
       - "src/active-planning-agile.mjs"
+      - "src/agile-official-fallback.mjs"
       - "src/meaningful-source-signature.mjs"
+      - "src/council-mapalerts-cork.mjs"
+      - "src/council-corkcity-arcgis.mjs"
+      - "src/council-fingal-arcgis.mjs"
+      - "src/eplan-national-fallback.mjs"
+      - "src/planning-source-registry.mjs"
       - "package.json"
   workflow_dispatch:
 

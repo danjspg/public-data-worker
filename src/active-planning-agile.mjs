@@ -7,7 +7,26 @@ if (!connectionString) throw new Error('WORKER_DATABASE_URL is required');
 
 // The approved recovery path uses independent council lists, not an Agile bypass.
 if (process.env.AGILE_ACCESS_BLOCKED === "true") {
- console.log(JSON.stringify({source:"agile",status:"access_blocked",selected:0,completed:0,reason:"Upstream HTTP 403; official council fallback used separately"}));
+ // Never contact the blocking upstream Agile API. Process the pending backlog
+ // from bounded official council sources, keeping unverified items deferred.
+ const { runAgileOfficialFallbackLifecycle } = await import('./agile-official-fallback.mjs');
+ const fallbackClient = new Client({ connectionString, ssl: { rejectUnauthorized: false } });
+ await fallbackClient.connect();
+ try {
+  const fallback = await runAgileOfficialFallbackLifecycle({ client: fallbackClient });
+  console.log(JSON.stringify({
+    source: "agile",
+    status: "access_blocked",
+    selected: fallback.selected,
+    completed: fallback.completed,
+    deferred: fallback.deferred,
+    failed: fallback.failed,
+    fallback,
+    reason: "Upstream HTTP 403; official council lifecycle fallback processed pending checks",
+  }, null, 2));
+ } finally {
+  await fallbackClient.end().catch(() => {});
+ }
  process.exit(0);
 }
 

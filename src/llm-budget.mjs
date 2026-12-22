@@ -1,9 +1,10 @@
 ﻿// Shared by the scheduled commercial classifier and operator-fingerprint workers.
-// Cap at 750k tokens per Europe/London day so that combined with the bounded
-// planning-content programme (1.5M content stop / 2.0M organisation stop inside
-// an assumed 2.5M included daily allowance) no workload pair can exceed the
-// assumed included allowance. Owner must still verify the actual OpenAI allowance.
-const DEFAULT_DAILY_LIMIT = 750000;
+// Cap at 500k tokens per Europe/London day so that combined with the bounded
+// planning-content programme (1.5M content stop inside the 2.0M organisation
+// stop inside an assumed 2.5M included daily allowance) the scheduled content
+// and worker caps total 2.0M, leaving a 500k concurrent-workload margin. The
+// owner must still verify the actual OpenAI allowance and usage credential.
+const DEFAULT_DAILY_LIMIT = 500000;
 
 function londonDayKey(date=new Date()) {
   const parts=new Intl.DateTimeFormat('en-GB',{

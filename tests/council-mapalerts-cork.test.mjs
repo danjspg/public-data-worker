@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mapalertsDate,discoverCorkMapalertWeeks,parseCorkMapalertsReceived,parseCorkMapalertsDecisions,corkMapalertsReceivedFingerprint} from "../src/council-mapalerts-cork.mjs";
+import {mapalertsDate,discoverCorkMapalertWeeks,parseCorkMapalertsReceived,parseCorkMapalertsDecisions,parseCorkMapalertsLifecycle,corkMapalertsReceivedFingerprint} from "../src/council-mapalerts-cork.mjs";
 const url="https://mapalerts.corkcoco.ie/en/alerts/item?view=form&ref=abcedf0123456789";
 test("find official weeks and reject off-domain alerts",()=>{
  const html='<a href="/en/alerts/item?view=form&amp;ref=abcedf0123456789">Weekly Planning Alert, 19/10/2026</a>'+
@@ -189,4 +189,28 @@ test("redesigned Cork table accepts the live Received Date label",()=>{
  assert.equal(result.applications.length,3);
  assert.equal(result.applications[0].registration_date,"2026-11-14");
  assert.equal(parseCorkMapalertsDecisions(html,url).decisions[0].registration_date,"2026-11-14");
+});
+
+test("Cork MapAlerts lifecycle rows preserve explicit invalid, further-information and neutral decision statuses",()=>{
+ const rows=[
+  tableRow("26/2817","Invalid Application","Permission","Oct 30, 2026"),
+  tableRow("26/2512","Decision Made","Permission","Nov 14, 2026"),
+  tableRow("26/2625","New Further Information Received","Permission","Nov 14, 2026"),
+  tableRow("26/2626","Refused","Permission","Nov 14, 2026","<span>Decision Date: Nov 20, 2026</span>"),
+  tableRow("26/3001","Application Received","Permission","Nov 14, 2026"),
+ ];
+ const parsed=parseCorkMapalertsLifecycle(tableDoc(rows),"https://mapalerts.corkcoco.ie/alerts/item?ref=live");
+ assert.equal(parsed.week,"2026-11-30");
+ assert.equal(parsed.observations.length,5);
+ assert.deepEqual(parsed.observations.map(o=>o.normalized_status),["invalid","decision_made","further_information_received","decision_made","registered"]);
+ const invalid=parsed.observations[0];
+ assert.equal(invalid.status_label,"Invalid Application");
+ assert.equal(invalid.decision_date,undefined);
+ assert.equal(invalid.registration_date,"2026-10-30");
+ const neutral=parsed.observations[1];
+ assert.equal(neutral.status_label,"Decision Made");
+ assert.equal(neutral.decision_date,undefined);
+ assert.equal(parsed.observations[3].decision_text,"Refused");
+ assert.equal(parsed.observations[3].decision_date,"2026-11-20");
+ assert.equal(parsed.observations[2].decision_date,undefined);
 });
