@@ -1,4 +1,4 @@
-﻿name: Reset Cork County Agile source-blocked checks after MapAlerts staging
+﻿name: Diagnostic Agile fallback apply progress
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  reset:
+  probe:
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund >/dev/null 2>&1
-      - name: Make only Cork County fallback checks due after official lifecycle staging
+      - name: Count staged and applied Agile official fallback observations
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
         run: |
@@ -27,13 +27,22 @@ jobs:
           const db = new pg.Client({ connectionString: process.env.WORKER_DATABASE_URL, ssl:{rejectUnauthorized:false} })
           await db.connect()
           try {
-            const result = await db.query(`update work_items
-              set available_at=now(), last_error=null, updated_at=now()
-              where job_type='active_planning_agile_detail'
-                and status='pending' and applied_at is null
-                and input->>'local_authority_code'='CORKCOCO'
-                and last_error like 'source_blocked:%'
-              returning id`)
-            console.log('RESET_CORKCOCO_SOURCE_BLOCKED', result.rowCount)
+            const stats = await db.query(`select status,
+                count(*) filter (where result->>'fallback_used'='true' and result ? 'observation')::int as fallback_results,
+                count(*) filter (where result->>'fallback_used'='true' and result ? 'observation' and applied_at is null)::int as unapplied_fallback,
+                count(*) filter (where result->>'fallback_used'='true' and result ? 'observation' and applied_at is not null)::int as applied_fallback,
+                max(applied_at) filter (where result->>'fallback_used'='true' and result ? 'observation') as latest_applied,
+                count(*) filter (where result->>'fallback_used'='true' and result ? 'observation' and result->>'production_lifecycle_changed'='true')::int as lifecycle_changed,
+                count(*) filter (where result->>'fallback_used'='true' and result ? 'observation' and result->>'production_updated'='true')::int as production_updated
+              from work_items
+              where job_type='active_planning_agile_detail'`)
+            console.log('FALLBACK_APPLY_PROGRESS', JSON.stringify(stats.rows))
+            const pending = await db.query(`select input->>'local_authority_code' authority,
+                count(*) filter (where status='pending' and applied_at is null)::int as pending,
+                count(*) filter (where status='pending' and applied_at is null and coalesce(last_error,'') like 'source_blocked:%')::int as source_blocked,
+                count(*) filter (where status='pending' and applied_at is null and coalesce(last_error,'') not like 'source_blocked:%')::int as actionable_pending,
+                min(available_at) filter (where status='pending' and applied_at is null and coalesce(last_error,'') not like 'source_blocked:%') as oldest_actionable
+              from work_items where job_type='active_planning_agile_detail' group by 1 order by 1`)
+            console.log('AGILE_PENDING_BY_AUTHORITY', JSON.stringify(pending.rows))
           } finally { await db.end() }
           NODE
