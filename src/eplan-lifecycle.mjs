@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { isSourceUnavailable, observeSource } from './source-circuit.mjs';
 import { fetchEplanApplication } from './eplan-source.mjs';
+import { fetchEplanNationalFallbackBatch, NATIONAL_FALLBACK_MAX_BATCH } from './eplan-national-fallback.mjs';
 
 const TRACKED_FIELDS = [
   'status','decision_text','valid_date','decision_date','decision_due_date','final_grant_date',
@@ -68,9 +69,13 @@ export function resolveSourceLifecycle(result){
   return raw;
 }
 
+const fallbackKey=(code,reference)=>`${String(code||'').trim().toUpperCase()}\u0000${normaliseSourceReference(reference)}`;
+function normaliseSourceReference(value){return String(value??'').trim().replace(/\s+/g,'').toUpperCase();}
+
 export async function runEplanLifecycle({
   client,
   fetchApplication = fetchEplanApplication,
+  fallbackBatch = null,
   limit = 12000,
   concurrency = 6,
   paceMs = 250,
@@ -81,17 +86,59 @@ export async function runEplanLifecycle({
   if (!client) throw new Error('runEplanLifecycle requires a database client');
   const startedAt = now();
   let processed = 0, completed = 0, deferred = 0, failed = 0, fieldChanges = 0, lifecycleChanges = 0, rawStatusChanges = 0, stateRecorded = 0;
+  let fallbackUsed = 0, fallbackMissing = 0;
   let stoppedForTimeBudget = false;
   const sourceCircuits = new Map();
+  const fallbackCache = new Map();
+  let fallbackPrefetched = false;
+
+  async function loadFallbackForRows(rowsToLoad){
+    if(!fallbackBatch)return;
+    const pendingByAuthority=new Map();
+    for(const item of rowsToLoad){
+      const code=item.input?.local_authority_code;
+      const reference=item.input?.reference;
+      if(!code||!reference)continue;
+      const key=fallbackKey(code,reference);
+      if(fallbackCache.has(key))continue;
+      const authority=String(code).trim().toUpperCase();
+      const refs=pendingByAuthority.get(authority)||[];
+      refs.push(String(reference));
+      pendingByAuthority.set(authority,refs);
+    }
+    for(const [authorityCode,refs] of pendingByAuthority){
+      const unique=[...new Set(refs)];
+      for(let offset=0;offset<unique.length;offset+=Math.min(100,NATIONAL_FALLBACK_MAX_BATCH)){
+        const slice=unique.slice(offset,offset+Math.min(100,NATIONAL_FALLBACK_MAX_BATCH));
+        let found=new Map(), error=null;
+        try{
+          found=await fallbackBatch({authorityCode,references:slice});
+        }catch(fallbackError){
+          error=fallbackError instanceof Error?fallbackError.message:String(fallbackError);
+        }
+        for(const reference of slice){
+          const key=fallbackKey(authorityCode,reference);
+          if(fallbackCache.has(key))continue;
+          if(error){
+            fallbackCache.set(key,{ok:false,reason:'fetch_error',error:`national_arcgis_fallback_failed: ${error}`.slice(0,500),fallback_used:true,source_type:'national_arcgis',fallback_reason:'eplan_source_unavailable'});
+          }else{
+            const match=found.get(normaliseSourceReference(reference));
+            fallbackCache.set(key,match||{ok:false,reason:'national_arcgis_missing',fallback_used:true,source_type:'national_arcgis',fallback_reason:'eplan_source_unavailable'});
+          }
+        }
+      }
+    }
+  }
 
   async function persistFetched(item,result){
     try {
-      if (isSourceUnavailable(result)) {
+      if (isSourceUnavailable(result) || result?.reason === 'national_arcgis_missing') {
+        if (result?.reason === 'national_arcgis_missing') fallbackMissing += 1;
         await client.query(`
           update work_items
           set status='pending', leased_at=null, result=null, available_at=now()+interval '30 minutes', last_error=$2, completed_at=null, updated_at=now()
           where id=$1
-        `,[item.id,String(result.error || result.reason).slice(0,500)]);
+        `,[item.id,String(result.error || result.reason || 'source unavailable').slice(0,500)]);
         deferred += 1;
         return;
       }
@@ -121,7 +168,9 @@ export async function runEplanLifecycle({
               'eplan_active_lifecycle',$1,$2::timestamptz,
               case when $3 then $2::timestamptz else null::timestamptz end,
               jsonb_build_object(
-                'source_type','eplan',
+                'source_type',coalesce($11::text,'eplan'),
+                'fallback_used',coalesce($12::boolean,false),
+                'fallback_reason',$13::text,
                 'last_source_status',case when $4 then 'found' else 'unavailable' end,
                 'last_source_error',case when $4 then null else $5::text end,
                 'reference',$6::text,
@@ -138,7 +187,7 @@ export async function runEplanLifecycle({
                 last_seen_change_at=case when $3 then excluded.last_checked_at else source_sync_state.last_seen_change_at end,
                 metadata=coalesce(source_sync_state.metadata,'{}'::jsonb)||excluded.metadata,
                 updated_at=now()
-          `,[String(item.input.application_id),checkedAt,changeDetected,result.ok,result.reason||null,item.input.reference||null,item.input.local_authority_code||null,lifecycleChangeDetected,sourceResolvedStatus,previousResolvedStatus]);
+          `,[String(item.input.application_id),checkedAt,changeDetected,result.ok,result.reason||null,item.input.reference||null,item.input.local_authority_code||null,lifecycleChangeDetected,sourceResolvedStatus,previousResolvedStatus,result.source_type||'eplan',Boolean(result.fallback_used),result.fallback_reason||null]);
           stateRecorded += 1;
         }
         await client.query('commit');
@@ -147,6 +196,7 @@ export async function runEplanLifecycle({
         throw stateError;
       }
       completed += 1;
+      if(result.fallback_used)fallbackUsed += 1;
       if(changeDetected)fieldChanges += 1;
       if(lifecycleChangeDetected)lifecycleChanges += 1;
       if(rawStatusChangeDetected)rawStatusChanges += 1;
@@ -215,20 +265,50 @@ export async function runEplanLifecycle({
       await client.query("update work_items set status='running', leased_at=now(), attempts=attempts+1, updated_at=now() where id=$1", [item.id]);
     }
 
-    const fetched=await Promise.all(chunk.map(async(item,index)=>{
-      if(index>0)await sleepImpl(index*paceMs);
-      try{return await fetchApplication(item.input.local_authority_code,item.input.reference);}
-      catch(error){return {ok:false,reason:'fetch_error',error:String(error)};}
-    }));
+    let fetched;
+    if(sourceCircuits.get('eplan')?.open){
+      fetched=chunk.map(()=>null);
+    }else{
+      fetched=await Promise.all(chunk.map(async(item,index)=>{
+        if(index>0)await sleepImpl(index*paceMs);
+        try{return await fetchApplication(item.input.local_authority_code,item.input.reference);}
+        catch(error){return {ok:false,reason:'fetch_error',error:String(error)};}
+      }));
+      for(const result of fetched) observeSource(sourceCircuits,'eplan',result);
+    }
+
+    const needsFallback=chunk.map((item,index)=>!fetched[index]||isSourceUnavailable(fetched[index]));
+    if(fallbackBatch && needsFallback.some(Boolean)){
+      if(sourceCircuits.get('eplan')?.open && !fallbackPrefetched){
+        // Primary ePlan is unreachable. Prefetch the official national mirror
+        // in bounded per-authority batches for the rest of this run rather than
+        // spending one ArcGIS request per application or per small chunk.
+        await loadFallbackForRows(rows.slice(offset));
+        fallbackPrefetched=true;
+      }else if(!sourceCircuits.get('eplan')?.open){
+        const needed=chunk.filter((item,index)=>needsFallback[index]);
+        if(needed.some(item=>!fallbackCache.has(fallbackKey(item.input?.local_authority_code,item.input?.reference)))){
+          await loadFallbackForRows(needed);
+        }
+      }
+    }
 
     for(let index=0;index<chunk.length;index++) {
-      await persistFetched(chunk[index],fetched[index]);
-      observeSource(sourceCircuits,'eplan',fetched[index]);
+      let result=fetched[index];
+      if((!result||isSourceUnavailable(result))&&fallbackBatch){
+        const key=fallbackKey(chunk[index].input?.local_authority_code,chunk[index].input?.reference);
+        const fallback=fallbackCache.get(key);
+        if(fallback){
+          result={...fallback,primary_error:result?String(result.error||result.reason||'source_unavailable').slice(0,300):'primary_source_circuit_open'};
+        }
+      }
+      if(!result)result={ok:false,reason:'fetch_error',error:'primary ePlan circuit open without fallback result'};
+      await persistFetched(chunk[index],result);
     }
-    if (sourceCircuits.get('eplan')?.open) break;
+    if (sourceCircuits.get('eplan')?.open && !fallbackBatch) break;
   }
 
-  return { selected: rows.length, processed, completed, changed:lifecycleChanges, lifecycleChanges, rawStatusChanges, fieldChanges, deferred, failed, stateRecorded, concurrency, paceMs, timeBudgetMs, stoppedForTimeBudget, sourceCircuitOpen: Boolean(sourceCircuits.get('eplan')?.open), remainingUnattempted: rows.length-processed, supersededPending: supersededPending.rowCount || 0 };
+  return { selected: rows.length, processed, completed, changed:lifecycleChanges, lifecycleChanges, rawStatusChanges, fieldChanges, deferred, failed, stateRecorded, fallbackUsed, fallbackMissing, concurrency, paceMs, timeBudgetMs, stoppedForTimeBudget, sourceCircuitOpen: Boolean(sourceCircuits.get('eplan')?.open), remainingUnattempted: rows.length-processed, supersededPending: supersededPending.rowCount || 0 };
 }
 
 async function main() {
@@ -241,6 +321,7 @@ async function main() {
   try {
     const report = await runEplanLifecycle({
       client,
+      fallbackBatch: process.env.EPLAN_NATIONAL_FALLBACK === 'false' ? null : fetchEplanNationalFallbackBatch,
       limit: Math.max(1, Math.min(Number(process.env.EPLAN_WORKER_LIMIT || 12000), 12000)),
       concurrency: Math.max(1, Math.min(Number(process.env.EPLAN_WORKER_CONCURRENCY || 6), 8)),
       paceMs: Math.max(100, Number(process.env.EPLAN_WORKER_PACE_MS || 250)),
