@@ -6,6 +6,7 @@ import { AGILE_AUTHORITIES, NATIONAL_SOURCE_NAMES } from './planning-source-regi
 import { CORKCITY_APAS_URL } from './council-corkcity-arcgis.mjs';
 import { FINGAL_ARCGIS_URL, FINGAL_REF } from './council-fingal-arcgis.mjs';
 import { eplanDecisionText, NATIONAL_ARCGIS_QUERY_URL } from './eplan-national-fallback.mjs';
+import { sanitizePlanningLifecycleFields } from './planning-integrity.mjs';
 
 export const AGILE_FALLBACK_MAX_AGE_DAYS = 21;
 // Keep GET query URLs safely below the ~2 KB official ArcGIS gateway limit.
@@ -149,7 +150,7 @@ export function mapCorkCityApasLifecycle(attributes, { checkedAt = new Date().to
   if (appealLodgedDate) observation.appeal_lodged_date = appealLodgedDate;
   if (appealDecisionDate) observation.appeal_decision_date = appealDecisionDate;
   if (received) observation.official_received_date = received;
-  return observation;
+  return sanitizePlanningLifecycleFields(observation);
 }
 
 export function mapFingalArcGisLifecycle(attributes, { checkedAt = new Date().toISOString() } = {}) {
@@ -227,7 +228,7 @@ export function mapNationalAgileLifecycle(
   if (appealDecisionDate) observation.appeal_decision_date = appealDecisionDate;
   if (received) observation.official_received_date = received;
   observation.national_etl_date = etlDate;
-  return observation;
+  return sanitizePlanningLifecycleFields(observation);
 }
 
 export function mapCorkMapalertsLifecycleObservation(observation, { checkedAt = new Date().toISOString() } = {}) {

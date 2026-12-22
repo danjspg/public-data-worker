@@ -1,4 +1,5 @@
 import { EPLAN_AUTHORITIES } from './planning-source-registry.mjs';
+import { canonicalEplanApplicationUrl, sanitizePlanningLifecycleFields } from './planning-integrity.mjs';
 
 const EPLAN_BASE_URL='https://www.eplanning.ie';
 const EPLAN_V6_BASE_URL='https://eplanning.ie/ePlan';
@@ -48,8 +49,8 @@ function parseEplanApplication(html,authorityCode,expectedReference){
   if(!fileNumber||fileNumber!==normaliseReference(expectedReference))return {ok:false,reason:'reference_mismatch',fileNumber:fileNumber||null};
   const date=(map,key)=>parseIrishDate(map.get(key));
   const text=(map,key)=>htmlText(map.get(key))||null;
-  const url=`${EPLAN_BASE_URL}/${config.path}/AppFileRefDetails/${encodeURIComponent(fileNumber)}/0`;
-  return {
+  const url=canonicalEplanApplicationUrl(authorityCode,fileNumber);
+  return sanitizePlanningLifecycleFields({
     ok:true,
     local_authority:config.name,
     local_authority_code:authorityCode,
@@ -76,7 +77,7 @@ function parseEplanApplication(html,authorityCode,expectedReference){
     expiry_date:date(fields,'expiry date'),
     source_url:url,
     source_api_url:url,
-  };
+  });
 }
 async function fetchWithRetry(url,options={},timeoutMs=20000,maxAttempts=4){
   let lastError=null,lastResponse=null;
@@ -98,7 +99,7 @@ async function fetchEplanApplication(authorityCode,reference){
   const config=EPLAN_AUTHORITIES[authorityCode];
   if(!config)return {ok:false,reason:'unsupported_authority'};
   const ref=normaliseReference(reference);
-  const url=`${EPLAN_BASE_URL}/${config.path}/AppFileRefDetails/${encodeURIComponent(ref)}/0`;
+  const url=canonicalEplanApplicationUrl(authorityCode,ref);
   try{
     const response=await fetchWithRetry(url,{},20000,2);
     if(response.status===404)return {ok:false,reason:'not_found',url};

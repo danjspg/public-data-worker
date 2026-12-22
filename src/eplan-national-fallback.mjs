@@ -3,6 +3,7 @@
 // Every fallback result is explicitly labelled with its provenance; it is never
 // reported as a direct ePlan fetch.
 import { EPLAN_AUTHORITIES, NATIONAL_SOURCE_NAMES } from './planning-source-registry.mjs';
+import { canonicalEplanApplicationUrl, sanitizePlanningLifecycleFields } from './planning-integrity.mjs';
 
 export const NATIONAL_ARCGIS_QUERY_URL='https://services.arcgis.com/NzlPQPKn5QF9v2US/ArcGIS/rest/services/IrishPlanningApplications/FeatureServer/0/query';
 export const NATIONAL_FALLBACK_MAX_AGE_DAYS=21;
@@ -42,7 +43,7 @@ export function mapNationalEplanApplication(attributes, authorityCode, {checkedA
   if(compact(attributes.PlanningAuthority)!==expectedAuthority)return null;
   const reference=compact(attributes.ApplicationNumber);
   if(!reference)return null;
-  return {
+  return sanitizePlanningLifecycleFields({
     ok:true,
     found:true,
     local_authority:config.name,
@@ -63,14 +64,14 @@ export function mapNationalEplanApplication(attributes, authorityCode, {checkedA
     appeal_lodged_date:isoDate(attributes.AppealSubmittedDate),
     appeal_decision_date:isoDate(attributes.AppealDecisionDate),
     expiry_date:isoDate(attributes.ExpiryDate),
-    source_url:compact(attributes.LinkAppDetails)||null,
+    source_url:canonicalEplanApplicationUrl(authorityCode, reference)||compact(attributes.LinkAppDetails)||null,
     source_type:'national_arcgis',
     source_preferred:'eplan',
     fallback_used:true,
     fallback_reason:'eplan_source_unavailable',
     national_etl_date:isoDate(attributes.ETL_DATE),
     checked_at:checkedAt,
-  };
+  });
 }
 
 export async function fetchEplanNationalFallbackBatch({
