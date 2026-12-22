@@ -1,4 +1,4 @@
-import { pathToFileURL } from 'node:url';
+﻿import { pathToFileURL } from 'node:url';
 import { isSourceUnavailable, observeSource } from './source-circuit.mjs';
 import { fetchEplanApplication } from './eplan-source.mjs';
 import { fetchEplanNationalFallbackBatch, NATIONAL_FALLBACK_MAX_BATCH } from './eplan-national-fallback.mjs';
@@ -151,7 +151,7 @@ export async function runEplanLifecycle({
       const rawStatusChangeDetected=Object.hasOwn(delta,'status');
       const consumeInWorker=item.job_type==='eplan_active_lifecycle' && (!result.ok || !changeDetected);
       const checkedAt=new Date().toISOString();
-      const enrichedResult={...result,change_detected:changeDetected,lifecycle_change_detected:lifecycleChangeDetected,status_change_detected:lifecycleChangeDetected,raw_status_change_detected:rawStatusChangeDetected,source_resolved_status:sourceResolvedStatus,previous_normalized_status:previousResolvedStatus,delta,checked_at:checkedAt,source_type:'eplan'};
+      const enrichedResult={...result,change_detected:changeDetected,lifecycle_change_detected:lifecycleChangeDetected,status_change_detected:lifecycleChangeDetected,raw_status_change_detected:rawStatusChangeDetected,source_resolved_status:sourceResolvedStatus,previous_normalized_status:previousResolvedStatus,delta,checked_at:checkedAt,source_type:result.source_type||'eplan',source_preferred:'eplan'};
       await client.query('begin');
       try {
         await client.query(`
