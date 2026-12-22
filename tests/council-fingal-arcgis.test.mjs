@@ -14,10 +14,10 @@ test("registration is preserved without inferring type, status or applicant name
  application_type:null,location:base.LOCATION,proposal:base.DESCRIPTION,source_url:FINGAL_ARCGIS_URL});
 });
 test("recognises official LRD, CU and revision reference formats",()=>{
- const attrs=["LRD0109/S3E","CU/26/003","F26A/0817E/R3","FW26A/0422"].map(ref=>({
- attributes:{...base,PLANNING_REFERENCE:ref,REGISTRATION_DATE:d(2026,10,12)}}));
+ const attrs=["LRD0109/S3E","CU/26/003","F26A/0817E/R3","FW26A/0422","NF26/1116E","NFW26/0471E","NF26/1099","NLRD0082/S3E","MAD/01/26","PARTXI/004/26"].map(ref=>({
+ attributes:{...base,PLANNING_REFERENCE:ref,REGISTRATION_DATE:d(2026,10,12),DESCRIPTION:"A sufficiently detailed public planning application description."}}));
  const r=parseFingalArcGIS(attrs,opts);
- assert.equal(r.applications.length,4);assert.equal(r.skipped.invalid,0);
+ assert.equal(r.applications.length,10);assert.equal(r.skipped.invalid,0);
 });
 test("reject incomplete, mismatched-year and future records",()=>{
  const r=parseFingalArcGIS([

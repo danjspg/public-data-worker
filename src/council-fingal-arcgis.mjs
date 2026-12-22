@@ -1,9 +1,9 @@
-// Independently published, public Fingal County Council ArcGIS registrations.
+﻿// Independently published, public Fingal County Council ArcGIS registrations.
 // This feature layer has an authoritative registration date/reference/location/
 // description. It does NOT have an application-type field or reliable live
 // lifecycle status, so neither is inferred.
 export const FINGAL_ARCGIS_URL="https://services5.arcgis.com/CI1e5PKQXvJgmJK8/arcgis/rest/services/PlanningApplicationsFingal/FeatureServer/0";
-export const FINGAL_REF=/^(?:FW?\d{2}[AB]\/\d{4}E?(?:\/R[1-9])?|LRD\d{4}\/S3E?|CU\/\d{2}\/\d{3})$/;
+export const FINGAL_REF=/^(?:N?FW?\d{2}(?:[AB]\/|\/)\d{4,5}E?(?:\/R[1-9])?|N?LRD\d{4}\/S3E?|CU\/\d{2}\/\d{3}|MAD\/\d{2}\/\d{2}|PARTXI\/\d{3}\/\d{2})$/;
 const ISO=/^\d{4}-\d\d-\d\d$/;
 function clean(v){return String(v??"").replace(/[\u0000-\u001F]/g," ").replace(/\s+/g," ").trim()}
 function dateValue(value){
@@ -12,8 +12,10 @@ function dateValue(value){
  return Number.isNaN(d.getTime())?null:d.toISOString().slice(0,10);
 }
 function yearOfReference(ref){
- const m=ref.match(/^(?:FW?(\d{2})[AB]\/|CU\/(\d{2})\/)/);
- return m?Number(m[1]||m[2]):null;
+ const m=ref.match(/^(?:N?FW?(\d{2})(?:[AB]\/|\/)|CU\/(\d{2})\/)/);
+ if(m)return Number(m[1]||m[2]);
+ const legacy=ref.match(/^(?:MAD\/\d{2}\/|PARTXI\/\d{3}\/)(\d{2})$/);
+ return legacy?Number(legacy[1]):null;
 }
 export function parseFingalArcGIS(features,{cutoff,today,sourceUrl=FINGAL_ARCGIS_URL}){
  if(sourceUrl!==FINGAL_ARCGIS_URL||!ISO.test(cutoff)||!ISO.test(today)||
