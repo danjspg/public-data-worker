@@ -9,9 +9,9 @@ export const DUBLINCITY_MAPZONE_PAGE_URL = 'https://mapzone.dublincity.ie/MapZon
 export const DUBLINCITY_MAPZONE_BBOX = '-729992,7029948,-664103,7065838'
 export const DUBLINCITY_MAPZONE_MAX_FEATURES = 1000
 
-const STATUS_BY_DESCRIPTION = new Map([
-  ['registered application', { normalized_status: 'registered', status: 'Application registered' }],
-  ['planners report', { normalized_status: 'under_assessment', status: 'Under assessment' }],
+const NORMALISED_STATUS_BY_DESCRIPTION = new Map([
+  ['registered application', 'registered'],
+  ['planners report', 'under_assessment'],
 ])
 
 const compact = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -30,14 +30,17 @@ export function mapDublinCityMapzonePending(feature, { checkedAt = new Date().to
   if (!properties || typeof properties !== 'object') return null
   const reference = compact(properties.Plan_Ref).toUpperCase()
   if (!reference || reference.length > 60 || !/^[A-Z0-9][A-Z0-9/_-]*$/.test(reference)) return null
-  const mapped = STATUS_BY_DESCRIPTION.get(compact(properties.Status_Desc).toLowerCase())
-  if (!mapped) return null
+  const officialStatusLabel = compact(properties.Status_Desc)
+  const normalizedStatus = NORMALISED_STATUS_BY_DESCRIPTION.get(officialStatusLabel.toLowerCase())
+  if (!normalizedStatus) return null
   const registrationDate = parseRegdate(properties.Regdate)
   return {
     reference,
-    normalized_status: mapped.normalized_status,
-    status: mapped.status,
-    official_status_label: compact(properties.Status_Desc),
+    normalized_status: normalizedStatus,
+    // Preserve the official layer status text so OpenList SQL normalization
+    // resolves both Registered Application and Planners Report correctly.
+    status: officialStatusLabel,
+    official_status_label: officialStatusLabel,
     ...(registrationDate ? { registration_date: registrationDate } : {}),
     source_type: 'dublincity_mapzone_pending',
     source_url: DUBLINCITY_MAPZONE_PAGE_URL,

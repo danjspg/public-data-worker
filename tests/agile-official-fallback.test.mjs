@@ -284,9 +284,10 @@ test('Dublin City MapZone pending layer maps conservative official statuses and 
   const mapped = parseDublinCityMapzonePending(payload, { checkedAt: CHECKED_AT });
   assert.deepEqual([...mapped.keys()], ['WEB3733/26', 'WEB2486/26']);
   assert.equal(mapped.get('WEB3733/26').normalized_status, 'registered');
-  assert.equal(mapped.get('WEB3733/26').status, 'Application registered');
+  assert.equal(mapped.get('WEB3733/26').status, 'Registered Application');
   assert.equal(mapped.get('WEB3733/26').registration_date, '2026-11-09');
   assert.equal(mapped.get('WEB2486/26').normalized_status, 'under_assessment');
+  assert.equal(mapped.get('WEB2486/26').status, 'Planners Report');
   assert.equal(mapped.get('WEB3733/26').source_type, 'dublincity_mapzone_pending');
   assert.equal('Applicant' in mapped.get('WEB3733/26'), false);
   assert.throws(() => parseDublinCityMapzonePending({ type: 'FeatureCollection', features: null }), /invalid_response/);
@@ -318,7 +319,7 @@ test('Dublin City MapZone fallback completes verified pending references and blo
     fetcher: async () => { throw new Error('network should not be called when loader provided'); },
     loadDublinCityMapzone: async () => new Map([
       ['WEB3733/26', {
-        reference: 'WEB3733/26', normalized_status: 'registered', status: 'Application registered',
+        reference: 'WEB3733/26', normalized_status: 'registered', status: 'Registered Application',
         source_type: 'dublincity_mapzone_pending', source_url: 'https://mapzone.dublincity.ie/MapZonePlanning/MapZone.aspx?map=PlanningApplication&search=Plan_Ref&tooltip=Plan_Ref',
         source_observed_at: CHECKED_AT,
       }],
