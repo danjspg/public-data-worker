@@ -93,6 +93,32 @@ test('missing fallback records remain pending and are deferred, never marked che
   const deferred = db.calls.filter(({ sql, args }) => sql.includes("set status='pending'") && sql.includes('leased_at=null') && args.length === 2);
   assert.equal(deferred.length, 2);
   assert.equal(deferred.every(({ args }) => args[1] === 'national_arcgis_missing'), true);
+  assert.equal(deferred.every(({ sql }) => sql.includes("interval '30 minutes'")), true);
+});
+
+test('persistent missing fallback records become visible source-blocked daily retries', async () => {
+  const rows = [
+    { ...item(1), attempts: 2 },
+    { ...item(2), attempts: 4 },
+  ];
+  const db = fakeDb(rows);
+  const report = await runEplanLifecycle({
+    client: db,
+    fetchApplication: async () => ({ ok: false, reason: 'http_403' }),
+    fallbackBatch: async () => new Map(),
+    limit: 2,
+    concurrency: 2,
+    paceMs: 0,
+    sleepImpl: async () => {},
+  });
+  assert.equal(report.completed, 0);
+  assert.equal(report.deferred, 2);
+  assert.equal(report.fallbackMissing, 2);
+  assert.equal(db.calls.filter(({ sql }) => sql.includes('insert into source_sync_state')).length, 0);
+  const deferred = db.calls.filter(({ sql, args }) => sql.includes("set status='pending'") && sql.includes('leased_at=null') && args.length === 2);
+  assert.equal(deferred.length, 2);
+  assert.equal(deferred.every(({ args }) => args[1] === 'source_blocked:national_arcgis_missing'), true);
+  assert.equal(deferred.every(({ sql }) => sql.includes("interval '24 hours'") && !sql.includes("interval '30 minutes'")), true);
 });
 
 test('fallback mapper uses national ArcGIS authority naming and conservative field mapping', () => {

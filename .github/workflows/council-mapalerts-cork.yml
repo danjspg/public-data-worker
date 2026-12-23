@@ -4,12 +4,14 @@ on:
     paths:
       - ".github/workflows/council-mapalerts-cork.yml"
       - "src/council-mapalerts-cork*.mjs"
+      - "src/council-mapalerts-lifecycle-window.mjs"
       - "tests/council-mapalerts-cork*.test.mjs"
   push:
     branches: [main]
     paths:
       - ".github/workflows/council-mapalerts-cork.yml"
       - "src/council-mapalerts-cork*.mjs"
+      - "src/council-mapalerts-lifecycle-window.mjs"
   workflow_dispatch:
   schedule:
     - cron: "15 7 * * *"
@@ -35,6 +37,7 @@ jobs:
           node --check src/council-mapalerts-cork.mjs
           node --check src/council-mapalerts-cork-pilot.mjs
           node --check src/council-mapalerts-cork-sync.mjs
+          node --check src/council-mapalerts-lifecycle-window.mjs
           node --test tests/council-mapalerts-cork.test.mjs
       - name: Verify live official MapAlerts pages without writes
         if: github.event_name == 'pull_request'
@@ -46,4 +49,5 @@ jobs:
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
           CORK_MAPALERTS_DOCUMENT_LIMIT: "6"
+          CORK_MAPALERTS_LIFECYCLE_DOCUMENT_LIMIT: "20"
         run: node src/council-mapalerts-cork-sync.mjs

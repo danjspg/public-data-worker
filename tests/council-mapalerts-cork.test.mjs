@@ -93,6 +93,7 @@ test("revised Cork weekly registrations are queued once per application-content 
 });
 
 import {CORK_MAPALERTS_INDEX,discoverCorkMapalertsPublications,fetchCorkMapalertsHtml,trustedCorkMapalertsUrl} from "../src/council-mapalerts-cork.mjs";
+import {selectCorkMapalertsLifecycleDocuments,CORK_MAPALERTS_LIFECYCLE_DOCUMENT_DEFAULT,CORK_MAPALERTS_LIFECYCLE_DOCUMENT_MAX} from "../src/council-mapalerts-lifecycle-window.mjs";
 const fixture=(body)=>"<html><body>"+body+" ".repeat(1500)+"</body></html>";
 const pageLink=(ref,date)=>`<a href="/alerts/item?ref=${ref}"><span>Weekly Planning Alert, ${date}</span><span>134 planning applications</span></a>`;
 test("dedicated planning index supports revised nested links, dates and counts without road pagination",async()=>{
@@ -213,4 +214,14 @@ test("Cork MapAlerts lifecycle rows preserve explicit invalid, further-informati
  assert.equal(parsed.observations[3].decision_text,"Refused");
  assert.equal(parsed.observations[3].decision_date,"2026-11-20");
  assert.equal(parsed.observations[2].decision_date,undefined);
+});
+
+test("Cork MapAlerts lifecycle window covers all publications in the official cutoff while remaining bounded",()=>{
+ const docs=Array.from({length:50},(_,i)=>({week_ending:`2026-${i}`}));
+ assert.equal(selectCorkMapalertsLifecycleDocuments(docs).length,CORK_MAPALERTS_LIFECYCLE_DOCUMENT_DEFAULT);
+ assert.equal(selectCorkMapalertsLifecycleDocuments(docs.slice(0,15)).length,15);
+ assert.equal(selectCorkMapalertsLifecycleDocuments(docs,"40").length,CORK_MAPALERTS_LIFECYCLE_DOCUMENT_MAX);
+ assert.equal(selectCorkMapalertsLifecycleDocuments(docs,"999").length,CORK_MAPALERTS_LIFECYCLE_DOCUMENT_MAX);
+ assert.equal(selectCorkMapalertsLifecycleDocuments(docs,"not-a-number").length,CORK_MAPALERTS_LIFECYCLE_DOCUMENT_DEFAULT);
+ assert.deepEqual(selectCorkMapalertsLifecycleDocuments(null),[]);
 });

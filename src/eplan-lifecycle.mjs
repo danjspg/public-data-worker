@@ -8,6 +8,11 @@ const TRACKED_FIELDS = [
   'further_information_requested_date','further_information_received_date','withdrawal_date',
   'appeal_lodged_date','appeal_decision_date','expiry_date'
 ];
+// A record absent from the national mirror will not appear by retrying every
+// 30 minutes. Keep bounded retries for transient mirror lag, then park the
+// item as explicitly source-blocked with a daily recheck. It stays visible in
+// the pending backlog and is never recorded as a successful check.
+export const EPLAN_NATIONAL_MISSING_BLOCK_ATTEMPTS = 3;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function comparable(value){return value===undefined||value===null||value===''?null:String(value).trim();}
 function statusComparable(value){
@@ -133,12 +138,17 @@ export async function runEplanLifecycle({
   async function persistFetched(item,result){
     try {
       if (isSourceUnavailable(result) || result?.reason === 'national_arcgis_missing') {
-        if (result?.reason === 'national_arcgis_missing') fallbackMissing += 1;
+        const nationalMissing = result?.reason === 'national_arcgis_missing';
+        if (nationalMissing) fallbackMissing += 1;
+        const attemptNumber = Number(item.attempts || 0) + 1;
+        const persistentMissing = nationalMissing && attemptNumber >= EPLAN_NATIONAL_MISSING_BLOCK_ATTEMPTS;
+        const lastError = persistentMissing ? 'source_blocked:national_arcgis_missing' : String(result.error || result.reason || 'source unavailable');
+        const retryWindow = persistentMissing ? "24 hours" : "30 minutes";
         await client.query(`
           update work_items
-          set status='pending', leased_at=null, result=null, available_at=now()+interval '30 minutes', last_error=$2, completed_at=null, updated_at=now()
+          set status='pending', leased_at=null, result=null, available_at=now()+interval '${retryWindow}', last_error=$2, completed_at=null, updated_at=now()
           where id=$1
-        `,[item.id,String(result.error || result.reason || 'source unavailable').slice(0,500)]);
+        `,[item.id,lastError.slice(0,500)]);
         deferred += 1;
         return;
       }
@@ -242,7 +252,7 @@ export async function runEplanLifecycle({
     returning w.id
   `);
   const { rows } = await client.query(`
-    select id, job_type, input
+    select id, job_type, input, attempts
     from work_items
     where job_type in ('eplan_lifecycle','eplan_active_lifecycle')
       and status = 'pending'
