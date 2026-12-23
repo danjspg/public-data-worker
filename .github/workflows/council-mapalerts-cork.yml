@@ -46,4 +46,5 @@ jobs:
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
           CORK_MAPALERTS_DOCUMENT_LIMIT: "6"
+          CORK_MAPALERTS_LIFECYCLE_DOCUMENT_LIMIT: "20"
         run: node src/council-mapalerts-cork-sync.mjs

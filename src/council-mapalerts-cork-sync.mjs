@@ -3,6 +3,7 @@
 import pg from "pg";
 import {createHash} from "node:crypto";
 import {discoverCorkMapalertsPublications,fetchCorkMapalertsHtml,decodeCouncilHtml,parseCorkMapalertsReceived,parseCorkMapalertsDecisions,parseCorkMapalertsLifecycle,corkMapalertsReceivedFingerprint} from "./council-mapalerts-cork.mjs";
+import {selectCorkMapalertsLifecycleDocuments} from "./council-mapalerts-lifecycle-window.mjs";
 const {Client}=pg;
 const JOB="council_weekly_received",DRY=process.argv.includes("--dry-run");
 const DOC_LIMIT=Math.max(1,Math.min(8,Number(process.env.CORK_MAPALERTS_DOCUMENT_LIMIT||6)));
@@ -160,7 +161,9 @@ try{
  // official publications. This is durable evidence for Agile lifecycle fallback;
  // absence from a weekly alert is never treated as a verified check.
  let lifecycleStaged=0,lifecycleExisting=0,lifecycleObservations=0,lifecycleFailures=0;
- for(const d of docs.slice(0,DOC_LIMIT)){
+ const lifecycleDocs=selectCorkMapalertsLifecycleDocuments(docs);
+ report.push({lifecycleWindow:{discovered:docs.length,selected:lifecycleDocs.length,earliestWeek:lifecycleDocs.at(-1)?.week_ending||null,latestWeek:lifecycleDocs[0]?.week_ending||null}});
+ for(const d of lifecycleDocs){
   try{
    const html=await official(d.url),sha256=createHash("sha256").update(html).digest("hex");
    const parsed=parseCorkMapalertsLifecycle(html,d.url);

@@ -5,6 +5,7 @@
 import { AGILE_AUTHORITIES, NATIONAL_SOURCE_NAMES } from './planning-source-registry.mjs';
 import { CORKCITY_APAS_URL } from './council-corkcity-arcgis.mjs';
 import { FINGAL_ARCGIS_URL, FINGAL_REF } from './council-fingal-arcgis.mjs';
+import { fetchDublinCityMapzonePending } from './council-dublincity-mapzone.mjs';
 import { eplanDecisionText, NATIONAL_ARCGIS_QUERY_URL } from './eplan-national-fallback.mjs';
 import { sanitizePlanningLifecycleFields } from './planning-integrity.mjs';
 
@@ -26,7 +27,7 @@ export const AGILE_STATUS_LABELS = Object.freeze({
   appealed: 'Under appeal',
   appeal_decided: 'Appeal decided',
   withdrawn: 'Withdrawn',
-  invalid: 'Invalid or incomplete',
+  invalid: 'Invalid Application',
   finalised: 'Application finalised',
 });
 
@@ -488,7 +489,7 @@ async function completeObservationBatch(client, entries) {
 }
 
 async function observationsForAuthority({
-  client, authority, references, fetcher, now, loadMapalerts,
+  client, authority, references, fetcher, now, loadMapalerts, loadDublinCityMapzone,
 }) {
   const errors = [];
   const byReference = new Map();
@@ -509,8 +510,17 @@ async function observationsForAuthority({
     return { byReference, errors };
   }
   if (authority === 'DUBLINCITY') {
-    // No fresh official application-level lifecycle source is currently usable;
-    // the national mirror ETL is stale and fails the same 21-day gate.
+    try {
+      const pending = typeof loadDublinCityMapzone === 'function'
+        ? await loadDublinCityMapzone({ fetcher, now })
+        : await fetchDublinCityMapzonePending({ fetcher, now });
+      const requested = new Set(references.map(normaliseReference));
+      for (const [reference, observation] of pending) {
+        if (requested.has(reference)) byReference.set(reference, observation);
+      }
+    } catch (error) {
+      errors.push(error);
+    }
     return { byReference, errors };
   }
   for (const slice of groups) {
@@ -536,7 +546,7 @@ async function observationsForAuthority({
 const AUTHORITY_BLOCKED_REASON = {
   CORKCOCO: 'source_blocked:mapalerts_change_feed_no_verified_observation',
   CORKCITY: 'source_blocked:corkcity_apas_record_missing',
-  DUBLINCITY: 'source_blocked:no_fresh_official_lifecycle_source',
+  DUBLINCITY: 'source_blocked:dublincity_mapzone_record_missing',
   FINGAL: 'source_blocked:fingal_official_record_not_verified',
   DLR: 'source_blocked:national_arcgis_stale_or_missing',
   SOUTHDUBLIN: 'source_blocked:national_arcgis_stale_or_missing',
@@ -547,6 +557,7 @@ export async function runAgileOfficialFallbackLifecycle({
   client,
   fetcher = fetch,
   loadMapalerts = null,
+  loadDublinCityMapzone = null,
   limit = Math.max(1, Math.min(Number(process.env.ACTIVE_AGILE_FALLBACK_LIMIT || process.env.ACTIVE_AGILE_WORKER_LIMIT || 5000), 5000)),
   timeBudgetMs = Math.max(60_000, Number(process.env.ACTIVE_AGILE_FALLBACK_TIME_BUDGET_MS || 25 * 60 * 1000)),
   now = () => new Date(),
@@ -592,7 +603,7 @@ export async function runAgileOfficialFallbackLifecycle({
     if (Date.now() - startedAt >= timeBudgetMs) { stoppedForTimeBudget = true; break; }
     const references = items.map((item) => item.reference);
     const { byReference, errors: authorityErrors } =
-      await observationsForAuthority({ client, authority, references, fetcher, now: clock(), loadMapalerts });
+      await observationsForAuthority({ client, authority, references, fetcher, now: clock(), loadMapalerts, loadDublinCityMapzone });
     const fetchFailed = authorityErrors.length > 0;
     if (fetchFailed) {
       const message = authorityErrors.map((error) => error instanceof Error ? error.message : String(error)).join('; ');

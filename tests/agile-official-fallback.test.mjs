@@ -10,6 +10,10 @@ import {
   mapNationalAgileLifecycle,
   runAgileOfficialFallbackLifecycle,
 } from '../src/agile-official-fallback.mjs';
+import {
+  fetchDublinCityMapzonePending,
+  parseDublinCityMapzonePending,
+} from '../src/council-dublincity-mapzone.mjs';
 
 const NOW = new Date('2026-12-22T10:00:00.000Z');
 const CHECKED_AT = NOW.toISOString();
@@ -161,7 +165,7 @@ test('MapAlerts lifecycle mapping keeps observed week as provenance, not an even
     source_url: 'https://mapalerts.corkcoco.ie/alerts/item?ref=latest',
   }, { checkedAt: CHECKED_AT });
   assert.equal(invalid.normalized_status, 'invalid');
-  assert.equal(invalid.status, 'Invalid or incomplete');
+  assert.equal(invalid.status, 'Invalid Application');
   assert.equal(invalid.decision_text, undefined);
   assert.equal(invalid.decision_date, undefined);
   assert.equal(invalid.observed_week, '2026-12-21');
@@ -239,6 +243,7 @@ test('fallback lifecycle completes verified official observations and keeps unve
         observed_week: '2026-12-21', source_url: 'https://mapalerts.corkcoco.ie/alerts/item?ref=latest',
       }],
     ]),
+    loadDublinCityMapzone: async () => new Map(),
     limit: 10,
   });
   assert.equal(report.selected, 4);
@@ -266,6 +271,66 @@ test('fallback lifecycle completes verified official observations and keeps unve
   const deferred = db.calls.filter(({ sql, args }) => sql.includes('last_error=$2') && sql.includes('available_at=now()+($3::bigint') && args.length === 3);
   assert.equal(deferred.length, 2);
   assert.ok(deferred.some(({ args }) => args[1] === 'source_blocked:mapalerts_change_feed_no_verified_observation'));
-  assert.ok(deferred.some(({ args }) => args[1] === 'source_blocked:no_fresh_official_lifecycle_source'));
+  assert.ok(deferred.some(({ args }) => args[1] === 'source_blocked:dublincity_mapzone_record_missing'));
   assert.equal(db.calls.filter(({ sql }) => sql.includes('insert into source_sync_state')).length, 2);
+});
+
+test('Dublin City MapZone pending layer maps conservative official statuses and rejects malformed payloads', async () => {
+  const payload = { type: 'FeatureCollection', features: [
+    { properties: { Plan_Ref: 'WEB3733/26', Status_Desc: 'Registered Application', Regdate: '20261109', Location: 'Dublin', SProposal: 'Works', Applicant: 'Private' } },
+    { properties: { Plan_Ref: 'WEB2486/26', Status_Desc: 'Planners Report', Regdate: '20261203' } },
+    { properties: { Plan_Ref: 'WEB0001/26', Status_Desc: 'Unknown Future Status', Regdate: '20261203' } },
+  ] };
+  const mapped = parseDublinCityMapzonePending(payload, { checkedAt: CHECKED_AT });
+  assert.deepEqual([...mapped.keys()], ['WEB3733/26', 'WEB2486/26']);
+  assert.equal(mapped.get('WEB3733/26').normalized_status, 'registered');
+  assert.equal(mapped.get('WEB3733/26').status, 'Application registered');
+  assert.equal(mapped.get('WEB3733/26').registration_date, '2026-11-09');
+  assert.equal(mapped.get('WEB2486/26').normalized_status, 'under_assessment');
+  assert.equal(mapped.get('WEB3733/26').source_type, 'dublincity_mapzone_pending');
+  assert.equal('Applicant' in mapped.get('WEB3733/26'), false);
+  assert.throws(() => parseDublinCityMapzonePending({ type: 'FeatureCollection', features: null }), /invalid_response/);
+  const calls = [];
+  const fetched = await fetchDublinCityMapzonePending({
+    now: NOW,
+    fetcher: async (url) => {
+      calls.push(url);
+      const u = new URL(url);
+      assert.equal(u.hostname, 'mapzone.dublincity.ie');
+      assert.equal(u.searchParams.get('typename'), 'Pending');
+      assert.equal(u.searchParams.get('outputformat'), 'geojson');
+      assert.ok(u.searchParams.get('apiKey'));
+      return new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/geo+json' } });
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(fetched.size, 2);
+});
+
+test('Dublin City MapZone fallback completes verified pending references and blocks missing ones', async () => {
+  const rows = [
+    { id: 1, input: { application_id: 'app-1', local_authority_code: 'DUBLINCITY', reference: 'WEB3733/26', priority: 100 } },
+    { id: 2, input: { application_id: 'app-2', local_authority_code: 'DUBLINCITY', reference: 'WEB5244/26', priority: 90 } },
+  ];
+  const db = fakeDb(rows);
+  const report = await runAgileOfficialFallbackLifecycle({
+    client: db,
+    fetcher: async () => { throw new Error('network should not be called when loader provided'); },
+    loadDublinCityMapzone: async () => new Map([
+      ['WEB3733/26', {
+        reference: 'WEB3733/26', normalized_status: 'registered', status: 'Application registered',
+        source_type: 'dublincity_mapzone_pending', source_url: 'https://mapzone.dublincity.ie/MapZonePlanning/MapZone.aspx?map=PlanningApplication&search=Plan_Ref&tooltip=Plan_Ref',
+        source_observed_at: CHECKED_AT,
+      }],
+    ]),
+    now: () => NOW,
+    sleepImpl: async () => {},
+    limit: 10,
+  });
+  assert.equal(report.completed, 1);
+  assert.equal(report.deferred, 1);
+  assert.equal(db.completionResults[0].source_type, 'dublincity_mapzone_pending');
+  const deferred = db.calls.filter(({ sql, args }) => sql.includes('last_error=$2') && sql.includes('available_at=now()+($3::bigint') && args.length === 3);
+  assert.equal(deferred.length, 1);
+  assert.equal(deferred[0].args[1], 'source_blocked:dublincity_mapzone_record_missing');
 });
