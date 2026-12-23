@@ -8,83 +8,13 @@ import {join} from "node:path";
 import {execFile as cb} from "node:child_process";
 import {promisify} from "node:util";
 import {CUTOFF,parseWexfordReceived,parseSouthDublinReceived,
- fingalReceivedCandidates,dublinCityReceivedCandidates,parseDublinCityReceived,receivedDate} from "./council-received-parser.mjs";
-import {dublinDocLinks,dublinDocxXmlText,DUBLIN_CITY_INDEX} from "./council-weekly-dublincity.mjs";
-import {FINGAL_INDEX} from "./council-weekly-fingal.mjs";
-import {fingalReceivedWeeklyLinks} from "./council-received-fingal-links.mjs";
+ fingalReceivedCandidates,parseDublinCityReceived} from "./council-received-parser.mjs";
+import {dublinDocxXmlText} from "./council-weekly-dublincity.mjs";
+import {fetchOfficialSource,discoverCouncilDocuments,HOST} from "./council-received-discovery.mjs";
 const exec=promisify(cb),{Client}=pg;
-const WEXFORD="https://www.wexfordcoco.ie/planning/planning-applications/planning-lists/planning-lists-for-2026";
-const SOUTH="https://planning.southdublin.ie/Home/WeeklyLists";
 const JOB="council_weekly_received",DRY=process.argv.includes("--dry-run");
 const LIMIT=Math.max(1,Math.min(20,Number(process.env.COUNCIL_RECEIVED_DOCUMENT_LIMIT||12)));
-const HOST={WEXFORD:"www.wexfordcoco.ie",SOUTHDUBLIN:"planning.southdublin.ie",FINGAL:"www.fingal.ie",DUBLINCITY:"www.dublincity.ie"};
-function official(url,authority) {
- const u=new URL(url);
- if(u.protocol!=="https:"||u.hostname!==HOST[authority])throw Error("Nonofficial council source rejected");
- return u.href;
-}
-async function source(url,authority,binary=false){
- const r=await fetch(official(url,authority),{signal:AbortSignal.timeout(35000),
-  headers:{"User-Agent":"OpenList public council weekly planning source verification"}});
- if(!r.ok)throw Error(authority+" HTTP "+r.status);
- const b=Buffer.from(await r.arrayBuffer());
- if(b.length>18000000)throw Error("Oversized council document");
- return binary?b:b.toString("utf8");
-}
-function wexfordLinks(html){
- const start=html.search(/Valid Planning Applications Received/i),other=html.search(/Invalid Planning Applications Received/i);
- if(start<0||other<start)throw Error("Wexford valid-list archive section missing");
- const segment=html.slice(start,other);
- const links=[...segment.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["']/gi)]
-  .map(m=>new URL(m[1].replace(/&amp;/g,"&"),WEXFORD).href)
-  .filter(u=>new URL(u).hostname===HOST.WEXFORD&&/\.pdf$/i.test(new URL(u).pathname));
- // Filter by published weekly ending date from official filename.
- const docs=links.map(url=>{
-  const m=decodeURIComponent(url).match(/week\s+ending\s+(\d{2})\.(\d{2})\.(\d{2,4})/i);
-  if(!m)return null;
-  const year=m[3].length===2?"20"+m[3]:m[3];
-  return {url,week_ending:receivedDate(m[1]+"/"+m[2]+"/"+year),authority:"WEXFORD",type:"pdf"};
- }).filter(x=>x?.week_ending>=CUTOFF);
- if(!docs.length)throw Error("No current Wexford valid received documents");
- return docs;
-}
-function southLinks(html,base){
- const found=[];
- for(const m of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)){
-  if(!/1\s+Applications Received/i.test(m[2].replace(/<[^>]+>/g,"")))continue;
-  const u=new URL(m[1].replace(/&amp;/g,"&"),base);
-  if(u.hostname!==HOST.SOUTHDUBLIN||!/^\/Home\/ViewWeeklyListDocument\/\d+$/.test(u.pathname))continue;
-  const before=html.slice(Math.max(0,m.index-500),m.index);
-  const dates=[...before.matchAll(/(\d{2}\/\d{2}\/20\d{2})/g)];
-  const week_ending=receivedDate(dates.at(-1)?.[1]);
-  if(!week_ending)throw Error("Cannot associate South Dublin PDF with a council publication date");
-  if(week_ending>=CUTOFF)found.push({url:u.href,week_ending,authority:"SOUTHDUBLIN",type:"pdf"});
- }
- return found;
-}
-function dublinLinks(html){
- return dublinDocLinks(html).map(x=>({
-  url:x.url,week_ending:new Date(Date.UTC(2026,0,4+(x.week-1)*7)).toISOString().slice(0,10),
-  authority:"DUBLINCITY",area:x.area,type:"docx"
- })).filter(x=>x.week_ending>=CUTOFF);
-}
-async function discover(){
- const docs=[...wexfordLinks(await source(WEXFORD,"WEXFORD"))];
- for(let page=1;page<=3;page++){
-  const url=SOUTH+(page===1?"":"?p="+page);
-  const found=southLinks(await source(url,"SOUTHDUBLIN"),url);
-  docs.push(...found);
-  if(!found.length)break;
- }
- const fingal=fingalReceivedWeeklyLinks(await source(FINGAL_INDEX,"FINGAL"));
- docs.push(...fingal.documents);
- if(fingal.skipped.length)console.warn("Fingal received-list coverage gaps; skipped ambiguous/missing weeks without guessing:",JSON.stringify(fingal.skipped));
- docs.push(...dublinLinks(await source(DUBLIN_CITY_INDEX,"DUBLINCITY")));
- const all=[...new Map(docs.map(x=>[x.authority+":"+x.url,x])).values()]
-  .sort((a,b)=>b.week_ending.localeCompare(a.week_ending));
- for(const name of Object.keys(HOST))if(!all.some(x=>x.authority===name))throw Error("No received documents found for "+name);
- return all;
-}
+async function source(url,authority,binary=false){return fetchOfficialSource(url,authority,{binary});}
 async function parseDocument(doc){
  const b=await source(doc.url,doc.authority,true);
  const sha256=createHash("sha256").update(b).digest("hex");
@@ -112,11 +42,15 @@ async function parseDocument(doc){
   return {sha256,parsed};
  }finally{await rm(dir,{recursive:true,force:true});}
 }
-const docs=await discover();
+const {docs,failures,warnings}=await discoverCouncilDocuments({source:fetchOfficialSource});
+for(const warning of warnings)console.warn(warning);
+if(failures.length)console.warn("Official council discovery incomplete; continuing with available councils:",JSON.stringify(failures));
+if(!docs.length)throw Error("No official council received documents discovered: "+JSON.stringify(failures));
 if(DRY){
  const preview=[];
  for(const council of Object.keys(HOST)){
   const doc=docs.find(x=>x.authority===council);
+  if(!doc){preview.push({council,error:failures.find(x=>x.authority===council)?.error||"unavailable"});continue;}
   const {parsed}=await parseDocument(doc);
   preview.push({council,week:doc.week_ending,url:doc.url,headers:parsed.headers,
    complete:parsed.applications.length,skipped:parsed.skipped,
@@ -124,7 +58,7 @@ if(DRY){
    // No applicant names, addresses or descriptions in CI logging.
    samples:parsed.applications.slice(0,6).map(x=>({ref:x.reference,date:x.registration_date,type:x.application_type}))});
  }
- console.log(JSON.stringify({dryRun:true,discoveredDocuments:docs.length,preview},null,2));
+ console.log(JSON.stringify({dryRun:true,discoveredDocuments:docs.length,failures,preview},null,2));
  process.exit(0);
 }
 if(!process.env.WORKER_DATABASE_URL)throw Error("WORKER_DATABASE_URL required");
@@ -164,6 +98,6 @@ try{
    failed++;report.push({authority:item.input.authority,error:String(error.message||error).slice(0,140)});
   }
  }
- console.log(JSON.stringify({discovered:docs.length,seeded,completed,failed,report},null,2));
+ console.log(JSON.stringify({discovered:docs.length,seeded,completed,failed,discoveryFailures:failures,report},null,2));
  if(failed&&!completed)process.exitCode=1;
 }finally{await db.end();}

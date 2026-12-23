@@ -57,19 +57,26 @@ const fingalRow=[...fingalHtml.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi)]
 if(!fingalRow)throw Error("No Fingal week 41");
 const fingalLinks=[...fingalRow[0].matchAll(/href\s*=\s*["']([^"']+\.doc(?:\?[^"']*)?)["']/gi)]
  .map(m=>new URL(m[1].replace(/&amp;/g,"&"),FINGAL_INDEX).href);
-const dublinHtml=(await fetchSource(DUBLIN_CITY_INDEX)).toString("utf8");
-const dublin=dublinDocLinks(dublinHtml);
+const unavailable=[];
+let dublin=[];
+try{
+ const dublinHtml=(await fetchSource(DUBLIN_CITY_INDEX)).toString("utf8");
+ dublin=dublinDocLinks(dublinHtml);
+}catch(error){
+ unavailable.push("DUBLINCITY");
+ console.warn("DUBLINCITY read-only audit unavailable:",String(error?.message||error));
+}
 const probes=[
  {council:"WEXFORD",url:wex.at(-1),mode:"pdf"},
  {council:"SOUTHDUBLIN",url:south[0],mode:"pdf"},
  {council:"FINGAL",url:fingalLinks[0],mode:"doc"},
- {council:"DUBLINCITY",url:dublin[0].url,mode:"docx"}
+ ...(dublin[0]?[{council:"DUBLINCITY",url:dublin[0].url,mode:"docx"}]:[])
 ];
 const safe=x=>x.replace(/\b[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*\b/g,word=>
  /^(?:APPLICATION|APPLICATIONS|RECEIVED|VALID|PERMISSION|RETENTION|NEW|DATE|REGISTERED|REG|REF|TYPE|DESCRIPTION|PROPOSAL|LOCATION|DECISION|ADDITIONAL|INFORMATION|SUBMISSION|WEEK|OF|FROM|TO|APPLICANT|COMMERCIAL|DOMESTIC|GRANT|REFUSE|FILE|NOTIFICATION|ADDRESS|PUBLIC|PLANNING|REPORT|AND)$/i.test(word)?word.toUpperCase():"x");
 const report=[];
 for(const probe of probes){
- if(!probe.url)throw Error("No "+probe.council+" applications received URL");
+ if(!probe.url){unavailable.push(probe.council);continue;}
  const text=await convert(probe.url,probe.mode);
  const refExp={
   WEXFORD:/\b20\d{6}W?\b/g,
@@ -86,4 +93,4 @@ for(const probe of probes){
   sampleReferences:refs.slice(0,10),maskedHeader:safe(text.slice(0,650)).replace(/\s+/g," ").slice(0,500),
   contexts});
 }
-console.log(JSON.stringify({readOnly:true,wexfordDocLinks:wex.length,southDublinOnFirstPage:south.length,report},null,2));
+console.log(JSON.stringify({readOnly:true,wexfordDocLinks:wex.length,southDublinOnFirstPage:south.length,report,unavailableCouncils:unavailable},null,2));
