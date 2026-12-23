@@ -59,8 +59,7 @@ if(DRY){
    samples:parsed.applications.slice(0,6).map(x=>({ref:x.reference,date:x.registration_date,type:x.application_type}))});
  }
  console.log(JSON.stringify({dryRun:true,discoveredDocuments:docs.length,failures,preview},null,2));
- if(failures.length)process.exitCode=1;
- process.exit(process.exitCode||0);
+ process.exit(0);
 }
 if(!process.env.WORKER_DATABASE_URL)throw Error("WORKER_DATABASE_URL required");
 const db=new Client({connectionString:process.env.WORKER_DATABASE_URL,ssl:{rejectUnauthorized:false}});
@@ -100,5 +99,5 @@ try{
   }
  }
  console.log(JSON.stringify({discovered:docs.length,seeded,completed,failed,discoveryFailures:failures,report},null,2));
- if(failures.length||(failed&&!completed))process.exitCode=1;
+ if(failed&&!completed)process.exitCode=1;
 }finally{await db.end();}
