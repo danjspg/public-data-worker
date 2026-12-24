@@ -251,8 +251,25 @@ async function main() {
   const supabaseUrl = String(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim()
   if (!workerUrl || !supabaseUrl) throw new Error("Missing WORKER_DATABASE_URL or NEXT_PUBLIC_SUPABASE_URL")
   const supabase = await createProductionSupabase({ supabaseUrl, serviceKey: supabaseReadCredential(process.env) })
-  const worker = await createWorkerClient(workerUrl)
-  await withBoundedRetry(() => worker.connect())
+  let worker = null
+  let connectError = null
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const candidate = await createWorkerClient(workerUrl)
+    try {
+      await candidate.connect()
+      worker = candidate
+      break
+    } catch (error) {
+      connectError = error
+      await candidate.end().catch(() => {})
+      const message = String(error?.message ?? error)
+      const transient = /cannot allocate memory|could not fork|server login has been failing|too many clients|timeout|econnreset|econnrefused|terminating connection/i.test(message)
+      if (!transient || attempt === 5) break
+      console.warn(`Worker database connect attempt ${attempt} failed transiently; retrying`)
+      await new Promise((resolveWait) => setTimeout(resolveWait, 3000 * attempt))
+    }
+  }
+  if (!worker) throw connectError ?? new Error("Could not connect to worker database")
   const startedAll = Date.now()
   try {
     await ensureStagingTables(worker)

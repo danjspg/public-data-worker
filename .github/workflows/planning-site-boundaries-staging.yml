@@ -95,6 +95,9 @@ jobs:
 
   staging-corkcity:
     if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'corkcity'
+    needs: staging-npad
+    # Run sequentially: the worker Postgres instance has a small connection
+    # limit and two simultaneous staging jobs can exhaust backend memory.
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
