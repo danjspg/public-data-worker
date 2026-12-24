@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { DATASET_BY_ID, ENABLED_DATASETS, resolveDataset } from '../src/geo/config.mjs';
 import { assertEphemeralWorkspace, isEphemeralWorkspace } from '../src/geo/ephemeral-guard.mjs';
-import { compareSourceState } from '../src/geo/source-check.mjs';
+import { compareSourceState } from '../src/geo/source-state.mjs';
 import {
   buildSiteHistoryDatasetResult,
   classifySiteOverlapPair,

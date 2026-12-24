@@ -5,15 +5,10 @@
 import { pathToFileURL } from 'node:url';
 import { createSource } from './sources.mjs';
 import { DATASETS, resolveDataset } from './config.mjs';
+import { compareSourceState } from './source-state.mjs';
 import { createWorkerClient, redactError, writeJobCursor } from './store.mjs';
 
 export const SOURCE_STATE_PREFIX = 'geo:source_state:';
-
-export function compareSourceState(previousFingerprint, version) {
-  if (!previousFingerprint) return 'new';
-  if (previousFingerprint !== version.fingerprint) return 'changed';
-  return 'unchanged';
-}
 
 export async function readSourceState(client, datasetId) {
   const { rows } = await client.query(
