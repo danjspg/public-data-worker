@@ -131,6 +131,14 @@ async function main() {
     if (command === 'cleanup') {
       const report = { command: 'cleanup', steps: [] };
       const steps = [
+        ['delete_failed_and_staging_snapshots', `
+          with doomed as (
+            delete from geo.snapshots
+            where status in ('staging', 'failed')
+              and snapshot_id not in (select current_snapshot_id from geo.datasets where current_snapshot_id is not null)
+            returning snapshot_id
+          ) select count(*)::int as removed from doomed
+        `],
         ['drop_simple_index', 'drop index if exists geo.geo_features_simple_idx'],
         ['clear_simple_geometries', 'update geo.features set geom_simple = null where geom_simple is not null'],
         ['trim_niah_attributes', "update geo.features set attributes = attributes - 'WEBSITE_LINK' - 'SURVEY' - 'CSI' where dataset_id = 'niah_buildings'"],
