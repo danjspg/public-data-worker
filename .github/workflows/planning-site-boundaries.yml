@@ -1,0 +1,151 @@
+name: "[PUBLIC] Planning site boundary ingestion"
+
+# Resumable ingestion and reconciliation of official planning application site
+# polygon layers. Preview is read-only and the default. Apply writes to
+# production only via manual dispatch from main, requires the pending boundary
+# migration to be applied, repository variable PLANNING_BOUNDARY_APPLY_ENABLED
+# to be 'true', and should be protected by the GitHub Environment
+# 'planning-site-boundaries-production' configured with required reviewers.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Preview (read-only) or apply (production writes, main only)"
+        type: choice
+        options: [preview, apply]
+        default: preview
+      source:
+        description: "Boundary source layer"
+        type: choice
+        options: [npad, corkcity]
+        default: npad
+      limit:
+        description: "Maximum changed source rows this run (0 = unlimited)"
+        required: false
+        default: "500"
+      max_batches:
+        description: "Hard limit on write/apply batches across the run (0 = unlimited)"
+        required: false
+        default: "0"
+      full:
+        description: "Ignore freshness shortcut and sweep every selected authority"
+        type: boolean
+        default: false
+      refetch_geometry:
+        description: "Refetch geometry for all source rows (repair)"
+        type: boolean
+        default: false
+      authority:
+        description: "Optional comma-separated authority codes (forces full sweep for them)"
+        required: false
+        default: ""
+      geometry_chunk_size:
+        description: "OBJECTIDs per geometry request (1..500)"
+        required: false
+        default: "200"
+      geometry_concurrency:
+        description: "Concurrent geometry requests (1..8)"
+        required: false
+        default: "4"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: planning-site-boundaries
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Preview boundary sync (no production writes, no checkpoint writes)
+        env:
+          # Preview receives neither WORKER_DATABASE_URL nor SUPABASE_SERVICE_ROLE_KEY.
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          # Least-privilege read-only credential (publishable/anon or scoped read key).
+          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY }}
+          SOURCE: ${{ inputs.source }}
+          LIMIT: ${{ inputs.limit }}
+          MAX_BATCHES: ${{ inputs.max_batches }}
+          FULL: ${{ inputs.full }}
+          REFETCH_GEOMETRY: ${{ inputs.refetch_geometry }}
+          AUTHORITY: ${{ inputs.authority }}
+          GEOMETRY_CHUNK_SIZE: ${{ inputs.geometry_chunk_size }}
+          GEOMETRY_CONCURRENCY: ${{ inputs.geometry_concurrency }}
+        run: |
+          set -euo pipefail
+          args=(--preview --source="$SOURCE" --limit="$LIMIT" --max-batches="$MAX_BATCHES" --geometry-chunk-size="$GEOMETRY_CHUNK_SIZE" --geometry-concurrency="$GEOMETRY_CONCURRENCY")
+          if [ "$FULL" = "true" ]; then args+=(--full); fi
+          if [ "$REFETCH_GEOMETRY" = "true" ]; then args+=(--refetch-geometry); fi
+          if [ -n "$AUTHORITY" ]; then args+=(--authority="$AUTHORITY"); fi
+          node src/planning-site-boundaries-sync.mjs "${args[@]}" | tee sync-output.log
+      - name: Publish aggregate preview summary
+        if: always()
+        run: |
+          if [ -f sync-output.log ]; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 25 sync-output.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  apply:
+    # Production writes require: manual dispatch, mode=apply, main branch,
+    # explicit repository variable switch, and the protected GitHub Environment.
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.mode == 'apply' &&
+      github.ref == 'refs/heads/main' &&
+      vars.PLANNING_BOUNDARY_APPLY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: planning-site-boundaries-production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Apply boundary sync
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SOURCE: ${{ inputs.source }}
+          LIMIT: ${{ inputs.limit }}
+          MAX_BATCHES: ${{ inputs.max_batches }}
+          FULL: ${{ inputs.full }}
+          REFETCH_GEOMETRY: ${{ inputs.refetch_geometry }}
+          AUTHORITY: ${{ inputs.authority }}
+          GEOMETRY_CHUNK_SIZE: ${{ inputs.geometry_chunk_size }}
+          GEOMETRY_CONCURRENCY: ${{ inputs.geometry_concurrency }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "Apply mode is only allowed from main." >&2
+            exit 1
+          fi
+          args=(--apply --source="$SOURCE" --limit="$LIMIT" --max-batches="$MAX_BATCHES" --geometry-chunk-size="$GEOMETRY_CHUNK_SIZE" --geometry-concurrency="$GEOMETRY_CONCURRENCY")
+          if [ "$FULL" = "true" ]; then args+=(--full); fi
+          if [ "$REFETCH_GEOMETRY" = "true" ]; then args+=(--refetch-geometry); fi
+          if [ -n "$AUTHORITY" ]; then args+=(--authority="$AUTHORITY"); fi
+          node src/planning-site-boundaries-sync.mjs "${args[@]}" | tee sync-output.log
+      - name: Publish aggregate apply summary
+        if: always()
+        run: |
+          if [ -f sync-output.log ]; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 25 sync-output.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi

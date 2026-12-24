@@ -41,6 +41,10 @@ touched.
 Repository secret required: `WORKER_DATABASE_URL` only. Geo workflows do not
 receive production Supabase or Cloudflare credentials.
 
+## Planning application site boundaries
+
+National Planning Application Sites (NPAD) and official Cork City APAS polygon ingestion, reconciliation and audits live in `src/planning-site-boundaries-*.mjs` with documentation in `docs/PLANNING_SITE_BOUNDARIES.md`. Read-only preview and coverage audit require the least-privilege `SUPABASE_PREVIEW_READ_KEY` secret and never receive the service role key; representative staging uses only an isolated ephemeral Postgres service container on the runner (`STAGING_DATABASE_URL`), never the shared worker Neon database. Apply is manual dispatch from `main`, requires the OpenList boundary migration applied first, repository variable `PLANNING_BOUNDARY_APPLY_ENABLED=true` and the protected `planning-site-boundaries-production` environment, and is the only boundary job that receives `WORKER_DATABASE_URL` (small checkpoints only) and `SUPABASE_SERVICE_ROLE_KEY`. The shared deterministic module `src/planning-site-boundary.mjs` is byte-identical to OpenList's `lib/planning-site-boundary.mjs` (SHA-256 pinned in both test suites).
+
 ## Historical appeal catch-up
 
 `.github/workflows/historical-appeals.yml` runs a bounded public-source scan three times daily. It resumes from a durable cursor in `worker_jobs`, stores source state in `source_state`, and emits only newly discovered appeal-reference deltas into `change_events`.
