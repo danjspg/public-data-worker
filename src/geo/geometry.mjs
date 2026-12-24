@@ -171,6 +171,15 @@ function collectCoordinateSamples(geometry, geometryKind) {
   return samples;
 }
 
+export function classifyPlanningGrid(easting, northing) {
+  if (easting === null || easting === undefined || easting === '' || northing === null || northing === undefined || northing === '') return null;
+  const e = Number(easting); const n = Number(northing);
+  if (!Number.isFinite(e) || !Number.isFinite(n)) return null;
+  if (e >= 400_000 && e <= 800_000 && n >= 450_000 && n <= 1_000_000) return { easting: e, northing: n, srid: 2157 };
+  if (e >= 0 && e <= 400_000 && n >= 0 && n <= 500_000) return { easting: e, northing: n, srid: 29903 };
+  return null;
+}
+
 export function validateGeometryForSource(geometry, { geometryKind, sourceCrs }) {
   if (!geometry || typeof geometry !== 'object') return { ok: false, reason: 'missing_geometry' };
   const expectedTypes = geometryKind === 'point' ? new Set(['Point', 'MultiPoint'])

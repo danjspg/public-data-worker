@@ -4,6 +4,7 @@ import { DATASETS, DATASET_BY_ID, ENABLED_DATASETS, resolveDataset, refreshDueAt
 import {
   arcgisGeometryToGeoJson,
   arcgisPolygonToMultiPolygon,
+  classifyPlanningGrid,
   normaliseArcgisFeature,
   normaliseGeoJsonFeature,
   sourceFingerprint,
@@ -256,6 +257,13 @@ function datasetRow(overrides = {}) {
     ...overrides,
   };
 }
+
+test('planning application grid coordinates classify ITM and legacy Irish Grid inputs', () => {
+  assert.deepEqual(classifyPlanningGrid(600000, 750000), { easting: 600000, northing: 750000, srid: 2157 });
+  assert.deepEqual(classifyPlanningGrid(300000, 300000), { easting: 300000, northing: 300000, srid: 29903 });
+  assert.equal(classifyPlanningGrid(null, 10), null);
+  assert.equal(classifyPlanningGrid(900000, 100), null);
+});
 
 test('enrichPoint distinguishes confirmed intersections, partial no-match and unavailable layers', async () => {
   const rows = [
