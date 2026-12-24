@@ -28,6 +28,7 @@ import {
 import { parseBoundarySyncArgs, runBoundarySync } from "../src/planning-site-boundaries-sync.mjs"
 
 const CARLOW_NAME = "Carlow County Council"
+const requestParams = (url, init) => (init?.method === "POST" && typeof init.body === "string" ? new URLSearchParams(init.body) : new URL(url).searchParams)
 const CARLOW_APP_ID = "00000000-0000-4000-8000-000000000101"
 const square = (offset = 0) => ({
   type: "Polygon",
@@ -128,9 +129,8 @@ test("snapshot fetch reports incomplete and returns no rows when the source coun
   let countCalls = 0
   let pageOverride = null
   const rows = [npadRow(1), npadRow(2), npadRow(3)]
-  const fetchImpl = async (url) => {
-    const parsed = new URL(url)
-    const params = parsed.searchParams
+  const fetchImpl = async (url, init) => {
+    const params = requestParams(url, init)
     if (params.get("groupByFieldsForStatistics")) {
       return { ok: true, status: 200, json: async () => ({ features: [] }) }
     }
@@ -189,8 +189,8 @@ test("Cork City APAS adapter maps source fields, signatures and precedence", () 
 })
 
 test("Cork freshness combines count, latest received and latest edit without an ETL stamp", async () => {
-  const fetchImpl = async (url) => {
-    const params = new URL(url).searchParams
+  const fetchImpl = async (url, init) => {
+    const params = requestParams(url, init)
     if (params.get("returnCountOnly") === "true") return { ok: true, status: 200, json: async () => ({ count: 29911 }) }
     if (params.get("orderByFields") === "recievedDate DESC") return { ok: true, status: 200, json: async () => ({ features: [{ attributes: { recievedDate: Date.UTC(2026, 11, 18) } }] }) }
     if (params.get("orderByFields") === "EditDate DESC") return { ok: true, status: 200, json: async () => ({ features: [{ attributes: { EditDate: Date.UTC(2026, 11, 22) } }] }) }
@@ -230,8 +230,8 @@ test("rotating geometry verification sample is deterministic and covers all rows
 
 test("bulk geometry retrieval uses chunked requests with bounded concurrency", async () => {
   const requestedIds = []
-  const fetchImpl = async (url) => {
-    const params = new URL(url).searchParams
+  const fetchImpl = async (url, init) => {
+    const params = requestParams(url, init)
     const ids = params.get("where").replace(/^OBJECTID IN \(/, "").replace(/\)$/, "").split(",").map(Number)
     requestedIds.push(ids.length)
     return { ok: true, status: 200, json: async () => ({ features: ids.map((id) => ({ type: "Feature", id, properties: { OBJECTID: id }, geometry: square() })) }) }
@@ -324,9 +324,8 @@ function createArcGisFixture({
   geometryFor = null,
 } = {}) {
   const metrics = { attributePages: 0, geometryRequests: 0, geometryRequestedIds: [] }
-  const fetchImpl = async (url) => {
-    const parsed = new URL(url)
-    const params = parsed.searchParams
+  const fetchImpl = async (url, init) => {
+    const params = requestParams(url, init)
     const where = params.get("where") ?? ""
     if (params.get("groupByFieldsForStatistics")) {
       return {
