@@ -139,6 +139,7 @@ async function main() {
             returning snapshot_id
           ) select count(*)::int as removed from doomed
         `],
+        ['drop_extra_indexes', 'drop index if exists geo.geo_features_category_idx; drop index if exists geo.geo_features_hash_idx; drop index if exists geo.geo_features_dataset_idx'],
         ['drop_simple_index', 'drop index if exists geo.geo_features_simple_idx'],
         ['clear_simple_geometries', 'update geo.features set geom_simple = null where geom_simple is not null'],
         ['trim_niah_attributes', "update geo.features set attributes = attributes - 'WEBSITE_LINK' - 'SURVEY' - 'CSI' where dataset_id = 'niah_buildings'"],
