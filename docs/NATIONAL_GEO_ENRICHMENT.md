@@ -255,10 +255,10 @@ There is one scheduled workflow, not one per dataset:
   SMR/SMR zones and NPWS layers six-monthly; NIAH and EPA radon annual.
 - `.github/workflows/national-geo-ingest.yml` is manual-only for initial
   imports/backfills/previews and supports resume/restart/limit/bootstrap.
-- `national-geo-operator.yml` is a temporary manual control workflow used
-  during development to execute an allow-listed feature branch. It should be
-  removed once the feature branch is merged and the final workflows are on
-  `main`.
+- The temporary development helper workflows (`national-geo-operator.yml` and
+  `geo-diagnostic.yml`) were removed when the final workflows merged to
+  `main`. Only `national-geo-ingest.yml` and `national-geo-refresh.yml`
+  remain.
 
 Independence: geo workflows use concurrency group `national-geo`, separate
 from planning application ingestion, ACP reconciliation, PPR imports and alert
@@ -421,19 +421,22 @@ Notes:
 - **Storage growth:** PostGIS geometry and indexes are large for RZLT/SMR
   zones/GZT; monitor the worker DB plan and do not retain extra snapshots for
   those layers.
-- **Worker compute incident (24 Dec 2026):** an extreme pNHA polygon caused a
-  long-running GEOS validation query; after cancelling the run the Neon
-  compute remained unable to accept connections (`could not fork new process
-  for connection: Cannot allocate memory`). Production pipelines are
-  unaffected (separate database). Recovery steps: wait for compute restart or
-  restart the Neon compute in the console, run `national-geo-ingest.yml` with
-  `bootstrap=true` and `dataset=npws_pnha,niah_buildings,smr_sites` to install
-  the 50k-vertex guard and resume/rebuild; existing active SAC/SPA/NHA/radon
-  snapshots stay intact on compute recovery. Post-incident learning: never
-  call GEOS on unbounded polygons in worker SQL; keep the vertex guard.
-- **Temporary operator workflow:** `national-geo-operator.yml` can execute an
-  allow-listed branch ref. It is manual-only and only receives
-  `WORKER_DATABASE_URL`, but should be removed after merge (also remove the
-  temporary `geo-diagnostic.yml`).
+- **Worker compute incident (24 Dec 2026, unresolved at handoff):** an extreme
+  pNHA polygon caused a long-running GEOS validation query; after cancelling
+  the run the Neon worker compute remained unable to accept connections
+  (`could not fork new process for connection: Cannot allocate memory`) for
+  more than 45 minutes. This is the worker database (shared with existing
+  public-worker jobs), so other worker jobs may also be paused until the
+  compute restarts; production Supabase and the OpenList site are separate
+  and were not written to by this work. Recovery steps: wait for Neon to
+  restart the compute or restart it in the Neon console, then run
+  `national-geo-ingest.yml` with `bootstrap=true` and
+  `dataset=npws_pnha,niah_buildings,smr_sites` to install the 50k-vertex guard
+  and resume/rebuild the remaining layers. The lean SAC/SPA/NHA/radon
+  snapshots should remain intact once compute returns. Post-incident
+  learning: never call GEOS on unbounded polygons in worker SQL; keep the
+  vertex guard and consider an explicit `statement_timeout`.
+- **Temporary operator workflow:** removed from `main` with the final merge;
+  historical run logs remain for audit.
 - **Enrichment is screening only:** not a formal determination; legal review of
   wording and licences before production activation is recommended.
