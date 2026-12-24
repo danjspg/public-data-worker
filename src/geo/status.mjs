@@ -23,8 +23,12 @@ export async function buildStatusReport(client) {
     where n.nspname='geo' and c.relkind in ('r','m','p')
     order by pg_total_relation_size(c.oid) desc
   `);
+  const { rows: quarantine } = await client.query(`
+    select dataset_id, reason, count(*)::int as quarantined, max(created_at) as latest_at
+    from geo.quarantine group by dataset_id, reason order by dataset_id, quarantined desc
+  `);
   const storage = await storageSummary(client);
-  return { generatedAt: new Date().toISOString(), storage, geoRelations, datasets, runs };
+  return { generatedAt: new Date().toISOString(), storage, geoRelations, datasets, runs, quarantine };
 }
 
 export function renderStatusMarkdown(report) {
@@ -46,6 +50,14 @@ export function renderStatusMarkdown(report) {
     lines.push(`| ${cells.join(' | ')} |`);
   }
   lines.push('');
+  if (report.quarantine?.length) {
+    lines.push('### Quarantined records (current snapshots)');
+    lines.push('');
+    lines.push('| Dataset | Reason | Records |');
+    lines.push('|---|---|---:|');
+    for (const q of report.quarantine) lines.push(`| ${q.dataset_id} | ${String(q.reason).replace(/\|/g, '/')} | ${q.quarantined} |`);
+    lines.push('');
+  }
   lines.push('### Recent runs');
   lines.push('');
   lines.push('| Run | Dataset | Type | Status | Started | Runtime (s) | Summary |');

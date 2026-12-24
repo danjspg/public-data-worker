@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { normaliseArcgisFeature, normaliseGeoJsonFeature, sha256Hex } from './geometry.mjs';
 import { createSource } from './sources.mjs';
 import {

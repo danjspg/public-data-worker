@@ -6,7 +6,7 @@ import { enrichGeometry, enrichPoint } from './enrich.mjs';
 import { buildStatusReport, renderStatusMarkdown } from './status.mjs';
 import { createWorkerClient, redactError, runMigrations, storageSummary, syncDatasetRegistry } from './store.mjs';
 
-function parseArgs(argv) {
+export function parseArgs(argv = process.argv.slice(2)) {
   const args = {};
   for (const token of argv) {
     if (!token.startsWith('--')) continue;

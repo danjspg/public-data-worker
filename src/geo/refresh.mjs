@@ -2,12 +2,9 @@ import { applyDataset } from './ingest.mjs';
 import { createSource } from './sources.mjs';
 import {
   createWorkerClient,
-  finishRun,
   getDataset,
   redactError,
-  startRun,
   syncDatasetRegistry,
-  upsertDataset,
 } from './store.mjs';
 
 const silentLog = () => {};
@@ -25,12 +22,23 @@ export async function checkDataset({
   source = null,
 }) {
   const startedMs = Date.now();
+  const datasetBefore = await getDataset(client, dataset.id);
+  const nowBefore = new Date();
+  const dueBefore = datasetBefore?.next_check_at ? new Date(datasetBefore.next_check_at) : null;
+  const isDue = force || !datasetBefore?.current_snapshot_id || !dueBefore || dueBefore.getTime() <= nowBefore.getTime();
+  if (!isDue) {
+    return {
+      dataset_id: dataset.id,
+      status: 'not_due',
+      next_check_at: dueBefore ? dueBefore.toISOString() : null,
+      runtime_ms: Date.now() - startedMs,
+    };
+  }
   const sourceImpl = source || createSource(dataset);
   let version;
   try {
     version = await sourceImpl.version();
   } catch (error) {
-    const datasetRow = await getDataset(client, dataset.id);
     await client.query(`
       update geo.datasets set last_checked_at=now(), last_check_status='check_failed', updated_at=now()
       where dataset_id=$1
