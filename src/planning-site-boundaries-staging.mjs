@@ -248,25 +248,46 @@ async function main() {
     return
   }
   const workerUrl = String(process.env.WORKER_DATABASE_URL ?? "").trim()
+  const fallbackWorkerUrl = String(process.env.STAGING_FALLBACK_DATABASE_URL ?? "").trim()
   const supabaseUrl = String(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim()
-  if (!workerUrl || !supabaseUrl) throw new Error("Missing WORKER_DATABASE_URL or NEXT_PUBLIC_SUPABASE_URL")
+  if ((!workerUrl && !fallbackWorkerUrl) || !supabaseUrl) throw new Error("Missing WORKER_DATABASE_URL (or STAGING_FALLBACK_DATABASE_URL) or NEXT_PUBLIC_SUPABASE_URL")
   const supabase = await createProductionSupabase({ supabaseUrl, serviceKey: supabaseReadCredential(process.env) })
+  async function connectStagingDatabase(url, label) {
+    let lastError = null
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const candidate = await createWorkerClient(url)
+      try {
+        await candidate.connect()
+        return candidate
+      } catch (error) {
+        lastError = error
+        await candidate.end().catch(() => {})
+        const message = String(error?.message ?? error)
+        const transient = /cannot allocate memory|could not fork|server login has been failing|too many clients|timeout|econnreset|econnrefused|terminating connection/i.test(message)
+        if (!transient || attempt === 5) break
+        console.warn(`${label} connect attempt ${attempt} failed transiently; retrying`)
+        await new Promise((resolveWait) => setTimeout(resolveWait, 3000 * attempt))
+      }
+    }
+    throw lastError ?? new Error(`Could not connect to ${label}`)
+  }
   let worker = null
+  let storageTarget = "worker_postgres"
   let connectError = null
-  for (let attempt = 1; attempt <= 5; attempt += 1) {
-    const candidate = await createWorkerClient(workerUrl)
+  if (workerUrl) {
     try {
-      await candidate.connect()
-      worker = candidate
-      break
+      worker = await connectStagingDatabase(workerUrl, "Worker database")
     } catch (error) {
       connectError = error
-      await candidate.end().catch(() => {})
-      const message = String(error?.message ?? error)
-      const transient = /cannot allocate memory|could not fork|server login has been failing|too many clients|timeout|econnreset|econnrefused|terminating connection/i.test(message)
-      if (!transient || attempt === 5) break
-      console.warn(`Worker database connect attempt ${attempt} failed transiently; retrying`)
-      await new Promise((resolveWait) => setTimeout(resolveWait, 3000 * attempt))
+    }
+  }
+  if (!worker && fallbackWorkerUrl) {
+    if (connectError) console.warn("Primary worker database unavailable; using isolated fallback staging database on the Actions runner")
+    try {
+      worker = await connectStagingDatabase(fallbackWorkerUrl, "Fallback staging database")
+      storageTarget = "ephemeral_runner_postgres"
+    } catch (error) {
+      connectError = error
     }
   }
   if (!worker) throw connectError ?? new Error("Could not connect to worker database")
@@ -278,7 +299,7 @@ async function main() {
       [options.source, options.authorities, options.chunkSize, options.concurrency]
     ))
     const runId = Number(runResult.rows[0].id)
-    console.log(`Staging run ${runId}: source=${options.source} authorities=${options.authorities.join(",")} chunkSize=${options.chunkSize} concurrency=${options.concurrency} limit=${options.limit}`)
+    console.log(`Staging run ${runId}: source=${options.source} authorities=${options.authorities.join(",")} chunkSize=${options.chunkSize} concurrency=${options.concurrency} limit=${options.limit} storage=${storageTarget}`)
 
     const freshnessRows = await fetchBoundaryAuthorityFreshness({ source: options.source })
     const { byAuthority } = freshnessByAuthority(freshnessRows)
@@ -411,6 +432,7 @@ async function main() {
     const report = {
       generatedAt: new Date().toISOString(),
       stagingRunId: runId,
+      storageTarget,
       source: options.source,
       authorities: options.authorities,
       config: { chunkSize: options.chunkSize, concurrency: options.concurrency, limit: options.limit },
@@ -478,7 +500,7 @@ async function main() {
     mkdirSync(dirname(resolve(options.out)), { recursive: true })
     writeFileSync(options.out, JSON.stringify(report, null, 2) + "\n")
     console.log(JSON.stringify({
-      stagingRunId: runId, source: options.source, sample: report.sample, geometry: {
+      stagingRunId: runId, storageTarget, source: options.source, sample: report.sample, geometry: {
         requests: report.geometry.requests, avgFeaturesPerRequest: report.geometry.avgFeaturesPerRequest,
         authoritativeMeanBytes: report.geometry.authoritativeJsonBytes.mean, authoritativeP95Bytes: report.geometry.authoritativeJsonBytes.p95,
         displayMeanBytes: report.geometry.displayJsonBytes.mean, simplificationDisplayReductionPct: report.geometry.simplificationDisplayReductionPct,

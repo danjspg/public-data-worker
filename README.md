@@ -43,7 +43,7 @@ receive production Supabase or Cloudflare credentials.
 
 ## Planning application site boundaries
 
-National Planning Application Sites polygon ingestion, reconciliation and audits live in `src/planning-site-boundaries-*.mjs` with documentation in `docs/PLANNING_SITE_BOUNDARIES.md`. Preview is the default; apply requires manual dispatch from `main` and the OpenList boundary migration to be applied first. The shared deterministic module `src/planning-site-boundary.mjs` is byte-identical to OpenList's `lib/planning-site-boundary.mjs` (SHA-256 pinned in both test suites).
+National Planning Application Sites (NPAD) and official Cork City APAS polygon ingestion, reconciliation and audits live in `src/planning-site-boundaries-*.mjs` with documentation in `docs/PLANNING_SITE_BOUNDARIES.md`. Preview is the default; apply requires manual dispatch from `main`, the OpenList boundary migration applied first, repository variable `PLANNING_BOUNDARY_APPLY_ENABLED=true` and the protected `planning-site-boundaries-production` environment. Representative ingestion uses isolated `boundary_staging_*` tables in the worker database via the manual `planning-site-boundaries-staging.yml` workflow. The shared deterministic module `src/planning-site-boundary.mjs` is byte-identical to OpenList's `lib/planning-site-boundary.mjs` (SHA-256 pinned in both test suites).
 
 ## Historical appeal catch-up
 

@@ -1,85 +1,128 @@
 # Planning application site boundaries — public-data-worker operations
 
-This repository ingests the national **Planning Application Sites** polygon layer (National Planning Application Database, published by the Department of Housing, Local Government and Heritage under CC BY 4.0) into OpenList's `planning_site_boundaries` tables on GitHub-hosted Actions runners. It uses the existing worker Postgres (`worker_jobs`) for durable checkpoints and the existing production Supabase project through the same server-side repository secrets used by other worker jobs.
+This repository ingests official planning application site polygon layers into OpenList's `planning_site_boundaries` tables on GitHub-hosted Actions runners. It reuses the existing worker Postgres (`worker_jobs`) for durable checkpoints and the existing production Supabase project through repository secrets used by other worker jobs. No paid service or new database is introduced.
 
-## Secrets
+Two sources are supported through one source-aware pipeline:
+
+| Source key | Layer | Coverage | Freshness signal |
+|---|---|---|---|
+| `npad_planning_application_sites` (priority 2) | National Planning Application Database — Planning Application Sites (`IrishPlanningApplications/FeatureServer/1`, DHLGH, CC BY 4.0) | All 31 planning authorities; 515,569 polygons observed on 24 Dec 2026 | Grouped `count`, `min/max ETL_DATE`, `min/max ReceivedDate` per authority |
+| `corkcity_apas_arcgis` (priority 1) | Cork City Council official `PlanningPolygonAPAS_view` layer (`FeatureServer/0`) | CORKCITY only; 29,911 polygons observed on 24 Dec 2026 (1999–2026; latest 26/45258) | Feature count plus latest `recievedDate` and `EditDate` |
+
+Cork City is the only overlapping authority: its official APAS layer is fresher (Dec 2026) than the national layer's Cork City rows (stop 4 Nov 2025). Deterministic source precedence is lower `source_priority` integer wins; the detail RPC, map RPC and overlap candidate RPC all select only the preferred source for an application, while unattributed/unmatched rows remain stored per source. The shared module assigns priority 1 to `corkcity_apas_arcgis`, 2 to `npad_planning_application_sites` and 99 to any future source.
+
+## Secrets and credentials
 
 Mapped only to job steps (never printed or committed):
 
-- `WORKER_DATABASE_URL` — worker checkpoint database (`worker_jobs`)
-- `NEXT_PUBLIC_SUPABASE_URL` — production Supabase URL
-- `SUPABASE_SERVICE_ROLE_KEY` — server-side key (read for preview/audit, RPC writes only with `--apply`)
+- `WORKER_DATABASE_URL` — worker checkpoint database (`worker_jobs`); only passed to `apply` and staging jobs, **not** to the read-only preview job.
+- `NEXT_PUBLIC_SUPABASE_URL` — production Supabase URL.
+- `SUPABASE_PREVIEW_READ_KEY` — optional dedicated read-only credential used by preview/staging/audit when configured (falls back to the anon key if set, otherwise preview falls back to the service key in code-enforced read-only mode with no write RPC calls and no checkpoint access).
+- `SUPABASE_SERVICE_ROLE_KEY` — server-side key; passed only to the protected `apply` job and used read-only for preview/audit if no read key exists.
+
+The `apply` job additionally requires all of:
+
+1. `workflow_dispatch` event (the workflow has no push, pull-request or schedule trigger);
+2. `inputs.mode == 'apply'`;
+3. `github.ref == 'refs/heads/main'`;
+4. repository variable `vars.PLANNING_BOUNDARY_APPLY_ENABLED == 'true'` (not set before approval);
+5. GitHub Environment `planning-site-boundaries-production` with required reviewers configured by the repository owner (not yet configured; job cannot run until it is).
+
+The workflow also re-checks `GITHUB_REF` inside the apply step. The preview job never receives `WORKER_DATABASE_URL` and never calls write RPCs.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `src/planning-site-boundary.mjs` | Shared deterministic module (byte-identical copy of OpenList `lib/planning-site-boundary.mjs`, pinned by SHA-256 test): authority mapping, reference keys/matching, GeoJSON validation, simplification, area/hash/signatures |
-| `src/planning-site-boundaries-source.mjs` | ArcGIS REST reader: grouped freshness, paged attribute sweeps, geometry by OBJECTID, bounded retries |
-| `src/planning-site-boundaries-lib.mjs` | Pure build/quarantine/dedupe/diff/scheduling helpers and apply payload builders |
-| `src/planning-site-boundaries-sync.mjs` | Resumable incremental sync CLI (preview default) |
+| `src/planning-site-boundary.mjs` | Shared deterministic module (byte-identical copy of OpenList `lib/planning-site-boundary.mjs`, pinned by SHA-256 test): authority mapping, reference keys/matching, GeoJSON validation, simplification, area/hash/signatures, source priorities/attributions |
+| `src/planning-site-boundaries-source.mjs` | ArcGIS REST readers for NPAD and Cork City APAS: source configs, snapshot completeness checks, freshness, paged attribute sweeps, chunked/concurrent geometry by OBJECTID, bounded retries and automatic chunk splitting on size errors |
+| `src/planning-site-boundaries-lib.mjs` | Pure build/quarantine/dedupe/diff/scheduling/geometry-verification helpers and apply payload builders; snapshot completeness assessment |
+| `src/planning-site-boundaries-sync.mjs` | Resumable incremental sync CLI (preview default): strict snapshot validation, hard batch budget, checkpointing only on complete authorities, rolling geometry verification |
+| `src/planning-site-boundaries-staging.mjs` | Representative staging ingestion into isolated worker Postgres `public.boundary_staging_*` tables with read-only production app references; aggregate metrics and national projections only |
 | `src/planning-site-boundaries-audit.mjs` | Read-only national coverage audit (aggregate output only) |
 | `src/planning-site-boundaries-overlap-audit.mjs` | Read-only Phase 6 spatial-overlap evidence audit (aggregate only) |
 
 ## Sync workflow
 
-`.github/workflows/planning-site-boundaries.yml`
+`.github/workflows/planning-site-boundaries.yml` (manual dispatch only)
 
-- **Preview is the default and performs no Supabase writes or checkpoint writes.** It fetches the ArcGIS data and reports planned inserts/updates/quarantines.
-- **Apply requires manual dispatch from `main`** (`mode=apply`); the workflow refuses apply from any other ref. The pending OpenList boundary migration (`supabase/pending-migrations/20261224000000_planning_site_boundaries.sql` in the OpenList repository) must be applied first; otherwise apply aborts with a clear message.
-- Inputs: `mode` (preview/apply), `limit` (max changed rows this run, 0 = unlimited), `full` (ignore ETL freshness shortcut; sweep every authority), `refetch_geometry` (repair all geometry), `authority` (comma list; forces a full sweep for those authorities).
-- **Manual dispatch only:** the workflow has no push, pull-request or schedule trigger. Enable an approved weekly schedule only after the rollout gates in the OpenList rollout plan are met (schedule the same command with `mode=apply` from `main`).
+- **Preview is the default and performs no Supabase writes and no checkpoint writes.** It fetches the selected source and reports planned inserts/updates/quarantines.
+- **Apply requires manual dispatch from `main`** (`mode=apply`) plus the variable and protected environment above. The pending OpenList boundary migration must be applied first; otherwise apply aborts with a clear message.
+- Inputs: `mode` (preview/apply), `source` (`npad`/`corkcity`), `limit` (max changed rows this run, 0 = unlimited), `max_batches` (hard cap on apply/write batches including finalization; 0 = unlimited), `full` (ignore freshness shortcut; sweep every selected authority), `refetch_geometry` (repair all geometry), `authority` (comma list; forces a full sweep for them), `geometry_chunk_size` (OBJECTIDs per geometry request, 1–500, default 200), `geometry_concurrency` (1–8, default 4).
+- Manual dispatch only: no push, pull-request or schedule trigger. Enable an approved weekly schedule only after rollout gates in the OpenList rollout plan are met.
 
 ### How the incremental refresh works
 
-1. ArcGIS grouped statistics give one `count` and `max(ETL_DATE)` per authority. Authorities whose ETL date and count match the checkpoint are skipped. A full sweep is forced every 14 days, on `--full`, and for named authorities.
-2. For due authorities, all attribute rows (no geometry) are swept with paged requests. A per-row signature (references, received date, source area, `Shape__Area`, `Shape__Length`, SiteId, status/type/decision — excluding the authority-wide `ETL_DATE` stamp) is compared with stored `source_signature`.
-3. Geometry is fetched **only for new, attribute-changed or reactivated OBJECTIDs** in chunks (`OBJECTID IN (...)`), as GeoJSON EPSG:4326.
-4. Each feature is validated, normalised, simplified for display, hashed and matched against an in-memory index of the authority's `planning_applications` (`id`, `local_authority_code`, `reference`). Only a unique match attaches an application; ambiguity is stored as `ambiguous` with no attachment.
-5. Exact duplicate geometry for the same matched application within a batch keeps the lowest OBJECTID and quarantines the copies (`duplicate_geometry`).
-6. Batches of up to 100 rows/quarantine records call `openlist_planning_site_boundaries_apply`. The database re-validates geometry, recomputes geodesic area, re-checks any proposed application link (authority + exact or canonical reference), and skips unchanged rows (`ON CONFLICT ... WHERE`).
-7. Active stored rows absent from a completed authority attribute sweep are soft-deactivated (`openlist_planning_site_boundaries_set_active`); partial/limited runs never deactivate. `openlist_planning_site_boundaries_rematch` links stored unmatched rows when an OpenList application later appears (unique candidate only).
-8. `openlist_planning_site_boundary_authority_refresh` updates per-authority coverage/freshness status.
-
-### Checkpoints and recovery
-
-State lives in `worker_jobs.job_key = 'planning_site_boundaries_sync_v1'` as `{ version, status, startedAt, updatedAt, authorities: { CODE: { sourceName, etlDate, featureCount, lastFullSweepAt, lastIncrementalAt, incomplete } }, partial, lastCounters }`. Nothing sensitive is stored.
-
-Because every run recomputes the diff from stored signatures, an interrupted run resumes by processing only the remaining changed OBJECTIDs. Partial runs are flagged `incomplete` and are picked up on the next run. `--limit` bounds changed rows per run (mid-authority partial processing is safe); `--full` forces all authorities to sweep; `--restart` clears cursor progress.
+1. **Freshness:** for NPAD, grouped statistics give `count` and `max(ETL_DATE)` per authority; for Cork City APAS, one count plus latest received/edited timestamps. Authorities whose composite freshness key (`count|maxEtl|maxReceived|maxUpdated`) and checkpoint match are skipped. A full sweep is forced every 14 days, on `--full`, and for named authorities. Each source has its own checkpoint key (`planning_site_boundaries_sync_v1` for NPAD, `planning_site_boundaries_sync_v1:corkcity_apas_arcgis` for Cork City).
+2. **Strict snapshot completeness:** for each due authority the complete attribute set (no geometry) is fetched and validated before any diff/deactivation: non-zero expected count; matching count before and after the sweep; exact page count/offsets and expected rows per page; no truncated transfers; every row has a valid unique positive `OBJECTID`; unique OBJECTID count equals the expected count; and every row belongs to the selected authority/source name. Any failure marks the authority `incomplete` with issue codes, records **no** deactivation, and leaves the checkpoint unadvanced. A snapshot with zero rows is treated as incomplete, never as "delete everything".
+3. **Attribute diff and change detection:** a per-row signature covers references, received date, source area, `Shape__Area`, `Shape__Length`, SiteId, status/type/decision and source — excluding the authority-wide `ETL_DATE` stamp. New, attribute-changed and reactivated OBJECTIDs need geometry.
+4. **Rotating geometry verification:** attribute signatures cannot see geometry-only edits. On every full sweep, a deterministic rotating sample (default modulo 10, selected by FNV-1a hash of `source:authority:objectId` plus generation) forces geometry refetch for ~10% of rows. The generation increments on each completed full sweep, so every row is re-verified over ten full sweeps (~20 weeks at a 14-day cadence) without changing normal incremental cost.
+5. **Geometry retrieval:** only new, attribute-changed, reactivated or verification OBJECTIDs are requested, in `OBJECTID IN (...)` chunks (default 200 features/request, four requests in flight, capped at 500/8). If ArcGIS returns a size/length error the chunk is recursively split in half. Requests are retried with bounded backoff. A small authoritative-majority payload is typical for new applications.
+6. **Deterministic build & validate:** GeoJSON normalisation, ring closure/duplicate removal, finite/range/Ireland-envelope check, orientation, self-intersection, hole containment/intersection, area sanity ceiling, display simplification with fallback, SHA-256 geometry hash, compact quarantine record on failure. Matching uses exact canonical authority + reference, then canonical-only key if unique; ambiguity is stored as `ambiguous` with no attachment. Duplicate geometry within a batch keeps the lowest OBJECTID and quarantines the copy.
+7. **Batched apply:** `openlist_planning_site_boundaries_apply` accepts up to 250 rows and 250 quarantine records per call. The database re-validates geometry and provenance, recomputes geodesic area, re-checks any proposed application link (authority + reference), skips unchanged rows, and returns `inserted/updated/unchanged/rejected/quarantined/deactivated/rejectedRows`. Worker-quarantined records are durably inserted into `planning_site_boundary_quarantine` and any previously published row for that `(source, source_object_id)` is soft-retired (`is_active=false`, `deactivated_at`, `deactivated_reason`) while retaining its historical geometry for audit. Database-rejected rows are also durably quarantined, retired and returned in `rejectedRows`; any rejection makes the authority incomplete so its checkpoint does not advance.
+8. **Deactivation, reactivation and re-match:** only after a complete snapshot, all geometry present, zero database rejections, and successful finalization within the hard batch budget, active rows absent from the source sweep are soft-deactivated (`set_active(false)`, reason `source_removed`). Rows reappearing in the source are reactivated through the normal apply path, clearing `deactivated_at`. `openlist_planning_site_boundaries_rematch` links stored `unmatched` rows when an OpenList application later appears (unique candidate only). `openlist_planning_site_boundary_authority_refresh` writes per-source/per-authority counts and freshness; status is keyed by `(source, authority_code)` so sources never overwrite each other.
+9. **Hard batch limit and status:** `--max-batches N` caps every apply/finalization write batch in the run, including three reserved finalization batches per authority (deactivation chunks, rematch, status refresh). Truncation marks the authority incomplete and stops further processing. The checkpoint status is `completed` only when the whole selected run finished without incomplete authorities, limit stops or budget stops; otherwise it remains `in_progress` with `partial`/`incompleteReason` and issue codes.
+10. **Checkpointing and recovery:** state lives in `worker_jobs.job_key` as `{ version: 2, source, status, startedAt, updatedAt, completedAt, partial, authorities: { CODE: { sourceName, source, etlDate, freshnessKey, featureCount, lastFullSweepAt, lastIncrementalAt, geometryVerificationGeneration, lastGeometryVerificationAt, incomplete, incompleteReason, incompleteIssues, incompleteAt } }, lastCounters }`. Nothing sensitive is stored. Each run recomputes the diff from stored signatures, so interrupted runs resume with remaining changed OBJECTIDs. `--limit`, `--max-batches`, `--full`, `--refetch-geometry`, `--geometry-chunk-size`, `--geometry-concurrency`, `--source` and `--restart` are supported. Only aggregate counts are logged; references, application IDs, addresses and credentials are never printed.
 
 ### Commands
 
 ```bash
-# Read-only preview of one small authority
-node src/planning-site-boundaries-sync.mjs --preview --authority=CARLOW --limit=250
+# Read-only preview of one small authority (NPAD)
+node src/planning-site-boundaries-sync.mjs --preview --source npad --authority=CARLOW --limit=250
 
-# Apply pilot (only after migration applied, from main / trusted operator; requires all three secrets)
-node src/planning-site-boundaries-sync.mjs --apply --authority=LONGFORD,LEITRIM --limit=0
+# Read-only preview of Cork City official APAS source
+node src/planning-site-boundaries-sync.mjs --preview --source corkcity --limit=250
 
-# National bounded apply run (resumes from checkpoint)
-node src/planning-site-boundaries-sync.mjs --apply --limit=25000
+# Read-only preview with larger geometry chunks / bounded concurrency
+node src/planning-site-boundaries-sync.mjs --preview --source npad --authority=CORKCOCO --geometry-chunk-size=200 --geometry-concurrency=4 --limit=500
+
+# Apply pilot (only after migration applied, from main / trusted operator; requires protected environment + variable)
+node src/planning-site-boundaries-sync.mjs --apply --source npad --authority=LONGFORD,LEITRIM --limit=0
+
+# National bounded apply run (resumes from checkpoint, hard batch cap)
+node src/planning-site-boundaries-sync.mjs --apply --source npad --limit=25000 --max-batches=260
 ```
 
 GitHub dispatch:
 
 ```bash
 gh workflow run planning-site-boundaries.yml --repo danjspg/public-data-worker --ref main \
-  -f mode=preview -f authority=CARLOW -f limit=250
+  -f mode=preview -f source=npad -f authority=CARLOW -f limit=250
 ```
+
+## Representative staging ingestion
+
+`.github/workflows/planning-site-boundaries-staging.yml` (manual dispatch only; no production Supabase writes, no production boundary tables touched)
+
+- Runs a read-only app-reference lookup against production Supabase (prefers `SUPABASE_PREVIEW_READ_KEY`, falls back to anon/service key) and writes validated geometry only to isolated worker Postgres tables `public.boundary_staging_runs`, `public.boundary_staging_rows`, `public.boundary_staging_quarantine` (JSONB payloads, last 3 runs retained).
+- Jobs run sequentially (`staging-npad` then `staging-corkcity`) because the worker Postgres instance has a small connection limit; the staging script retries transient worker DB connection errors (e.g. `could not fork new process ... Cannot allocate memory`) five times with backoff.
+- Defaults: NPAD authorities `LEITRIM,CARLOW,KILDARE`, all rows (`limit=0`); Cork City APAS `CORKCITY`; chunk size 200, concurrency 4.
+- The uploaded aggregate JSON artifacts (`staging-npad-report.json`, `staging-corkcity-report.json`) report: rows processed/valid/quarantined/matched/unmatched/ambiguous/duplicate; geometry requests and average features per request; authoritative/display JSON byte distributions (mean/p50/p95/p99/max); area quantiles; snapshot/application-index/geometry/validation/storage-insert timings; rows/s and requests/s throughput; staging relation sizes; and linear national projections (source rows, duration, authoritative/display JSON GB) using the full national source totals (515,569 NPAD; 29,911 Cork City). Staging JSONB sizes exclude PostGIS/toast/GiST overhead; projections are order-of-magnitude planning inputs, not production measurements.
+- Results from the 24 Dec 2026 staging run are recorded in OpenList `docs/planning-site-boundaries/remediation-report.md` and `architecture.md`.
 
 ## Coverage audit
 
-`.github/workflows/planning-site-boundary-audit.yml` runs `src/planning-site-boundaries-audit.mjs` read-only (SELECT only) and publishes aggregate JSON/Markdown (no references, IDs or addresses). Output: OpenList applications vs reliably matched applications by authority and registration year, source polygons matched/unmatched/ambiguous, multi-part counts, freshness/ETL dates.
+`.github/workflows/planning-site-boundary-audit.yml` runs `src/planning-site-boundaries-audit.mjs` read-only (SELECT only) and publishes aggregate JSON/Markdown (no references, IDs or addresses). Output: OpenList applications vs reliably matched applications by authority and registration year, source polygons matched/unmatched/ambiguous, multi-part counts, freshness/ETL dates. The workflow prefers `SUPABASE_PREVIEW_READ_KEY` when present.
 
 ## Overlap evidence audit (Phase 6)
 
-`src/planning-site-boundaries-overlap-audit.mjs` calls `openlist_planning_site_overlap_candidates_compute` per authority (read-only) and writes aggregate counts/quantiles only. It classifies pairs as `existing_relationship_spatial_support` (existing `planning_development_links` row) or `spatial_overlap_only_candidate`, and never writes relationships. Requires the boundary migration; not yet run against production.
+`src/planning-site-boundaries-overlap-audit.mjs` calls `openlist_planning_site_overlap_candidates_compute` per authority (read-only) and writes aggregate counts/quantiles only. It classifies pairs as `existing_relationship_spatial_support` (existing `planning_development_links` row) or `spatial_overlap_only_candidate`, and never writes relationships. Uses preferred source per application. Requires the boundary migration; not yet run against production.
+
+## Staging schema (worker Postgres)
+
+Created idempotently by the staging script in the worker database only:
+
+- `public.boundary_staging_runs (id, started_at, finished_at, source, authorities, chunk_size, concurrency, stats jsonb)`
+- `public.boundary_staging_rows (run_id, source, source_object_id, authority_code, application_number, reference_key, match_status, match_method, validation_status, area_m2, source_area_value, source_bytes, display_bytes, source_geometry jsonb, display_geometry jsonb)`
+- `public.boundary_staging_quarantine (run_id, source, source_object_id, authority_code, application_number, reason_code, source_bytes, raw_geometry jsonb)`
 
 ## Tests
 
 ```bash
-npm test        # full offline suite (includes tests/planning-site-boundaries.test.mjs)
+npm test        # full offline suite (221 tests; includes tests/planning-site-boundaries.test.mjs and tests/planning-site-boundaries-remediation.test.mjs)
 npm run test:syntax
 ```
 
-The shared module parity pin (LF-normalised SHA-256 `e4f4c550c0ea959612d79275f1573e08396869c2983c87cd242bb30fe0467b12`) is asserted in both repositories; changing `src/planning-site-boundary.mjs` requires updating the OpenList copy and both pins.
+The remediation tests cover snapshot completeness failures (count drift, page/offset/size mismatch, truncation, duplicate/invalid OBJECTIDs, authority mismatch, empty snapshot), source adapters/Cork freshness, chunked geometry concurrency and split-on-size, rolling geometry verification, end-to-end mocked sync (incomplete snapshot leaves rows active and checkpoint unadvanced; database rejection is quarantined, retired and does not advance; worker quarantine retires published rows; missing geometry; hard `--max-batches`; successful completion; source-specific job keys), and staging helpers.
+
+The shared module parity pin (LF-normalised SHA-256 `076f68aeafe2f11fa0489de63a8476622e68d0df3961c10c28f831ffbbfcf1dd`) is asserted in both repositories; changing `src/planning-site-boundary.mjs` requires updating the OpenList copy and both pins.

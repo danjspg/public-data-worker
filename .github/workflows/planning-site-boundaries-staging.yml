@@ -42,6 +42,21 @@ jobs:
     if: ${{ inputs.target == 'all' || inputs.target == 'npad' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # Isolated fallback staging database on the GitHub Actions runner (used only
+    # when the shared worker Postgres login is unavailable); no production data.
+    services:
+      staging-postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,6 +68,7 @@ jobs:
       - name: Staging ingestion (NPAD representative authorities)
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          STAGING_FALLBACK_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -91,6 +107,19 @@ jobs:
     # limit and two simultaneous staging jobs can exhaust backend memory.
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    services:
+      staging-postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,6 +131,7 @@ jobs:
       - name: Staging ingestion (Cork City official APAS layer)
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          STAGING_FALLBACK_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
