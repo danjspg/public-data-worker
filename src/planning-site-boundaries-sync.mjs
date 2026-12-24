@@ -120,7 +120,7 @@ async function fetchApplicationsForAuthority(supabase, authorityCode) {
     const data = await withBoundedRetry(async () => {
       let query = supabase
         .from("planning_applications")
-        .select("id,reference,registration_date")
+        .select("id,local_authority_code,reference,registration_date")
         .eq("local_authority_code", authorityCode)
         .order("id", { ascending: true })
         .limit(APPLICATION_PAGE_SIZE)
