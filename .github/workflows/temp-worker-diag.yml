@@ -1,0 +1,26 @@
+﻿name: TEMP diag worker planning links state
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Read aggregate worker checkpoint state
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+        run: |
+          node --input-type=module -e "
+          import pg from 'pg';
+          const client = new pg.Client({connectionString: process.env.WORKER_DATABASE_URL, ssl:{rejectUnauthorized:false}});
+          await client.connect();
+          const { rows } = await client.query(\"select job_key, cursor, last_status, last_error, updated_at from worker_jobs where job_key in ('planning_development_links_backfill_v1','planning_development_links_reconcile_v1:apply','planning_development_links_reconcile_v1:publish') order by job_key\");
+          for (const r of rows) console.log(JSON.stringify({job_key:r.job_key,status:r.last_status,updated_at:r.updated_at,completed:r.cursor?.completed,afterIdSet:Boolean(r.cursor?.afterId),totals:r.cursor?.totals||null,error:r.last_error?String(r.last_error).slice(0,160):null}));
+          await client.end();
+          "
