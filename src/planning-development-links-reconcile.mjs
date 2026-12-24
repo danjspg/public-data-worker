@@ -295,8 +295,8 @@ export async function runReconciliation({
         const directCandidates = []
         for (const [authorityCode, variants] of lookupVariantsByAuthority) {
           const values = [...variants]
-          for (let index = 0; index < values.length; index += 40) {
-            const batch = values.slice(index, index + 40)
+          for (let index = 0; index < values.length; index += 90) {
+            const batch = values.slice(index, index + 90)
             if (!batch.length) continue
             const data = await withBoundedRetry(async () => {
               const { data: rows, error } = await supabase

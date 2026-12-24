@@ -214,7 +214,7 @@ export async function fetchCandidateApplications(supabase, rowsWithMentions) {
   }
   const candidates = []
   for (const [authorityCode, values] of variantsByAuthority) {
-    for (const batch of chunks([...values], 35)) {
+    for (const batch of chunks([...values], 90)) {
       if (!batch.length) continue
       const data = await withBoundedRetry(async () => {
         const { data: rows, error } = await supabase
