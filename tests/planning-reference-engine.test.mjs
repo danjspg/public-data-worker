@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { readFile } from "node:fs/promises"
 import test from "node:test"
 import {
+  REFERENCE_ENGINE_VERSION,
   extractPlanningReferences,
   isAppealReference,
   isValidPlanningReference,
@@ -11,6 +14,20 @@ import {
   resolveExplicitReferences,
   validateExplicitReference,
 } from "../src/planning-reference-engine.mjs"
+
+// Keep this value identical in OpenList and public-data-worker. CI fails in
+// both repositories if either engine copy changes without updating parity.
+const REFERENCE_ENGINE_NORMALISED_SHA256 = "f0ccb4e979665c982005f3e241191ecbfc4e918af563631fc0cfdab72de25841"
+
+test("reference engine version and normalised checksum match the OpenList parity manifest", async () => {
+  const source = await readFile(new URL("../src/planning-reference-engine.mjs", import.meta.url), "utf8")
+  const normalised = source.replace(/\r\n/g, "\n")
+  assert.equal(
+    createHash("sha256").update(normalised, "utf8").digest("hex"),
+    REFERENCE_ENGINE_NORMALISED_SHA256
+  )
+  assert.equal(REFERENCE_ENGINE_VERSION, "explicit_reference_engine_v2")
+})
 
 function application(overrides) {
   return {

@@ -85,6 +85,10 @@ Both workflows share concurrency group `planning-development-links` so backfill
 and reconciliation never overlap. Logs are aggregate-only (counts, authority
 codes and relationship categories).
 
+## Reference engine parity
+
+The deterministic engine (`src/planning-reference-engine.mjs`) must remain byte-for-byte identical (normalised LF line endings) to OpenList's `lib/planning-reference-engine.mjs`, version `explicit_reference_engine_v2`. Both repositories' offline test suites pin SHA-256 `f0ccb4e979665c982005f3e241191ecbfc4e918af563631fc0cfdab72de25841`; either CI fails if one copy changes without updating both.
+
 ## Local tests
 
 ```bash
