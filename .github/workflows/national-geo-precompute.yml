@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "count (coordinate coverage only) | pilot (bounded recent applications) | backfill (keyset national)"
+        description: "count | verify | pilot | backfill"
         type: choice
-        options: [count, pilot, backfill]
+        options: [count, verify, pilot, backfill]
         default: count
       limit:
         description: "Pilot limit or backfill cap (0 = pilot default 250 / backfill all)"
