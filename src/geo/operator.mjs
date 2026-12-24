@@ -11,6 +11,7 @@ import {
   reclaimDecision,
   reclaimGeoSchema,
 } from './recovery.mjs';
+import { assertEphemeralWorkspace } from './ephemeral-guard.mjs';
 import { createWorkerClient, redactError, runMigrations, storageSummary, syncDatasetRegistry } from './store.mjs';
 
 export function parseArgs(argv = process.argv.slice(2)) {
@@ -87,6 +88,7 @@ async function main() {
   await client.connect();
   try {
     if (command === 'migrate') {
+      assertEphemeralWorkspace({ operation: 'geo schema migration' });
       const files = await runMigrations(client, { log: console.log });
       await syncDatasetRegistry(client, DATASETS);
       const storage = await storageSummary(client);
@@ -204,6 +206,7 @@ async function main() {
       return;
     }
     if (command === 'reset-geo') {
+      assertEphemeralWorkspace({ operation: 'geo staging reset' });
       // Destructive staging reset (geo schema only). Used only to recover from
       // an exhausted worker database project-size limit before re-ingesting a
       // leaner staging configuration. No public/worker tables are touched.
@@ -221,6 +224,7 @@ async function main() {
       return;
     }
     if (command === 'cleanup') {
+      assertEphemeralWorkspace({ operation: 'geo staging cleanup' });
       const report = { command: 'cleanup', steps: [] };
       const steps = [
         ['delete_failed_and_staging_snapshots', `

@@ -48,9 +48,9 @@ export const DATASETS = Object.freeze([
     refreshPolicy: 'publication',
     refreshPriority: 1,
     retentionSnapshots: 1,
-    enabled: false,
-    licenceStatus: 'blocked',
-    acceptanceReason: 'Validated source but deferred: verified worker Neon project size limit (1024 MB) cannot stage 296k parcel geometries alongside existing worker data. Licence is approved (CC BY 4.0); revisit after approved storage expansion or snapshot archive.',
+    enabled: true,
+    ephemeralOnly: true,
+    acceptanceReason: 'Licence approved (CC BY 4.0). Heavy polygon layer processed only in throwaway ephemeral PostGIS on GitHub Actions runners; never staged in the shared worker Neon database.',
     caveat: COMMON_CAVEAT,
   },
   {
@@ -83,9 +83,9 @@ export const DATASETS = Object.freeze([
     refreshPolicy: 'publication',
     refreshPriority: 2,
     retentionSnapshots: 1,
-    enabled: false,
-    licenceStatus: 'blocked',
-    acceptanceReason: 'Validated source but deferred: large polygon layer (86,686 features) does not fit the verified 1024 MB worker Neon project limit alongside existing worker data. Licence is approved (CC BY 4.0); revisit after approved storage expansion or snapshot archive.',
+    enabled: true,
+    ephemeralOnly: true,
+    acceptanceReason: 'Licence approved (CC BY 4.0). Heavy polygon layer processed only in throwaway ephemeral PostGIS on GitHub Actions runners; never staged in the shared worker Neon database.',
     caveat: COMMON_CAVEAT,
   },
   {
@@ -309,9 +309,9 @@ export const DATASETS = Object.freeze([
     refreshPolicy: 'cadence',
     refreshPriority: 9,
     retentionSnapshots: 1,
-    enabled: false,
-    licenceStatus: 'blocked',
-    acceptanceReason: 'Validated source but deferred: 81,409 notification-zone polygons with large geometries cannot fit the verified 1024 MB worker Neon project limit alongside existing worker data. Licence is approved (CC BY 4.0); revisit after approved storage expansion or snapshot archive.',
+    enabled: true,
+    ephemeralOnly: true,
+    acceptanceReason: 'Licence approved (CC BY 4.0). Heavy polygon layer processed only in throwaway ephemeral PostGIS on GitHub Actions runners; never staged in the shared worker Neon database.',
     caveat: COMMON_CAVEAT,
   },
   {
@@ -481,6 +481,7 @@ export const DATASETS = Object.freeze([
 
 export const DATASET_BY_ID = new Map(DATASETS.map((dataset) => [dataset.id, dataset]));
 export const ENABLED_DATASETS = DATASETS.filter((dataset) => dataset.enabled);
+export const EPHEMERAL_ONLY_DATASETS = ENABLED_DATASETS.filter((dataset) => dataset.ephemeralOnly);
 
 export function resolveDataset(selector) {
   if (!selector || selector === 'all') return [...ENABLED_DATASETS];

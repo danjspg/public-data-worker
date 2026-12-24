@@ -1,0 +1,49 @@
+name: "[PUBLIC] National geo source fingerprint check"
+
+# Shared config-driven refresh framework: performs only lightweight metadata
+# and count requests against each enabled official source and records a tiny
+# source fingerprint checkpoint in worker_jobs. It never writes geometry or
+# touches the retired geo staging schema. Unchanged datasets require no
+# download; changed datasets are listed for an approved ephemeral backfill.
+on:
+  workflow_dispatch:
+    inputs:
+      dataset:
+        description: "Dataset id, comma-separated ids, or all"
+        type: string
+        default: all
+        required: true
+      record:
+        description: "Record the lightweight source fingerprint checkpoint in worker_jobs"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: national-geo
+  cancel-in-progress: false
+
+jobs:
+  source-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Check official source fingerprints without downloading geometry
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          DATASET: ${{ inputs.dataset }}
+          RECORD: ${{ inputs.record }}
+        run: |
+          set -euo pipefail
+          args=("--dataset=$DATASET")
+          if [ "$RECORD" = "true" ]; then args+=(--record); fi
+          node src/geo/source-check.mjs "${args[@]}"

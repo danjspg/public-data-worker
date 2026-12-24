@@ -86,6 +86,7 @@ export async function upsertDataset(client, dataset) {
       categoryField: dataset.categoryField || null,
       constantCategory: dataset.constantCategory || null,
       attributeFields: dataset.attributeFields ?? null,
+      ephemeralOnly: Boolean(dataset.ephemeralOnly),
       dateFields: dataset.dateFields || [],
       pageSize: dataset.pageSize || 1000,
       oidField: dataset.oidField || 'OBJECTID',

@@ -149,14 +149,20 @@ as $$
 declare
   v_result jsonb;
   v_db_bytes bigint;
-  v_admission_ceiling bigint := 1024::bigint * 1024 * 1024 - 128::bigint * 1024 * 1024;
+  v_storage_limit_mb bigint;
+  v_admission_ceiling bigint;
 begin
   -- Hard storage admission control for protected worker Neon infrastructure.
-  -- The verified project limit is 1024 MB; keep a 128 MB operational reserve.
-  -- Mirrored by src/worker-storage-admission.mjs for application-level callers.
+  -- The verified Neon project limit is 1024 MB; keep a 128 MB operational
+  -- reserve. The throwaway ephemeral PostGIS workflow raises
+  -- `geo.storage_limit_mb` at the database level for its disposable
+  -- container only. The default remains 1024 MB so a stray Neon session stays
+  -- protected. Mirrored by src/worker-storage-admission.mjs for app callers.
+  v_storage_limit_mb := greatest(1, coalesce(nullif(current_setting('geo.storage_limit_mb', true), '')::bigint, 1024));
+  v_admission_ceiling := v_storage_limit_mb * 1024 * 1024 - 128::bigint * 1024 * 1024;
   v_db_bytes := pg_database_size(current_database());
   if v_db_bytes > v_admission_ceiling then
-    raise exception 'worker_storage_admission_exceeded: geo.ingest_page blocked at % bytes (ceiling % bytes)', v_db_bytes, v_admission_ceiling
+    raise exception 'worker_storage_admission_exceeded: geo.ingest_page blocked at % bytes (limit % MB, ceiling % bytes)', v_db_bytes, v_storage_limit_mb, v_admission_ceiling
       using errcode = '53400';
   end if;
   with raw as (
@@ -269,7 +275,7 @@ begin
 
   v_db_bytes := pg_database_size(current_database());
   if v_db_bytes > v_admission_ceiling then
-    raise exception 'worker_storage_admission_exceeded: geo.ingest_page rolled back at % bytes (ceiling % bytes)', v_db_bytes, v_admission_ceiling
+    raise exception 'worker_storage_admission_exceeded: geo.ingest_page rolled back at % bytes (limit % MB, ceiling % bytes)', v_db_bytes, v_storage_limit_mb, v_admission_ceiling
       using errcode = '53400';
   end if;
 

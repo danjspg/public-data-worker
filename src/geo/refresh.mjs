@@ -1,5 +1,6 @@
 import { applyDataset } from './ingest.mjs';
 import { createSource } from './sources.mjs';
+import { assertEphemeralWorkspace } from './ephemeral-guard.mjs';
 import {
   createWorkerClient,
   getDataset,
@@ -22,6 +23,7 @@ export async function checkDataset({
   source = null,
 }) {
   const startedMs = Date.now();
+  assertEphemeralWorkspace({ operation: `dataset ${dataset.id} refresh check` });
   const datasetBefore = await getDataset(client, dataset.id);
   const nowBefore = new Date();
   const dueBefore = datasetBefore?.next_check_at ? new Date(datasetBefore.next_check_at) : null;
@@ -80,6 +82,7 @@ export async function checkDataset({
 }
 
 export async function runRefresh({ datasets, force = false, log = console.log, client = null }) {
+  assertEphemeralWorkspace({ operation: 'geo refresh orchestration' });
   let db = client;
   let ownsClient = false;
   if (!db) { db = createWorkerClient(); await db.connect(); ownsClient = true; }

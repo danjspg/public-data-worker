@@ -1,5 +1,6 @@
 import { normaliseArcgisFeature, normaliseGeoJsonFeature, shortHash } from './geometry.mjs';
 import { createSource } from './sources.mjs';
+import { assertEphemeralWorkspace } from './ephemeral-guard.mjs';
 import { assertNoCanonicalPlanningGeometryDuplication } from '../planning-site-geometry-contract.mjs';
 import {
   createSnapshot,
@@ -160,9 +161,10 @@ async function beginApplySnapshot({ client, dataset, datasetRow, source, limit, 
       sourceFingerprint: version.fingerprint,
       sourceFeatureCount: 0,
       metadata: {
-        source_url: dataset.serviceUrl || dataset.sourceUrl || null,
-        layer_id: version.layerId ?? dataset.layerId ?? null,
-        source_count: targetCount,
+      source_url: dataset.serviceUrl || dataset.sourceUrl || null,
+      layer_id: version.layerId ?? dataset.layerId ?? null,
+      ephemeral_only: Boolean(dataset.ephemeralOnly),
+      source_count: targetCount,
         total_source_count: version.count,
         limit: Number(limit || 0),
         source_type: sourceType,
@@ -194,6 +196,7 @@ export async function applyDataset({
   sourceType = dataset.sourceType,
 }) {
   assertNoCanonicalPlanningGeometryDuplication(dataset);
+  assertEphemeralWorkspace({ operation: `dataset ${dataset.id} ephemeral PostGIS ingest` });
   const startedMs = Date.now();
   await upsertDataset(client, dataset);
   const datasetRow = await getDataset(client, dataset.id);
@@ -306,6 +309,7 @@ export async function runIngest({
   let db = client;
   let ownsClient = false;
   if (mode === 'apply') {
+    assertEphemeralWorkspace({ operation: 'geo dataset registry sync and ingest' });
     if (!db) { db = createWorkerClient(); await db.connect(); ownsClient = true; }
     await syncDatasetRegistry(db, datasets);
   }

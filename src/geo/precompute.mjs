@@ -1,38 +1,63 @@
 // Bounded worker-side precompute and publication of compact geographic
 // screening results for planning applications. Reads only coordinate fields
-// from the production planning table through the server-side API, computes
-// enrichment against active geo snapshots in the worker database, and
-// optionally upserts compact per-application JSON into the approved
-// server-only production table. Logs contain aggregate counts only.
+// from the production planning table through the server-side API, loads
+// canonical OpenList planning site boundaries only when an approved read path
+// is available, computes enrichment in ephemeral PostGIS against active geo
+// snapshots, and optionally upserts compact per-application JSON into the
+// approved server-only production table. Logs contain aggregate counts only.
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
-import { classifyPlanningGrid } from './geometry.mjs';
 import { assertPublicationEnvironment } from './precompute-guard.mjs';
+import {
+  loadBoundaryFixtureFile,
+  loadCanonicalBoundaries,
+  loadDevelopmentLinks,
+} from './canonical-boundaries.mjs';
+import {
+  computeSiteHistoryForTargets,
+  SITE_HISTORY_DATASET_ID,
+  siteHistoryResultForApplication,
+} from './site-history.mjs';
 import { createWorkerClient, readJobCursor, redactError, writeJobCursor } from './store.mjs';
 
 const DISCLAIMER = 'Geographic screening only. Results show mapped dataset intersections or proximity and are not a formal planning, flood-risk, environmental, legal or property determination. Missing coverage or a missing mapped feature does not confirm that no constraint applies.';
+const POINT_ONLY_NOTE = 'Point-only screening from the recorded application coordinate; no canonical OpenList site boundary was available for this run. Overlap percentages and boundary intersections are not reported.';
 const DEFAULT_RADIUS_M = 300;
 const PILOT_DEFAULT_LIMIT = 250;
 const PUBLISH_CHUNK_SIZE = 100;
+const MAX_OVERLAY_BYTES = 12000;
 
 const DATASET_CAVEATS = {
   niah_buildings: ['NIAH inclusion is an inventory record and is not the statutory Record of Protected Structures.'],
   smr_sites: ['SMR inclusion does not itself confer statutory protection.'],
+  smr_zones: ['SMR notification zone geometry is generalised in places; consult the National Monuments Service for statutory advice.'],
   epa_radon_risk: ['Radon risk areas are predictions. A lower-risk area does not guarantee low radon levels; testing is the only way to know a building\u2019s radon level.'],
+  gzt_current_zoning: ['Generalised zoning types are a harmonised, non-statutory classification; always check the statutory local authority development plan zoning maps.'],
+  rzlt_final_map: ['Residential Zoned Land Tax status is determined by the statutory RZLT map and Revenue; this layer is a mapped-data reference only.'],
+};
+
+const DISPLAY_ATTRIBUTES = {
+  rzlt_final_map: ['PARCEL_ID', 'ZONE_GZT', 'LOCAL_AUTHORITY_NAME', 'DATE_ADDED', 'SITE_AREA', 'LIVE_SITE'],
+  gzt_current_zoning: ['LA_NAME', 'ZONE_GZT', 'ZONE_ORIG', 'PLAN_NAME', 'PLAN_LEVEL', 'PLAN_FROM', 'PLAN_TO'],
+  npws_sac: ['SITECODE', 'COUNTY', 'HA', 'VERSION'],
+  npws_spa: ['SITECODE', 'COUNTY', 'HA', 'VERSION'],
+  npws_nha: ['SITECODE', 'COUNTY', 'HA', 'VERSION'],
+  npws_pnha: ['SITECODE', 'COUNTY', 'HA', 'VERSION'],
+  niah_buildings: ['REG_NO', 'ORIGINAL_TYPE', 'TOWN', 'COUNTY', 'RATING'],
+  smr_sites: ['ENTITY_ID', 'SMRS', 'COUNTY', 'TOWNLAND', 'MONUMENT_CLASS'],
+  smr_zones: ['ZONE_ID'],
+  epa_radon_risk: ['category', 'hra', 'category_1'],
 };
 
 const UNAVAILABLE_REASONS = {
-  opw_flood_maps: 'Not staged: licence does not permit commercial reuse',
-  rzlt_final_map: 'Not staged: worker storage capacity limit',
-  gzt_current_zoning: 'Not staged: worker storage capacity limit',
-  smr_zones: 'Not staged: worker storage capacity limit',
+  opw_flood_maps: 'Not ingested: licence does not permit commercial reuse',
   rps_local_authority: 'Not staged: fragmented local-authority registers',
   aca_local_authority: 'Not staged: fragmented local-authority designations',
   council_development_plan_zoning: 'Not staged: fragmented per-authority layers',
   derelict_sites_registers: 'Not staged: fragmented local-authority registers',
   public_development_land: 'Not staged: no authoritative national dataset',
-  gsi_landslide_susceptibility: 'Not staged: official source host unavailable',
+  gsi_landslide_susceptibility: 'Not staged: official source host unavailable from GitHub-hosted runners',
 };
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
@@ -100,41 +125,46 @@ export async function ensureBatchTempTable(client) {
   `);
 }
 
-async function loadBatchPoints(client, targets) {
-  if (!targets.length) return 0;
-  const payload = targets.map((t) => ({ app_id: t.id, easting: Number(t.grid_easting), northing: Number(t.grid_northing) }));
-  await client.query('truncate geo_target_batch');
-  await client.query(`
-    insert into geo_target_batch (app_id, easting, northing, geom)
-    select app_id, easting, northing,
-      case
-        when easting between 400000 and 800000 and northing between 450000 and 1000000
-          then st_setsrid(st_makepoint(easting, northing), 2157)
-        when easting between 0 and 400000 and northing between 0 and 500000
-          then st_transform(st_setsrid(st_makepoint(easting, northing), 29903), 2157)
-        else null
-      end
-    from jsonb_to_recordset($1::jsonb) as x(app_id uuid, easting double precision, northing double precision)
-    on conflict (app_id) do nothing
-  `, [JSON.stringify(payload)]);
-  await client.query('delete from geo_target_batch where geom is null');
-  const { rows } = await client.query('select app_id::text as app_id from geo_target_batch order by app_id');
-  return rows.map((row) => row.app_id);
-}
-
-function groupByApp(rows) {
-  const map = new Map();
-  for (const row of rows) {
-    const appId = row.app_id;
-    if (!map.has(appId)) map.set(appId, []);
-    map.get(appId).push(row);
+function compactAttributes(datasetId, attributes) {
+  if (!attributes || typeof attributes !== 'object') return undefined;
+  const allow = DISPLAY_ATTRIBUTES[datasetId];
+  if (!allow) return undefined;
+  const result = {};
+  for (const field of allow) {
+    const value = attributes[field];
+    if (value === null || value === undefined || value === '') continue;
+    if (typeof value === 'number') { if (Number.isFinite(value)) result[field] = value; continue; }
+    if (typeof value === 'boolean') { result[field] = value; continue; }
+    const text = String(value).replace(/\s+/g, ' ').trim();
+    if (text) result[field] = text.length > 160 ? `${text.slice(0, 159)}\u2026` : text;
   }
-  return map;
+  return Object.keys(result).length ? result : undefined;
 }
 
-function compactMatch(row, { includeDistance = false } = {}) {
+function safeOverlay(primary, fallback) {
+  for (const candidate of [primary, fallback]) {
+    if (!candidate) continue;
+    const text = typeof candidate === 'string' ? candidate : JSON.stringify(candidate);
+    if (!text || text.length > MAX_OVERLAY_BYTES) continue;
+    try {
+      const parsed = typeof candidate === 'string' ? JSON.parse(candidate) : candidate;
+      if (parsed && ['Point', 'Polygon', 'MultiPolygon'].includes(parsed.type) && Array.isArray(parsed.coordinates)) return parsed;
+    } catch { /* ignore malformed */ }
+  }
+  return null;
+}
+
+function compactMatch(row, datasetId, { includeDistance = false, includeOverlap = false } = {}) {
   const match = { key: row.feature_key, name: row.name, category: row.category };
   if (includeDistance && row.distance_m !== undefined && row.distance_m !== null) match.distance_m = Number(row.distance_m);
+  if (includeOverlap) {
+    if (row.intersection_area_m2 !== undefined && row.intersection_area_m2 !== null) match.intersection_area_m2 = Number(row.intersection_area_m2);
+    if (row.overlap_percent !== undefined && row.overlap_percent !== null) match.overlap_percent = Number(row.overlap_percent);
+  }
+  const attributes = compactAttributes(datasetId, row.attributes);
+  if (attributes) match.attributes = attributes;
+  const overlay = safeOverlay(row.overlay_json, row.fallback_json);
+  if (overlay) match.overlay = overlay;
   return match;
 }
 
@@ -165,151 +195,326 @@ function applyCaveats(result, dataset) {
   if (caveats?.length) result.caveats = [...caveats];
 }
 
-export async function computeBatch(client, targets, datasets, { radiusM = DEFAULT_RADIUS_M, evaluatedAt = new Date().toISOString(), log = () => {} } = {}) {
+function groupByApp(rows) {
+  const map = new Map();
+  for (const row of rows) {
+    const appId = row.app_id;
+    if (!map.has(appId)) map.set(appId, []);
+    map.get(appId).push(row);
+  }
+  return map;
+}
+
+export async function computeBatch(client, targets, datasets, {
+  radiusM = DEFAULT_RADIUS_M,
+  evaluatedAt = new Date().toISOString(),
+  log = () => {},
+  canonicalBoundaries = null,
+  siteHistory = null,
+} = {}) {
   await client.query('begin');
   try {
-    // Temporary table is created inside this batch transaction so every query
-    // is pinned to the same connection/backend (safe with pooled endpoints) and
-    // disappears on commit.
     await client.query(`
       create temp table geo_target_batch (
         app_id uuid primary key,
         easting double precision,
         northing double precision,
-        geom geometry(Point, 2157)
+        point_geom geometry(Point, 2157),
+        boundary_geom geometry(Geometry, 2157),
+        area_m2 double precision,
+        method text not null default 'point'
       ) on commit drop
     `);
-    const validIds = await loadBatchPoints(client, targets);
+    const boundaryById = new Map();
+    for (const boundary of canonicalBoundaries?.boundaries || canonicalBoundaries || []) {
+      if (boundary?.application_id && boundary?.geometry) boundaryById.set(String(boundary.application_id), boundary);
+    }
+    const payload = targets.map((target) => ({
+      app_id: target.id,
+      easting: Number(target.grid_easting),
+      northing: Number(target.grid_northing),
+      boundary_geometry: boundaryById.get(String(target.id))?.geometry || null,
+    }));
+    if (payload.length) {
+      await client.query(`
+        insert into geo_target_batch (app_id, easting, northing, point_geom, boundary_geom, area_m2, method)
+        select
+          x.app_id, x.easting, x.northing,
+          p.g,
+          b.g,
+          case when b.g is not null then st_area(b.g) else null end,
+          case when b.g is not null then 'boundary' else 'point' end
+        from jsonb_to_recordset($1::jsonb) as x(
+          app_id uuid, easting double precision, northing double precision, boundary_geometry jsonb
+        )
+        left join lateral (
+          select case
+            when x.easting between 400000 and 800000 and x.northing between 450000 and 1000000
+              then st_setsrid(st_makepoint(x.easting, x.northing), 2157)
+            when x.easting between 0 and 400000 and x.northing between 0 and 500000
+              then st_transform(st_setsrid(st_makepoint(x.easting, x.northing), 29903), 2157)
+            else null
+          end as g
+        ) p on true
+        left join lateral (
+          select case
+            when x.boundary_geometry is not null and jsonb_typeof(x.boundary_geometry) = 'object'
+              then st_transform(st_setsrid(st_geomfromgeojson(x.boundary_geometry::text), 4326), 2157)
+            else null
+          end as g
+        ) b on true
+        where (p.g is not null or b.g is not null)
+          and (b.g is null or (geometrytype(b.g) in ('POLYGON', 'MULTIPOLYGON') and st_area(b.g) > 0.01))
+        on conflict (app_id) do nothing
+      `, [JSON.stringify(payload)]);
+    }
+    const { rows: targetRows } = await client.query(`
+      select app_id::text as app_id, method, area_m2
+      from geo_target_batch order by app_id
+    `);
+    const validIds = targetRows.map((row) => row.app_id);
+    const methodByApp = new Map(targetRows.map((row) => [row.app_id, row.method]));
+    const areaByApp = new Map(targetRows.map((row) => [row.app_id, row.area_m2 === null ? null : Number(row.area_m2)]));
     const validSet = new Set(validIds);
     const perApp = new Map();
-  for (const appId of validIds) {
-    perApp.set(appId, {
-      version: 1,
-      method: 'point',
-      evaluated_at: evaluatedAt,
-      disclaimer: DISCLAIMER,
-      nearby_radius_m: radiusM,
-      results: [],
-    });
-  }
-  const stats = { valid: validIds.length, skipped_invalid_coords: targets.length - validIds.length, datasets: {} };
+    for (const appId of validIds) {
+      const method = methodByApp.get(appId) || 'point';
+      perApp.set(appId, {
+        version: 2,
+        method,
+        evaluated_at: evaluatedAt,
+        disclaimer: DISCLAIMER,
+        nearby_radius_m: radiusM,
+        ...(method === 'point' ? { screening_note: POINT_ONLY_NOTE } : {}),
+        results: [],
+      });
+    }
+    const stats = { valid: validIds.length, skipped_invalid_coords: targets.length - validIds.length, datasets: {} };
 
-  for (const dataset of datasets.active) {
-    const datasetStat = { intersects: 0, nearby: 0, no_match: 0 };
-    const resultsById = new Map();
-    if (dataset.geometry_kind === 'point') {
-      const { rows } = await client.query(`
-        select t.app_id::text as app_id, n.feature_key, n.name, n.category, n.distance_m
-        from geo_target_batch t
-        join lateral (
-          select f.feature_key, f.name, f.category,
-                 round(st_distance(f.geom, t.geom)::numeric, 1) as distance_m
-          from geo.features f
-          where f.snapshot_id = $1
-            and st_dwithin(f.geom, t.geom, $2)
-          order by f.geom <-> t.geom
-          limit 5
-        ) n on true
-      `, [dataset.snapshot_id, radiusM]);
-      const grouped = groupByApp(rows);
-      for (const appId of validIds) {
-        const matches = grouped.get(appId) || [];
-        matches.sort((a, b) => Number(a.distance_m) - Number(b.distance_m));
-        const result = baseDatasetResult(dataset);
-        result.snapshot = snapshotMeta(dataset);
-        if (matches.length) {
-          result.relation = 'nearby';
-          result.match_count = matches.length;
-          result.nearest_distance_m = Number(matches[0].distance_m);
-          result.matches = matches.map((m) => compactMatch(m, { includeDistance: true }));
-          applyCaveats(result, dataset);
-          datasetStat.nearby += 1;
-        } else {
-          result.matches = [];
-          datasetStat.no_match += 1;
-        }
-        resultsById.set(appId, result);
-      }
-    } else {
-      const { rows: hitRows } = await client.query(`
-        select t.app_id::text as app_id, f.feature_key, f.name, f.category
-        from geo_target_batch t
-        join lateral (
-          select f.feature_key, f.name, f.category
-          from geo.features f
-          where f.snapshot_id = $1
-            and f.geom && t.geom
-            and st_intersects(f.geom, t.geom)
-          order by f.name nulls last, f.feature_key
-          limit 25
-        ) f on true
-      `, [dataset.snapshot_id]);
-      const hits = groupByApp(hitRows);
-      const withoutHits = validIds.filter((appId) => !hits.has(appId));
-      let nearest = new Map();
-      if (withoutHits.length) {
-        const { rows: nearestRows } = await client.query(`
-          select t.app_id::text as app_id, n.feature_key, n.name, n.category, n.distance_m
+    for (const dataset of datasets.active) {
+      const datasetStat = { intersects: 0, nearby: 0, no_match: 0 };
+      const resultsById = new Map();
+      if (dataset.geometry_kind === 'point') {
+        const { rows: insideRows } = await client.query(`
+          select t.app_id::text as app_id, f.feature_key, f.name, f.category, f.attributes,
+                 st_asgeojson(st_transform(f.geom, 4326), 7) as overlay_json
           from geo_target_batch t
           join lateral (
-            select f.feature_key, f.name, f.category,
-                   round(st_distance(f.geom, t.geom)::numeric, 1) as distance_m
+            select f.feature_key, f.name, f.category, f.attributes, f.geom
             from geo.features f
-            where f.snapshot_id = $2
-              and st_dwithin(f.geom, t.geom, $3)
-            order by f.geom <-> t.geom
-            limit 1
-          ) n on true
-          where t.app_id = any($1::uuid[])
-        `, [withoutHits, dataset.snapshot_id, radiusM]);
-        nearest = groupByApp(nearestRows);
-      }
-      for (const appId of validIds) {
-        const result = baseDatasetResult(dataset);
-        result.snapshot = snapshotMeta(dataset);
-        const hitMatches = hits.get(appId);
-        if (hitMatches?.length) {
-          result.relation = 'intersects';
-          result.match_count = hitMatches.length;
-          result.nearest_distance_m = 0;
-          result.overlap_percent = null;
-          result.matches = hitMatches.map((m) => compactMatch(m));
-          applyCaveats(result, dataset);
-          datasetStat.intersects += 1;
-        } else {
-          const near = nearest.get(appId);
-          if (near?.length) {
-            result.relation = 'nearby';
-            result.match_count = near.length;
-            result.nearest_distance_m = Number(near[0].distance_m);
-            result.matches = near.map((m) => compactMatch(m, { includeDistance: true }));
+            where f.snapshot_id = $1
+              and t.method = 'boundary'
+              and f.geom && t.boundary_geom
+              and st_intersects(f.geom, t.boundary_geom)
+            order by f.name nulls last, f.feature_key
+            limit 25
+          ) f on true
+        `, [dataset.snapshot_id]);
+        const inside = groupByApp(insideRows);
+        const { rows: nearbyRows } = await client.query(`
+          select t.app_id::text as app_id, m.feature_key, m.name, m.category, m.attributes, m.distance_m, m.overlay_json
+          from geo_target_batch t
+          join lateral (
+            select f.feature_key, f.name, f.category, f.attributes,
+                   round(st_distance(f.geom, target.g)::numeric, 1) as distance_m,
+                   st_asgeojson(st_transform(f.geom, 4326), 7) as overlay_json
+            from geo.features f
+            cross join lateral (
+              select case when t.method = 'boundary' then t.boundary_geom else t.point_geom end as g
+            ) target
+            where f.snapshot_id = $1
+              and target.g is not null
+              and f.geom && target.g
+              and st_dwithin(f.geom, target.g, $2)
+              and not (t.method = 'boundary' and st_intersects(f.geom, t.boundary_geom))
+            order by f.geom <-> target.g
+            limit 5
+          ) m on true
+        `, [dataset.snapshot_id, radiusM]);
+        const nearby = groupByApp(nearbyRows);
+        for (const appId of validIds) {
+          const method = methodByApp.get(appId);
+          const result = baseDatasetResult(dataset);
+          result.snapshot = snapshotMeta(dataset);
+          result.method = method;
+          const insideMatches = method === 'boundary' ? (inside.get(appId) || []) : [];
+          if (insideMatches.length) {
+            result.relation = 'intersects';
+            result.match_count = insideMatches.length;
+            result.nearest_distance_m = 0;
+            result.matches = insideMatches.map((m) => compactMatch(m, dataset.dataset_id));
             applyCaveats(result, dataset);
-            datasetStat.nearby += 1;
+            datasetStat.intersects += 1;
           } else {
-            result.matches = [];
-            datasetStat.no_match += 1;
+            const near = nearby.get(appId) || [];
+            if (near.length) {
+              result.relation = 'nearby';
+              result.match_count = near.length;
+              result.nearest_distance_m = Number(near[0].distance_m);
+              result.matches = near.map((m) => compactMatch(m, dataset.dataset_id, { includeDistance: true }));
+              applyCaveats(result, dataset);
+              datasetStat.nearby += 1;
+            } else {
+              result.matches = [];
+              applyCaveats(result, dataset);
+              datasetStat.no_match += 1;
+            }
           }
+          resultsById.set(appId, result);
         }
-        resultsById.set(appId, result);
+      } else {
+        const { rows: hitRows } = await client.query(`
+          select t.app_id::text as app_id, f.feature_key, f.name, f.category, f.attributes,
+                 case when t.method = 'boundary'
+                   then round(st_area(st_intersection(f.geom, t.boundary_geom))::numeric, 2)
+                   else null end as intersection_area_m2,
+                 case
+                   when f.geom is null then null
+                   when t.method = 'boundary' and st_npoints(f.geom) <= 5000 then
+                     st_asgeojson(
+                       st_collectionextract(
+                         st_transform(
+                           st_simplifypreservetopology(
+                             st_intersection(f.geom, st_buffer(t.boundary_geom, 200)), 2
+                           ), 4326
+                         ), 3
+                       ), 6
+                     )
+                   when t.method = 'point' and st_npoints(f.geom) <= 5000 then
+                     st_asgeojson(
+                       st_collectionextract(
+                         st_transform(
+                           st_simplifypreservetopology(
+                             st_intersection(f.geom, st_buffer(t.point_geom, 200)), 2
+                           ), 4326
+                         ), 3
+                       ), 6
+                     )
+                   else null
+                 end as overlay_json,
+                 st_asgeojson(st_transform(st_pointonsurface(f.geom), 4326), 7) as fallback_json
+          from geo_target_batch t
+          join lateral (
+            select f.feature_key, f.name, f.category, f.attributes, f.geom
+            from geo.features f
+            where f.snapshot_id = $1
+              and (
+                (t.method = 'boundary' and f.geom && t.boundary_geom and st_intersects(f.geom, t.boundary_geom))
+                or (t.method = 'point' and f.geom && t.point_geom and st_intersects(f.geom, t.point_geom))
+              )
+            order by f.name nulls last, f.feature_key
+            limit 25
+          ) f on true
+        `, [dataset.snapshot_id]);
+        const hits = groupByApp(hitRows);
+        const withoutHitIds = validIds.filter((appId) => !hits.has(appId));
+        let nearest = new Map();
+        if (withoutHitIds.length) {
+          const { rows: nearestRows } = await client.query(`
+            select t.app_id::text as app_id, m.feature_key, m.name, m.category, m.attributes,
+                   m.distance_m, m.overlay_json, m.fallback_json
+            from geo_target_batch t
+            join lateral (
+              select f.feature_key, f.name, f.category, f.attributes,
+                     round(st_distance(f.geom, target.g)::numeric, 1) as distance_m,
+                     case when st_npoints(f.geom) <= 10000
+                       then st_asgeojson(st_transform(st_closestpoint(f.geom, target.g), 4326), 8)
+                       else null end as overlay_json,
+                     st_asgeojson(st_transform(st_pointonsurface(f.geom), 4326), 7) as fallback_json
+              from geo.features f
+              cross join lateral (
+                select case when t.method = 'boundary' then t.boundary_geom else t.point_geom end as g
+              ) target
+              where f.snapshot_id = $2
+                and target.g is not null
+                and f.geom && target.g
+                and st_dwithin(f.geom, target.g, $3)
+              order by f.geom <-> target.g
+              limit 1
+            ) m on true
+            where t.app_id = any($1::uuid[])
+          `, [withoutHitIds, dataset.snapshot_id, radiusM]);
+          nearest = groupByApp(nearestRows);
+        }
+        for (const appId of validIds) {
+          const method = methodByApp.get(appId);
+          const result = baseDatasetResult(dataset);
+          result.snapshot = snapshotMeta(dataset);
+          result.method = method;
+          const hitMatches = hits.get(appId);
+          if (hitMatches?.length) {
+            const targetArea = areaByApp.get(appId);
+            let totalArea = 0;
+            const matches = hitMatches.map((row) => {
+              const area = row.intersection_area_m2 === null || row.intersection_area_m2 === undefined ? null : Number(row.intersection_area_m2);
+              const overlap = method === 'boundary' && area !== null && targetArea > 0
+                ? Math.min(100, Math.round((area / targetArea) * 10000) / 100)
+                : null;
+              if (area !== null && method === 'boundary') totalArea += area;
+              return compactMatch({
+                ...row,
+                intersection_area_m2: area,
+                overlap_percent: overlap,
+              }, dataset.dataset_id, { includeOverlap: method === 'boundary' });
+            });
+            result.relation = 'intersects';
+            result.match_count = matches.length;
+            result.nearest_distance_m = 0;
+            result.overlap_percent = method === 'boundary' && targetArea > 0
+              ? Math.min(100, Math.round((totalArea / targetArea) * 10000) / 100)
+              : null;
+            result.matches = matches;
+            applyCaveats(result, dataset);
+            datasetStat.intersects += 1;
+          } else {
+            const near = nearest.get(appId) || [];
+            if (near.length) {
+              result.relation = 'nearby';
+              result.match_count = near.length;
+              result.nearest_distance_m = Number(near[0].distance_m);
+              result.matches = near.map((m) => compactMatch(m, dataset.dataset_id, { includeDistance: true }));
+              applyCaveats(result, dataset);
+              datasetStat.nearby += 1;
+            } else {
+              result.matches = [];
+              applyCaveats(result, dataset);
+              datasetStat.no_match += 1;
+            }
+          }
+          resultsById.set(appId, result);
+        }
+      }
+      stats.datasets[dataset.dataset_id] = datasetStat;
+      for (const [appId, result] of resultsById.entries()) perApp.get(appId).results.push(result);
+    }
+
+    for (const item of datasets.unavailable) {
+      const result = {
+        dataset_id: item.dataset_id,
+        title: item.title,
+        priority: item.priority,
+        category_group: item.category_group,
+        relation: 'unavailable',
+        reason: item.reason,
+        match_count: 0,
+        matches: [],
+      };
+      for (const appId of validIds) perApp.get(appId).results.push({ ...result });
+    }
+
+    if (siteHistory?.enabled) {
+      for (const appId of validIds) {
+        const item = siteHistoryResultForApplication({
+          applicationId: appId,
+          available: siteHistory.available,
+          boundaryIds: siteHistory.boundaryIds || new Set(),
+          historyMap: siteHistory.historyMap || new Map(),
+          unavailableReason: siteHistory.unavailableReason || null,
+        });
+        perApp.get(appId).results.push(item);
       }
     }
-    stats.datasets[dataset.dataset_id] = datasetStat;
-    for (const [appId, result] of resultsById.entries()) perApp.get(appId).results.push(result);
-  }
 
-  for (const item of datasets.unavailable) {
-    const result = {
-      dataset_id: item.dataset_id,
-      title: item.title,
-      priority: item.priority,
-      category_group: item.category_group,
-      relation: 'unavailable',
-      reason: item.reason,
-      match_count: 0,
-      matches: [],
-    };
-    for (const appId of validIds) perApp.get(appId).results.push({ ...result });
-  }
     await client.query('commit');
     return { perApp, stats, validSet };
   } catch (error) {
@@ -346,14 +551,92 @@ function mergeStats(total, batch) {
 
 function emptyStats() { return { valid: 0, skipped_invalid_coords: 0, datasets: {} }; }
 
-async function processBatch({ workerClient, supabase, datasetInfo, targets, batchSize, publish, evaluatedAt, log, totals }) {
+export async function buildSiteHistoryProvider({ supabase, env = process.env } = {}) {
+  const boundaryFile = env.SITE_HISTORY_BOUNDARIES_FILE || env.CANONICAL_BOUNDARIES_FILE || null;
+  if (!boundaryFile) {
+    return {
+      enabled: Boolean(env.ENABLE_SITE_HISTORY !== 'false'),
+      available: false,
+      reason: 'OpenList canonical planning site boundary history was not loaded for this run; previous-application overlap was not screened.',
+      boundaries: [],
+      links: [],
+    };
+  }
+  const boundaries = await loadBoundaryFixtureFile(boundaryFile);
+  const links = await loadDevelopmentLinks({ supabase, applicationIds: boundaries.map((b) => b.application_id), env });
+  return {
+    enabled: true,
+    available: true,
+    reason: null,
+    boundaries: boundaries || [],
+    links,
+  };
+}
+
+async function loadBatchBoundaries({ supabase, targets, fixtureBoundaries, env }) {
+  if (fixtureBoundaries) {
+    const wanted = new Set(targets.map((t) => String(t.id)));
+    return {
+      available: true,
+      source: 'validation_fixture',
+      reason: null,
+      boundaries: fixtureBoundaries.filter((b) => wanted.has(String(b.application_id))),
+    };
+  }
+  return loadCanonicalBoundaries({
+    supabase,
+    applicationIds: targets.map((t) => String(t.id)),
+    env,
+  });
+}
+
+async function processBatch({
+  workerClient, supabase, datasetInfo, targets, batchSize, publish, evaluatedAt, log, totals,
+  fixtureBoundaries = null, siteHistoryProvider = null, env = process.env,
+}) {
   let published = 0;
   let payloadBytes = 0;
   let payloadMax = 0;
+  let boundaryTargets = 0;
   for (let offset = 0; offset < targets.length; offset += batchSize) {
     const chunk = targets.slice(offset, offset + batchSize);
-    const { perApp, stats } = await computeBatch(workerClient, chunk, datasetInfo, { evaluatedAt, log });
+    const canonical = await loadBatchBoundaries({ supabase, targets: chunk, fixtureBoundaries, env });
+    const boundaryIds = new Set((canonical.boundaries || []).map((b) => String(b.application_id)));
+    let historyMap = new Map();
+    let siteHistory = null;
+    if (siteHistoryProvider?.enabled) {
+      if (siteHistoryProvider.available) {
+        try {
+          historyMap = await computeSiteHistoryForTargets(workerClient, {
+            targetApplicationIds: chunk.map((t) => String(t.id)),
+            boundaries: siteHistoryProvider.boundaries,
+            links: siteHistoryProvider.links,
+          });
+        } catch (error) {
+          log(`site history computation unavailable: ${redactError(error)}`);
+        }
+        siteHistory = {
+          enabled: true,
+          available: true,
+          boundaryIds: new Set(siteHistoryProvider.boundaries.map((b) => String(b.application_id))),
+          historyMap,
+          unavailableReason: null,
+        };
+      } else {
+        siteHistory = {
+          enabled: true,
+          available: false,
+          boundaryIds: new Set(),
+          historyMap: new Map(),
+          unavailableReason: siteHistoryProvider.reason,
+        };
+      }
+    }
+    const { perApp, stats } = await computeBatch(workerClient, chunk, datasetInfo, {
+      evaluatedAt, log, canonicalBoundaries: canonical, siteHistory,
+    });
     mergeStats(totals, stats);
+    boundaryTargets += boundaryIds.size;
     const rows = [];
     for (const target of chunk) {
       const appId = target.id;
@@ -365,7 +648,7 @@ async function processBatch({ workerClient, supabase, datasetInfo, targets, batc
       rows.push({
         planning_application_id: appId,
         enrichment,
-        method: 'point',
+        method: enrichment.method === 'boundary' ? 'boundary' : 'point',
         computed_at: evaluatedAt,
         updated_at: evaluatedAt,
         source_worker_run: process.env.GITHUB_RUN_ID ? `github-actions:${process.env.GITHUB_RUN_ID}` : null,
@@ -373,9 +656,10 @@ async function processBatch({ workerClient, supabase, datasetInfo, targets, batc
       published += 1;
     }
     if (publish && rows.length) await upsertPublishedRows(supabase, rows, log);
-    log(`  batch ${offset + chunk.length}/${targets.length}: valid=${stats.valid} published=${publish ? rows.length : 0}`);
+    log(`  batch ${offset + chunk.length}/${targets.length}: valid=${stats.valid} boundary=${boundaryIds.size} published=${publish ? rows.length : 0}`);
   }
   if (published) totals.average_payload_bytes = Math.round(payloadBytes / published);
+  totals.boundary_method_rows = (totals.boundary_method_rows || 0) + boundaryTargets;
   totals.max_payload_bytes = Math.max(totals.max_payload_bytes || 0, payloadMax);
   totals.published_or_computed_rows = (totals.published_or_computed_rows || 0) + published;
   return published;
@@ -390,7 +674,7 @@ export async function runPrecompute({
   log = console.log,
 } = {}) {
   const startedMs = Date.now();
-  assertPublicationEnvironment({ publish, mode });
+  assertPublicationEnvironment({ publish, mode, env: process.env });
   const supabase = createProductionClient();
   if (mode === 'count') {
     const { count, error } = await supabase
@@ -441,7 +725,13 @@ export async function runPrecompute({
     log(`active geo datasets: ${datasets.active.map((d) => `${d.dataset_id}:${d.accepted_count}`).join(', ')}`);
     log(`unavailable dataset notices: ${datasets.unavailable.length}`);
     const evaluatedAt = new Date().toISOString();
-    const totals = { ...emptyStats(), published_or_computed_rows: 0, batches: 0, average_payload_bytes: 0, max_payload_bytes: 0 };
+    const fixturePath = process.env.CANONICAL_BOUNDARIES_FILE || null;
+    const fixtureBoundaries = fixturePath ? await loadBoundaryFixtureFile(fixturePath) : null;
+    const siteHistoryProvider = await buildSiteHistoryProvider({ supabase, env: process.env });
+    const totals = {
+      ...emptyStats(), published_or_computed_rows: 0, boundary_method_rows: 0, batches: 0,
+      average_payload_bytes: 0, max_payload_bytes: 0,
+    };
 
     if (mode === 'pilot') {
       const pilotLimit = Number(limit) > 0 ? Number(limit) : PILOT_DEFAULT_LIMIT;
@@ -455,7 +745,11 @@ export async function runPrecompute({
       if (error) throw new Error(`pilot_read_failed: ${String(error.message || '').slice(0, 200)}`);
       const targets = data || [];
       totals.batches = 1;
-      await processBatch({ workerClient: geometryClient, supabase, datasetInfo: datasets, targets, batchSize: Math.min(batchSize, pilotLimit || batchSize), publish, evaluatedAt, log, totals });
+      await processBatch({
+        workerClient: geometryClient, supabase, datasetInfo: datasets, targets,
+        batchSize: Math.min(batchSize, pilotLimit || batchSize), publish, evaluatedAt, log, totals,
+        fixtureBoundaries, siteHistoryProvider,
+      });
       if (publish) {
         const { count, error: countError } = await supabase
           .from('planning_application_geo_enrichment')
@@ -491,7 +785,11 @@ export async function runPrecompute({
       if (!targets.length) break;
       fetchedTotal += targets.length;
       totals.batches += 1;
-      await processBatch({ workerClient: geometryClient, supabase, datasetInfo: datasets, targets, batchSize: fetchLimit, publish, evaluatedAt, log, totals });
+      await processBatch({
+        workerClient: geometryClient, supabase, datasetInfo: datasets, targets,
+        batchSize: fetchLimit, publish, evaluatedAt, log, totals,
+        fixtureBoundaries, siteHistoryProvider,
+      });
       lastId = targets[targets.length - 1].id;
       processedFetched += targets.length;
       if (publish) {
@@ -549,7 +847,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   runPrecompute(options).then((summary) => {
     if (process.env.GITHUB_STEP_SUMMARY) {
       const lines = ['### National geo precompute', '', `Mode: **${options.mode}** | Publish: **${options.publish}**`, ''];
-      lines.push(`Rows computed: ${summary.published_or_computed_rows ?? summary.total_with_coordinates ?? 0}; valid: ${summary.valid ?? ''}; invalid coords: ${summary.skipped_invalid_coords ?? ''}; batches: ${summary.batches ?? ''}; runtime: ${Math.round((summary.runtime_ms || 0) / 1000)}s`);
+      lines.push(`Rows computed: ${summary.published_or_computed_rows ?? summary.total_with_coordinates ?? 0}; valid: ${summary.valid ?? ''}; boundary-method rows: ${summary.boundary_method_rows ?? 0}; invalid coords: ${summary.skipped_invalid_coords ?? ''}; batches: ${summary.batches ?? ''}; runtime: ${Math.round((summary.runtime_ms || 0) / 1000)}s`);
       if (summary.average_payload_bytes) lines.push(``, `Average payload: ${summary.average_payload_bytes} bytes; max: ${summary.max_payload_bytes} bytes.`);
       if (summary.datasets) {
         lines.push('', '| Dataset | Intersects | Nearby | No match |', '|---|---:|---:|---:|');
@@ -557,6 +855,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       }
       try { appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`); } catch { /* non-fatal */ }
     }
+    process.exitCode = process.exitCode || 0;
   }).catch((error) => {
     console.error(`National geo precompute failed: ${redactError(error)}`);
     process.exit(1);
