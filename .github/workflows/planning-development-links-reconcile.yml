@@ -1,0 +1,72 @@
+name: "[PUBLIC] Planning development links reconciliation"
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Preview, record validation evidence, or publish release-gated explicit links"
+        type: choice
+        options: [preview, apply, publish]
+        default: preview
+      limit:
+        description: "Maximum links to inspect this run (0 = all)"
+        required: false
+        default: "0"
+      batch_size:
+        description: "Links per bounded page (max 200)"
+        required: false
+        default: "100"
+      presentation_release_sha:
+        description: "Exact live main commit SHA (required only for publish mode)"
+        required: false
+        default: ""
+      restart:
+        description: "Ignore a completed checkpoint and start a new pass"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: planning-development-links
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Reconcile staged relationships with exact release gate
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RECONCILE_MODE: ${{ inputs.mode }}
+          RECONCILE_LIMIT: ${{ inputs.limit }}
+          RECONCILE_BATCH_SIZE: ${{ inputs.batch_size }}
+          RECONCILE_RESTART: ${{ inputs.restart }}
+          PRESENTATION_RELEASE_SHA: ${{ inputs.presentation_release_sha }}
+        run: |
+          set -euo pipefail
+          args=(--limit="$RECONCILE_LIMIT" --batch-size="$RECONCILE_BATCH_SIZE")
+          case "$RECONCILE_MODE" in
+            publish)
+              args+=(--apply --publish --presentation-release-sha="$PRESENTATION_RELEASE_SHA")
+              ;;
+            apply)
+              args+=(--apply)
+              ;;
+            *)
+              args+=(--dry-run)
+              ;;
+          esac
+          if [ "$RECONCILE_RESTART" = "true" ]; then
+            args+=(--restart)
+          fi
+          node src/planning-development-links-reconcile.mjs "${args[@]}"
