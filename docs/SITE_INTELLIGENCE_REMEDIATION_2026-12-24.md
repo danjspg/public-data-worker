@@ -110,21 +110,41 @@ counts/benchmark totals drifted.
 - Precompute results carry `coverage_status` and `quarantined_count`; UI parser,
   summary metadata and component render incomplete coverage/quarantine counts
   and missing-snapshot reasons (`tests/planning-geo-enrichment.test.ts`).
-- Quarantine repair investigation: the 50k-vertex guard is now a configurable
-  ephemeral GUC (`geo.max_vertices`, default 50,000 for Neon; ephemeral workflow
-  sets 500,000). This retains full authoritative unsimplified geometry rather
-  than simplifying, and per-record rollback isolation remains. The end-to-end
-  benchmark staging run (below) measures the resulting accepted/quarantined
-  counts for NPWS, GZT, SMR zones and radon; any remaining quarantines are
-  reported rather than hidden.
-- Count reconciliation: source inventory totals **734,016** features
-  (296,293 + 86,686 + 433 + 202 + 171 + 1,180 + 48,327 + 151,308 + 81,409 +
-  68,007). The previous benchmark-total typo (`652,816`) was corrected to
-  `734,016`; projected raw/gzip/brotli totals recomputed to **2,095.2 MB /
-  591.2 MB / 581.5 MB**. Earlier staging acceptance table mixed guard
-  generations (e.g., SAC 425 vs 415); the remediated evidence records one
-  consistent run generation. Full reconciliation: see benchmark/staging
-  evidence JSON (pending completion of benchmark run `51678028513`).
+**Measured staging result (`national-geo-precompute-benchmark.yml` run
+`51678028513`, public runner, throwaway PostGIS 16-3.4,
+`geo.max_vertices=500000`, preview/read-only):**
+`docs/evidence/2026-12-24-site-intelligence/staging-remediation-51678028513.json`.
+All enabled datasets staged from official sources with no simplification:
+
+| Dataset | Source | Accepted | Rejected | Repaired | Duplicates | Logical storage | Runtime |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| rzlt_final_map | 296,293 | 295,841 | 0 | 89 | 452 | 200.2 MB | 5.5 m |
+| gzt_current_zoning | 86,686 | 86,686 | 0 | 305 | 0 | 147.5 MB | 6.0 m |
+| npws_sac | 433 | **433** | **0** | 3 | 0 | 61.9 MB | 4.4 m |
+| npws_spa | 202 | **202** | **0** | 1 | 0 | 19.2 MB | 1.2 m |
+| npws_nha | 171 | 171 | 0 | 1 | 0 | 2.4 MB | 0.1 m |
+| npws_pnha | 1,180 | **1,180** | **0** | 0 | 0 | 28.1 MB | 1.6 m |
+| niah_buildings | 48,327 | 48,327 | 0 | 0 | 0 | 18.5 MB | 0.3 m |
+| smr_sites | 151,308 | 140,429 | 10,879 | 0 | 0 | 47.5 MB | 0.9 m |
+| smr_zones | 81,409 | 81,156 | 1 | 456 | 252 | 129.0 MB | 5.3 m |
+| epa_radon_risk | 68,007 | **68,007** | **0** | 401 | 0 | 110.4 MB | 15.7 m |
+| **Total** | **734,016** | **722,432** | **10,880** | **1,256** | **704** | **764.9 MB** | **40.9 m sequential** |
+
+Reconciliation: `722,432 accepted + 10,880 rejected + 704 duplicates =
+734,016` source features. The configurable ephemeral vertex guard
+(`geo.max_vertices=500000`) repaired the earlier 50k-guard quarantines without
+simplifying authoritative geometry: NPWS SAC 415→433 accepted (18→0 rejected),
+SPA 199→202 (3→0), pNHA 1,177→1,180 (3→0), GZT 86,684→86,686 (2→0), radon
+67,997→68,007 (10→0). Remaining quarantines are the genuine SMR unlocated
+placeholder records (10,879, ITM 0,0/null island) and one SMR zone projected
+coordinate out of range; these are surfaced as coverage gaps/quarantine counts,
+not hidden. Source inventory totals **734,016** features (296,293 + 86,686 +
+433 + 202 + 171 + 1,180 + 48,327 + 151,308 + 81,409 + 68,007). The previous
+benchmark-total typo (`652,816`) was corrected to `734,016`; projected
+raw/gzip/brotli download totals are **2,095.2 MB / 591.2 MB / 581.5 MB**.
+Earlier split-run staging evidence (`staging-results-2026-12-24.json`) is
+retained as the 50k-guard baseline and superseded for acceptance counts by the
+consistent run above.
 
 ## 4. Refresh reliability
 
@@ -179,21 +199,83 @@ production coordinates with synthetic 30 m site-boundary buffers, plus actual
 PostgreSQL relation/index/JSONB storage measurements with and without compact
 overlay geometry.
 
-**Result:** _pending completion of workflow run 51678028513; full JSON will be
-saved at `docs/evidence/2026-12-24-site-intelligence/precompute-benchmark.json`._
+**Measured end-to-end result:** workflow run `51678028513` completed
+successfully on a public GitHub-hosted `ubuntu-latest` runner with throwaway
+PostGIS and no production/Neon geometry writes. Full JSON:
+`docs/evidence/2026-12-24-site-intelligence/precompute-benchmark-51678028513.json`
+(sample 250 real production application coordinates, synthetic 30 m site
+boundaries, all 10 enabled datasets staged, batches of 50).
+
+- **Precompute throughput:** 250 boundary-method rows computed in **138.6 s**
+  (**1.8 rows/s**, **0.554 s/row** local PostGIS compute; total benchmark step
+  including storage measurements 143.7 s). Note this measures local PostGIS
+  compute with datasets already staged; bounded on-demand incremental refresh
+  additionally performs per-application official-source queries and measured
+  **5.1 s/application** end to end (25 unique apps in 126.5 s, run `51681312099`).
+- **National runtime projection:** for 518,252 target rows, single-runner
+  compute is **4,788 minutes ≈ 79.8 runner-hours**; e.g. 10 disjoint bounded
+  parallel ephemeral runner jobs ≈ **8.0 h compute wall time each** (plus
+  ~41 min dataset staging per job). Staging all 10 datasets sequentially took
+  **40.9 min** in this run. No paid runner was used.
+- **Payload:** average **10,536 bytes** (p50 9,962; p95 14,415; max 17,670);
+  total 2,634,027 bytes for 250 rows. 894 overlay geometries across 250 rows;
+  overlay payload delta **+1,175 bytes/row (+12.55%)**; average without
+  overlays 9,361 bytes. The benchmark ran from the pre-compaction commit;
+  current incremental compact payload measured 9,285 bytes average (point-only
+  preview), so measured benchmark storage is a conservative upper bound.
+- **PostgreSQL storage/index measurements (250 rows):** full table total
+  **1,499,136 bytes** (~6.0 KB/row) = main heap 24,576 + index 32,768 + TOAST/
+  other 1,441,792; without overlay total **1,269,760 bytes** (~5.1 KB/row).
+  Compact overlay geometry increases measured storage by **+18.06%** (+229,376
+  bytes for 250 rows), with TOAST compression; storage amplification vs raw
+  payload is **0.57x**.
+- **National projected Supabase footprint (518,252 rows):** raw payload
+  **5.46 GB** (before compression); measured table+index+TOAST storage
+  **3.11 GB** total = main table 0.051 GB + indexes 0.068 GB + TOAST/other
+  2.989 GB; without overlays **2.63 GB**; overlay storage cost **+0.476 GB
+  (+18.06%)**; full-national publication write volume **~3.11 GB**; conservative
+  full-refresh read estimate **~10.92 GB** (payload + existing rows for merge;
+  actual merge reads scale with existing row coverage); storage amplification
+  **0.57x** vs raw payload. The existing production table contains 6,241 rows;
+  these projections are bounded national-backfill estimates, not a paid-plan
+  purchase. Ongoing incremental refresh for 25 new/amended applications writes
+  ~0.23 MB payload (table+index/TOAST roughly ~0.28 MB) and reads ~0.23 MB from
+  official queries, negligible compared with a full backfill; weekly unchanged
+  source fingerprint checks complete in ~1.8 s with zero geometry downloads.
+  **Cost conclusion:** the projected 3.11 GB national enrichment footprint is
+  ~0.7 GB after removing overlays and fits within a typical 8 GB Supabase
+  project database only if ~4.9 GB is free; owner must confirm current plan
+  headroom before activation. No paid infrastructure or Neon upgrade is
+  introduced; if the existing plan quota is exceeded, storage overage would be
+  sized from the measured 3.11 GB rather than a guess. R2 snapshot persistence
+  remains deferred (~0.59 GB gzip, ~$0.01/month storage estimate, new
+  credentials required).
+- **Applicability:** synthetic 30 m buffers exercise the boundary SQL path;
+  actual canonical boundary sizes and real intersection/overlay mix vary.
+  Production publication must still run as a bounded pilot and monitor actual
+  row sizes/quota before any national publication.
 
 ## 6. Validation and assurance performed
 
-- Worker offline suite: **272/272 pass** (syntax 161 files).
+- Worker offline suite: **274/274 pass** (syntax 161 files); worker PR
+  **#107** merged to main (`e2ae4d2`) after `offline-tests` passed.
 - OpenList offline suite: **1,626 pass / 2 skipped / 0 fail** (with new SQL and
   real-computed-payload UI tests); typecheck and eslint clean; production-shaped
   build with zero Supabase reads; browser checks pass Chromium desktop/mobile
-  (1440/390) and WebKit (320) with updated screenshots.
-- Disposable SQL validation of pending RPCs: pass (`51678416962`): permissions,
-  bounds, pagination, cross-authority overlap, preferred source union.
+  (1440/390) and WebKit (320) with updated screenshots; PR #673 checks passing
+  except external blocked Vercel account.
+- Disposable SQL validation of pending RPCs: pass (`51678416962`,
+  `51679020562`/`51679545239`): permissions, bounds, pagination,
+  cross-authority overlap, preferred source union.
 - Real official-source validation evidence retained from `51670333666`
   (Myrtleville + 3 urban + 3 rural; all 70 queries successful) and boundary-path
   run `51671855727` (6/6 checks).
+- Incremental preview run `51681312099` succeeded with **25 unique**
+  applications processed across 3 batches (no checkpoint writes in preview).
+- End-to-end precompute/storage benchmark run `51678028513` succeeded with all
+  10 datasets staged and 250 boundary rows measured; staging run with
+  `geo.max_vertices=500000` accepted 722,432 / rejected 10,880 / duplicates 704
+  of 734,016 source features.
 - Environment protection verified via API (evidence JSON above).
 - No production publication, no Site Intelligence activation/hold removal, no
   production migration application, no Neon geometry, no paid infrastructure.
@@ -208,11 +290,17 @@ saved at `docs/evidence/2026-12-24-site-intelligence/precompute-benchmark.json`.
 2. Production canonical boundary coverage/backfill must be confirmed before
    publication uses boundary method; publication fails closed when the RPC is
    unavailable.
-3. End-to-end benchmark and optimised incremental preview results must be
-   reviewed (remediation run pending in this workstream).
+3. Benchmark and incremental preview evidence is now recorded
+   (`precompute-benchmark-51678028513.json`,
+   `incremental-preview-51681312099.json`); owner still must confirm current
+   Supabase plan database headroom (~3.11 GB projected full-national storage,
+   ~2.63 GB without overlays) before publication, and benchmark payload is a
+   conservative pre-compaction measurement.
 
 **Controlled activation sequence:**
-1. Review/merge remediation PRs; confirm release hold remains in OpenList.
+1. Review/merge remediation PRs (worker PR #107 merged; follow-up evidence PR
+   carries benchmark/staging docs) and confirm release hold remains in OpenList
+   PR #673.
 2. Owner approves applying pending migration
    `20261224230000_planning_site_boundary_source_geo_read` through established
    controlled process; record exact production receipt/fingerprint and audit.

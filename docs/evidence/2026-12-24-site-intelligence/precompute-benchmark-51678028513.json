@@ -1,0 +1,79 @@
+{
+  "generated_at": "2026-12-24T23:09:14.414Z",
+  "method": "boundary",
+  "synthetic_boundary_buffer_m": 30,
+  "active_datasets": [
+    "rzlt_final_map",
+    "gzt_current_zoning",
+    "npws_sac",
+    "npws_spa",
+    "npws_nha",
+    "npws_pnha",
+    "niah_buildings",
+    "smr_sites",
+    "smr_zones",
+    "epa_radon_risk"
+  ],
+  "sample_rows_requested": 250,
+  "sample_rows_computed": 250,
+  "valid_rows": 250,
+  "boundary_rows": 250,
+  "batches": 5,
+  "compute_runtime_ms": 138592,
+  "total_runtime_ms": 143677,
+  "rows_per_second": 1.8,
+  "payload_bytes": {
+    "total": 2634027,
+    "average": 10536,
+    "p50": 9962,
+    "p95": 14415,
+    "max": 17670,
+    "overlay_count": 894,
+    "average_without_overlay": 9361,
+    "overlay_payload_delta_bytes": 1175,
+    "overlay_payload_increase_percent": 12.55
+  },
+  "postgres_storage": {
+    "full": {
+      "table": "geo.benchmark_enrichment_full",
+      "rows": 250,
+      "total_bytes": 1499136,
+      "main_bytes": 24576,
+      "index_bytes": 32768,
+      "toast_and_other_bytes": 1441792,
+      "avg_column_bytes": 4811.932,
+      "max_column_bytes": 8222
+    },
+    "without_overlay": {
+      "table": "geo.benchmark_enrichment_no_overlay",
+      "rows": 250,
+      "total_bytes": 1269760,
+      "main_bytes": 24576,
+      "index_bytes": 32768,
+      "toast_and_other_bytes": 1212416,
+      "avg_column_bytes": 4028.72,
+      "max_column_bytes": 5357
+    }
+  },
+  "estimate": {
+    "national_target_rows_assumption": 518252,
+    "projected_runtime_ms": 287302325,
+    "projected_runtime_minutes": 4788.4,
+    "projected_payload_raw_gb": 5.46,
+    "projected_storage_full_gb": 3.108,
+    "projected_storage_no_overlay_gb": 2.632,
+    "projected_index_gb": 0.068,
+    "projected_main_table_gb": 0.051,
+    "projected_toast_other_gb": 2.989,
+    "projected_write_volume_gb": 3.108,
+    "projected_read_volume_gb_per_full_refresh": 10.921,
+    "storage_amplification_vs_raw_payload": 0.57,
+    "overlay_storage_increase_percent": 18.06
+  },
+  "assumptions": [
+    "Synthetic 30 m site boundary buffers around real production application coordinates exercise the boundary-method SQL path in this throwaway benchmark; actual canonical boundaries vary in size/shape.",
+    "Sample rows are representative of the enrichment SQL and payload structure; exact national mix of intersections/overlays will vary.",
+    "Production writes/reads include compact enrichment JSON plus primary-key/updated_at indexes and TOAST compression as measured in local PostGIS.",
+    "Publication merge also reads existing enrichment rows when present (conservative read estimate includes one existing payload per target); actual reads depend on existing row coverage."
+  ]
+}

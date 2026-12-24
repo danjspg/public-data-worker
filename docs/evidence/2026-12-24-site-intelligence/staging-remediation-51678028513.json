@@ -1,0 +1,100 @@
+{
+  "run_id": 51678028513,
+  "workflow": ".github/workflows/national-geo-precompute-benchmark.yml",
+  "environment": "public GitHub-hosted ubuntu-latest runner with throwaway PostGIS 16-3.4; geo.max_vertices=500000; preview/read-only; no production or Neon geometry writes",
+  "generated_at": "2026-12-24T23:10:08.745Z",
+  "datasets": {
+    "rzlt_final_map": {
+      "accepted": 295841,
+      "rejected": 0,
+      "repaired": 89,
+      "duplicates": 452,
+      "storage_bytes": 200245088,
+      "runtime_ms": 328484
+    },
+    "gzt_current_zoning": {
+      "accepted": 86686,
+      "rejected": 0,
+      "repaired": 305,
+      "duplicates": 0,
+      "storage_bytes": 147545957,
+      "runtime_ms": 359282
+    },
+    "npws_sac": {
+      "accepted": 433,
+      "rejected": 0,
+      "repaired": 3,
+      "duplicates": 0,
+      "storage_bytes": 61858702,
+      "runtime_ms": 261266
+    },
+    "npws_spa": {
+      "accepted": 202,
+      "rejected": 0,
+      "repaired": 1,
+      "duplicates": 0,
+      "storage_bytes": 19208332,
+      "runtime_ms": 69824
+    },
+    "npws_nha": {
+      "accepted": 171,
+      "rejected": 0,
+      "repaired": 1,
+      "duplicates": 0,
+      "storage_bytes": 2404618,
+      "runtime_ms": 8291
+    },
+    "npws_pnha": {
+      "accepted": 1180,
+      "rejected": 0,
+      "repaired": 0,
+      "duplicates": 0,
+      "storage_bytes": 28136753,
+      "runtime_ms": 97038
+    },
+    "niah_buildings": {
+      "accepted": 48327,
+      "rejected": 0,
+      "repaired": 0,
+      "duplicates": 0,
+      "storage_bytes": 18511343,
+      "runtime_ms": 15344
+    },
+    "smr_sites": {
+      "accepted": 140429,
+      "rejected": 10879,
+      "repaired": 0,
+      "duplicates": 0,
+      "storage_bytes": 47543403,
+      "runtime_ms": 51329
+    },
+    "smr_zones": {
+      "accepted": 81156,
+      "rejected": 1,
+      "repaired": 456,
+      "duplicates": 252,
+      "storage_bytes": 128987833,
+      "runtime_ms": 319013
+    },
+    "epa_radon_risk": {
+      "accepted": 68007,
+      "rejected": 0,
+      "repaired": 401,
+      "duplicates": 0,
+      "storage_bytes": 110413479,
+      "runtime_ms": 943206
+    }
+  },
+  "note": "All enabled datasets staged sequentially in one disposable container with geo.max_vertices=500000 (full authoritative geometry retained; no simplification).",
+  "totals": {
+    "datasets": 10,
+    "source_features": 734016,
+    "accepted": 722432,
+    "rejected": 10880,
+    "repaired": 1256,
+    "duplicates": 704,
+    "storage_bytes": 764855508,
+    "runtime_ms": 2453077,
+    "runtime_minutes_sequential": 40.9
+  }
+}
