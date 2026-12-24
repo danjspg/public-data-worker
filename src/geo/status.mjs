@@ -27,8 +27,17 @@ export async function buildStatusReport(client) {
     select dataset_id, reason, count(*)::int as quarantined, max(created_at) as latest_at
     from geo.quarantine group by dataset_id, reason order by dataset_id, quarantined desc
   `);
+  const { rows: featureSizes } = await client.query(`
+    select dataset_id,
+      count(*)::int as features,
+      sum(pg_column_size(geom))::bigint as geom_bytes,
+      coalesce(sum(pg_column_size(geom_simple)),0)::bigint as geom_simple_bytes,
+      coalesce(sum(pg_column_size(attributes)),0)::bigint as attributes_bytes,
+      coalesce(sum(pg_column_size(feature_key) + coalesce(pg_column_size(name),0) + coalesce(pg_column_size(category),0) + pg_column_size(geom_hash) + pg_column_size(feature_hash)),0)::bigint as other_bytes
+    from geo.features group by dataset_id order by pg_total_relation_size('geo.features') desc, dataset_id
+  `);
   const storage = await storageSummary(client);
-  return { generatedAt: new Date().toISOString(), storage, geoRelations, datasets, runs, quarantine };
+  return { generatedAt: new Date().toISOString(), storage, geoRelations, datasets, runs, quarantine, featureSizes };
 }
 
 export function renderStatusMarkdown(report) {
@@ -50,6 +59,17 @@ export function renderStatusMarkdown(report) {
     lines.push(`| ${cells.join(' | ')} |`);
   }
   lines.push('');
+  if (report.featureSizes?.length) {
+    lines.push('### Feature column sizes (logical bytes)');
+    lines.push('');
+    lines.push('| Dataset | Features | Geometry | Simplified display | Attributes | Other |');
+    lines.push('|---|---:|---:|---:|---:|---:|');
+    for (const f of report.featureSizes) {
+      const mb = (value) => `${(Number(value || 0) / 1048576).toFixed(1)} MB`;
+      lines.push(`| ${f.dataset_id} | ${f.features} | ${mb(f.geom_bytes)} | ${mb(f.geom_simple_bytes)} | ${mb(f.attributes_bytes)} | ${mb(f.other_bytes)} |`);
+    }
+    lines.push('');
+  }
   if (report.quarantine?.length) {
     lines.push('### Quarantined records (current snapshots)');
     lines.push('');
