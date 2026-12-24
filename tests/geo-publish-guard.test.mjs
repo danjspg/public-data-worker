@@ -22,22 +22,10 @@ test('ephemeral geo publication is main-only and requires the protected producti
 });
 
 test('precompute refuses publication or verification without the service-role key', async () => {
-  const { runPrecompute } = await import('../src/geo/precompute.mjs');
-  const previous = {
-    url: process.env.NEXT_PUBLIC_SUPABASE_URL,
-    service: process.env.SUPABASE_SERVICE_ROLE_KEY,
-    preview: process.env.SUPABASE_PREVIEW_READ_KEY,
-  };
-  try {
-    process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
-    process.env.SUPABASE_PREVIEW_READ_KEY = 'preview-key';
-    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    await assert.rejects(() => runPrecompute({ mode: 'backfill', publish: true }), /service_role_required_for_publication_or_verify/);
-    await assert.rejects(() => runPrecompute({ mode: 'verify' }), /service_role_required_for_publication_or_verify/);
-  } finally {
-    for (const [key, value] of [['NEXT_PUBLIC_SUPABASE_URL', previous.url], ['SUPABASE_SERVICE_ROLE_KEY', previous.service], ['SUPABASE_PREVIEW_READ_KEY', previous.preview]]) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
+  const { assertPublicationEnvironment } = await import('../src/geo/precompute-guard.mjs');
+  const previewOnly = { SUPABASE_PREVIEW_READ_KEY: 'preview-key' };
+  assert.doesNotThrow(() => assertPublicationEnvironment({ publish: false, mode: 'backfill', env: previewOnly }));
+  assert.throws(() => assertPublicationEnvironment({ publish: true, mode: 'backfill', env: previewOnly }), /service_role_required_for_publication_or_verify/);
+  assert.throws(() => assertPublicationEnvironment({ publish: false, mode: 'verify', env: previewOnly }), /service_role_required_for_publication_or_verify/);
+  assert.doesNotThrow(() => assertPublicationEnvironment({ publish: true, mode: 'backfill', env: { ...previewOnly, SUPABASE_SERVICE_ROLE_KEY: 'service-key' } }));
 });

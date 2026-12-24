@@ -8,6 +8,7 @@ import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 import { classifyPlanningGrid } from './geometry.mjs';
+import { assertPublicationEnvironment } from './precompute-guard.mjs';
 import { createWorkerClient, readJobCursor, redactError, writeJobCursor } from './store.mjs';
 
 const DISCLAIMER = 'Geographic screening only. Results show mapped dataset intersections or proximity and are not a formal planning, flood-risk, environmental, legal or property determination. Missing coverage or a missing mapped feature does not confirm that no constraint applies.';
@@ -389,9 +390,7 @@ export async function runPrecompute({
   log = console.log,
 } = {}) {
   const startedMs = Date.now();
-  if ((publish || mode === 'verify') && !process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    throw new Error('service_role_required_for_publication_or_verify');
-  }
+  assertPublicationEnvironment({ publish, mode });
   const supabase = createProductionClient();
   if (mode === 'count') {
     const { count, error } = await supabase
