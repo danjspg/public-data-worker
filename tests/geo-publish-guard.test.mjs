@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+const workflow = fs.readFileSync(new URL('../.github/workflows/national-geo-ephemeral-backfill.yml', import.meta.url), 'utf8');
+
+test('ephemeral geo backfill defaults to read-only preview', () => {
+  assert.match(workflow, /publish:\s*\n\s*description:[^\n]*\n\s*type: boolean\s*\n\s*default: false/);
+  assert.match(workflow, /^  preview:\s*\n\s*if: \$\{\{ !inputs\.publish \}\}/m);
+  assert.match(workflow, /Compute preview enrichment without publishing/);
+  const previewJob = workflow.slice(workflow.indexOf('\n  preview:\n'), workflow.indexOf('\n  publish:\n'));
+  assert.doesNotMatch(previewJob, /SUPABASE_SERVICE_ROLE_KEY|secrets\.WORKER_DATABASE_URL|--publish/);
+  assert.match(previewJob, /SUPABASE_PREVIEW_READ_KEY/);
+});
+
+test('ephemeral geo publication is main-only and requires the protected production environment', () => {
+  const publishJob = workflow.slice(workflow.indexOf('\n  publish:\n'));
+  assert.match(publishJob, /if: \$\{\{ inputs\.publish && github\.ref == 'refs\/heads\/main' \}\}/);
+  assert.match(publishJob, /environment: planning-geo-enrichment-production/);
+  assert.match(publishJob, /if \[ "\$\{GITHUB_REF\}" != "refs\/heads\/main" \]; then/);
+  assert.match(publishJob, /args=\(--mode=backfill --limit=0 --batch-size="\$BATCH_SIZE" --publish\)/);
+});
+
+test('precompute refuses publication or verification without the service-role key', async () => {
+  const { assertPublicationEnvironment } = await import('../src/geo/precompute-guard.mjs');
+  const previewOnly = { SUPABASE_PREVIEW_READ_KEY: 'preview-key' };
+  assert.doesNotThrow(() => assertPublicationEnvironment({ publish: false, mode: 'backfill', env: previewOnly }));
+  assert.throws(() => assertPublicationEnvironment({ publish: true, mode: 'backfill', env: previewOnly }), /service_role_required_for_publication_or_verify/);
+  assert.throws(() => assertPublicationEnvironment({ publish: false, mode: 'verify', env: previewOnly }), /service_role_required_for_publication_or_verify/);
+  assert.doesNotThrow(() => assertPublicationEnvironment({ publish: true, mode: 'backfill', env: { ...previewOnly, SUPABASE_SERVICE_ROLE_KEY: 'service-key' } }));
+});

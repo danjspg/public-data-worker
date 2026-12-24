@@ -3,10 +3,12 @@ name: "[PUBLIC] National geo ephemeral national backfill"
 # Ephemeral PostGIS on a standard GitHub-hosted runner: fetches the official
 # national datasets into a throwaway local PostGIS service container, computes
 # compact per-application enrichment for all planning applications with usable
-# coordinates, and (with publish=true) upserts compact JSON into the approved
-# server-only production table. The worker Neon database is used only for a
-# tiny resumable checkpoint row in worker_jobs; no geo geometry is written to
-# Neon. Manual dispatch only; no artifacts; logs contain aggregate counts only.
+# coordinates, and (only with publish=true on main after protected production
+# approval) upserts compact JSON into the approved server-only production
+# table. Preview is the default and never writes to production or worker Neon.
+# The worker Neon database is used only by an approved publication for a tiny
+# resumable checkpoint row in worker_jobs; no geo geometry is written to Neon.
+# Manual dispatch only; no artifacts; logs contain aggregate counts only.
 on:
   workflow_dispatch:
     inputs:
@@ -15,11 +17,11 @@ on:
         type: string
         default: "500"
       publish:
-        description: "Publish compact enrichment rows to production Supabase"
+        description: "Publish compact enrichment rows to production Supabase (false = read-only preview default; true requires protected production approval on main)"
         type: boolean
-        default: true
+        default: false
       restart:
-        description: "Ignore the backfill checkpoint and start from the beginning"
+        description: "Ignore the backfill checkpoint and start from the beginning (publish only)"
         type: boolean
         default: false
 
@@ -31,9 +33,75 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ephemeral-backfill:
+  preview:
+    if: ${{ !inputs.publish }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    env:
+      TZ: UTC
+      LOCAL_GEO_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: geo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d geo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Initialise throwaway local PostGIS workspace schema
+        env:
+          NODE_NO_WARNINGS: "1"
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import pg from 'pg'
+          const client = new pg.Client({ connectionString: process.env.LOCAL_GEO_DATABASE_URL })
+          await client.connect()
+          try {
+            await client.query(fs.readFileSync('sql/001_worker_schema.sql', 'utf8'))
+            await client.query(fs.readFileSync('sql/geo/001_geo_schema.sql', 'utf8'))
+          } finally {
+            await client.end()
+          }
+          NODE
+      - name: Fetch official national datasets into throwaway PostGIS
+        env:
+          WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+          WORKER_STORAGE_LIMIT_MB: "8192"
+        run: |
+          set -euo pipefail
+          node src/geo/operator.mjs --command=migrate --dataset=all
+          node src/geo/operator.mjs --command=ingest --mode=apply --limit=0 --restart --dataset=npws_sac,npws_spa,npws_nha,npws_pnha,niah_buildings,smr_sites,epa_radon_risk
+      - name: Compute preview enrichment without publishing
+        env:
+          GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY }}
+          BATCH_SIZE: ${{ inputs.batch_size }}
+          PUBLISH: "false"
+          RESTART: "false"
+        run: |
+          set -euo pipefail
+          args=(--mode=backfill --limit=0 --batch-size="$BATCH_SIZE")
+          node src/geo/precompute.mjs "${args[@]}"
+
+  publish:
+    if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    environment: planning-geo-enrichment-production
     env:
       TZ: UTC
       LOCAL_GEO_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
@@ -88,17 +156,19 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           BATCH_SIZE: ${{ inputs.batch_size }}
-          PUBLISH: ${{ inputs.publish }}
+          PUBLISH: "true"
           RESTART: ${{ inputs.restart }}
         run: |
           set -euo pipefail
-          args=(--mode=backfill --limit=0 --batch-size="$BATCH_SIZE")
-          if [ "$PUBLISH" = "true" ]; then args+=(--publish); fi
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "Geo enrichment publication is only allowed from main." >&2
+            exit 1
+          fi
+          args=(--mode=backfill --limit=0 --batch-size="$BATCH_SIZE" --publish)
           if [ "$RESTART" = "true" ]; then args+=(--restart); fi
           node src/geo/precompute.mjs "${args[@]}"
       - name: Verify published aggregate rows
         env:
-          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node src/geo/precompute.mjs --mode=verify
