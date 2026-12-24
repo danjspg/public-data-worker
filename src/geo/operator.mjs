@@ -104,7 +104,6 @@ async function main() {
         await appendStepSummary('### National geo status\n\nStaging schema `geo` is not initialised yet.\n');
         return;
       }
-      await syncDatasetRegistry(client, DATASETS);
       const report = await buildStatusReport(client);
       const markdown = renderStatusMarkdown(report);
       console.log(markdown);
@@ -112,35 +111,44 @@ async function main() {
       if (args.json === 'true') console.log(JSON.stringify(report, null, 2));
       return;
     }
+    if (command === 'reset-geo') {
+      // Destructive staging reset (geo schema only). Used only to recover from
+      // an exhausted worker database project-size limit before re-ingesting a
+      // leaner staging configuration. No public/worker tables are touched.
+      await client.query('begin');
+      await client.query('truncate table geo.quarantine, geo.features, geo.snapshots, geo.runs restart identity');
+      await client.query(`
+        update geo.datasets set current_snapshot_id = null, last_checked_at = null, last_check_status = null,
+          last_changed_at = null, last_success_at = null, last_source_fingerprint = null, next_check_at = null,
+          status = case when enabled then 'active' else status end, updated_at = now()
+      `);
+      await client.query("delete from worker_jobs where job_key like 'geo:ingest:%'");
+      await client.query('commit');
+      const storage = await storageSummary(client).catch(() => null);
+      console.log(JSON.stringify({ command: 'reset-geo', storage }, null, 2));
+      return;
+    }
     if (command === 'cleanup') {
-      const { rows: removed } = await client.query(`
-        with doomed as (
-          delete from geo.snapshots
-          where status in ('staging', 'failed')
-            and snapshot_id not in (select current_snapshot_id from geo.datasets where current_snapshot_id is not null)
-          returning snapshot_id, dataset_id
-        ) select count(*)::int as removed from doomed
-      `);
-      const { rowCount: supersededFeatures } = await client.query(`
-        delete from geo.features where snapshot_id in (select snapshot_id from geo.snapshots where status = 'superseded')
-      `);
-      // Storage-pressure compaction for the verified 1 GB Neon project limit:
-      // drop the unused simplified-display index/copies, trim non-essential
-      // long attribute strings and keep 128-bit per-feature hashes.
-      await client.query('drop index if exists geo.geo_features_simple_idx');
-      await client.query('update geo.features set geom_simple = null where geom_simple is not null');
-      await client.query("update geo.features set attributes = attributes - 'WEBSITE_LINK' - 'SURVEY' - 'CSI' where dataset_id = 'niah_buildings'");
-      await client.query("update geo.features set attributes = attributes - 'WEBSITE_LINK' where dataset_id = 'smr_sites'");
-      await client.query('update geo.features set geom_hash = left(geom_hash, 32), feature_hash = left(feature_hash, 32) where length(geom_hash) > 32 or length(feature_hash) > 32');
+      const report = { command: 'cleanup', steps: [] };
+      const steps = [
+        ['drop_simple_index', 'drop index if exists geo.geo_features_simple_idx'],
+        ['clear_simple_geometries', 'update geo.features set geom_simple = null where geom_simple is not null'],
+        ['trim_niah_attributes', "update geo.features set attributes = attributes - 'WEBSITE_LINK' - 'SURVEY' - 'CSI' where dataset_id = 'niah_buildings'"],
+        ['trim_smr_attributes', "update geo.features set attributes = attributes - 'WEBSITE_LINK' where dataset_id = 'smr_sites'"],
+        ['shorten_hashes', 'update geo.features set geom_hash = left(geom_hash, 32), feature_hash = left(feature_hash, 32) where length(geom_hash) > 32 or length(feature_hash) > 32'],
+      ];
+      for (const [name, sql] of steps) {
+        try {
+          const result = await client.query(sql);
+          report.steps.push({ name, rowCount: result.rowCount ?? null });
+        } catch (error) {
+          report.steps.push({ name, error: redactError(error) });
+        }
+      }
       await client.query('vacuum (analyze) geo.features').catch(() => {});
       await client.query('vacuum (analyze) geo.snapshots').catch(() => {});
-      const storage = await storageSummary(client).catch(() => null);
-      console.log(JSON.stringify({
-        command: 'cleanup',
-        removed_snapshots: removed[0]?.removed || 0,
-        removed_superseded_features: supersededFeatures || 0,
-        storage,
-      }, null, 2));
+      report.storage = await storageSummary(client).catch(() => null);
+      console.log(JSON.stringify(report, null, 2));
       return;
     }
     if (command === 'enrich') {
