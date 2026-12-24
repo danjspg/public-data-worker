@@ -116,7 +116,12 @@ export async function fetchArcGisJson(url, {
       })
       if (!response.ok) {
         const retryable = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500
-        throw new ArcGisRequestError(`ArcGIS HTTP ${response.status}`, { status: response.status, retryable })
+        let endpoint = "unknown endpoint"
+        try {
+          const parsed = new URL(url)
+          endpoint = `${parsed.hostname}${parsed.pathname}`
+        } catch {}
+        throw new ArcGisRequestError(`ArcGIS HTTP ${response.status} (${endpoint})`, { status: response.status, retryable, body: endpoint })
       }
       const data = await response.json()
       if (data?.error) {

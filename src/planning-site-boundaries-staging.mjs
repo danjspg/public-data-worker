@@ -252,9 +252,9 @@ async function main() {
   const supabaseUrl = String(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim()
   if ((!workerUrl && !fallbackWorkerUrl) || !supabaseUrl) throw new Error("Missing WORKER_DATABASE_URL (or STAGING_FALLBACK_DATABASE_URL) or NEXT_PUBLIC_SUPABASE_URL")
   const supabase = await createProductionSupabase({ supabaseUrl, serviceKey: supabaseReadCredential(process.env) })
-  async function connectStagingDatabase(url, label) {
+  async function connectStagingDatabase(url, label, maxAttempts = 5) {
     let lastError = null
-    for (let attempt = 1; attempt <= 5; attempt += 1) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const candidate = await createWorkerClient(url)
       try {
         await candidate.connect()
@@ -264,7 +264,7 @@ async function main() {
         await candidate.end().catch(() => {})
         const message = String(error?.message ?? error)
         const transient = /cannot allocate memory|could not fork|server login has been failing|too many clients|timeout|econnreset|econnrefused|terminating connection/i.test(message)
-        if (!transient || attempt === 5) break
+        if (!transient || attempt === maxAttempts) break
         console.warn(`${label} connect attempt ${attempt} failed transiently; retrying`)
         await new Promise((resolveWait) => setTimeout(resolveWait, 3000 * attempt))
       }
@@ -276,7 +276,9 @@ async function main() {
   let connectError = null
   if (workerUrl) {
     try {
-      worker = await connectStagingDatabase(workerUrl, "Worker database")
+      // When an isolated fallback is available, do not wait through a long
+      // retry cycle on an unavailable shared worker database.
+      worker = await connectStagingDatabase(workerUrl, "Worker database", fallbackWorkerUrl ? 2 : 5)
     } catch (error) {
       connectError = error
     }
@@ -372,19 +374,23 @@ async function main() {
           geometryBytes.push(sourceBytes)
           displayBytes.push(displayBytesValue)
           areaValues.push(areaM2)
-          counters.validRows += 1
-          if (built.match?.status === "matched") counters.matchedRows += 1
-          else if (built.match?.status === "ambiguous") counters.ambiguousRows += 1
-          else counters.unmatchedRows += 1
-          records.push({ ...built.row, area_m2: areaM2, source_bytes: sourceBytes, display_bytes: displayBytesValue })
+          records.push({ ...built, row: { ...built.row, area_m2: areaM2, source_bytes: sourceBytes, display_bytes: displayBytesValue } })
         } else {
-          counters.invalidGeometryRows += 1
+          if (built.quarantine?.reason_code !== "missing_geometry") counters.invalidGeometryRows += 1
+          records.push(built)
         }
       }
       const deduped = deduplicateBoundaryRecords(records)
       counters.duplicateGeometryRows += deduped.duplicates.length
       const validRows = deduped.records.flatMap((record) => (record.row ? [record.row] : []))
       const quarantines = [...deduped.records, ...deduped.duplicates].flatMap((record) => (record.quarantine ? [record.quarantine] : []))
+      counters.geometryFetched += features.length
+      counters.validRows += validRows.length
+      for (const row of validRows) {
+        if (row.match_status === "matched") counters.matchedRows += 1
+        else if (row.match_status === "ambiguous") counters.ambiguousRows += 1
+        else counters.unmatchedRows += 1
+      }
       timing.validationMs += Date.now() - validationStart
 
       const insertStart = Date.now()
@@ -450,8 +456,8 @@ async function main() {
       },
       geometry: {
         requests: geometryRequestCount,
-        featuresReturned: counters.validRows + counters.invalidGeometryRows,
-        avgFeaturesPerRequest: geometryRequestCount > 0 ? round((counters.validRows + counters.invalidGeometryRows) / geometryRequestCount, 1) : 0,
+        featuresReturned: counters.geometryFetched,
+        avgFeaturesPerRequest: geometryRequestCount > 0 ? round(counters.geometryFetched / geometryRequestCount, 1) : 0,
         authoritativeJsonBytes: {
           total: sourceBytesTotal,
           mean: geometryBytes.length ? Math.round(sourceBytesTotal / geometryBytes.length) : 0,
@@ -468,7 +474,7 @@ async function main() {
       timingsMs: { ...timing, total: totalDurationMs },
       throughput: {
         sourceRowsPerSecond: totalDurationMs > 0 ? round(counters.sourceRows / (totalDurationMs / 1000), 1) : 0,
-        geometryRowsPerSecond: timing.geometryMs > 0 ? round((counters.validRows + counters.invalidGeometryRows) / (timing.geometryMs / 1000), 1) : 0,
+        geometryRowsPerSecond: timing.geometryMs > 0 ? round(counters.geometryFetched / (timing.geometryMs / 1000), 1) : 0,
         geometryRequestsPerSecond: timing.geometryMs > 0 ? round(geometryRequestCount / (timing.geometryMs / 1000), 2) : 0,
       },
       stagingStorage: {

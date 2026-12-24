@@ -13,6 +13,7 @@ import {
   epochMsToIsoDate,
   isValidAuthorityCode,
   matchApplicationReference,
+  normaliseCorkCityApasReference,
   planningBoundaryAuthorityCode,
   planningBoundaryReferenceKey,
   simplifyBoundaryGeometry,
@@ -94,7 +95,7 @@ export function extractBoundarySourceFields({ source = PLANNING_SITE_BOUNDARY_SO
     return {
       planningAuthority: "Cork City Council",
       authorityCode: "CORKCITY",
-      applicationNumber: cleanBoundaryText(attributes?.PlanningRefNo, 120),
+      applicationNumber: normaliseCorkCityApasReference(attributes?.PlanningRefNo),
       receivedDate: epochMsToIsoDate(attributes?.recievedDate),
       etlDate: null,
       sourceAreaValue: finiteNumberOrNull(attributes?.siteArea),

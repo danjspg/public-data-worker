@@ -131,6 +131,16 @@ export function planningBoundaryReferenceKey(value) {
     .replace(/\s+/g, "")
 }
 
+// Cork City Council's APAS layer stores references with a slash after the
+// two-digit year (e.g. "26/45254"), while NPAD and OpenList store the same
+// reference without it ("2645254"). Apply only this documented source-specific
+// mapping so exact reference matching attaches Cork City applications.
+export function normaliseCorkCityApasReference(value) {
+  const cleaned = cleanBoundaryText(value, 120).replace(/\s+/g, "")
+  const match = /^(\d{2})\/(.+)$/.exec(cleaned)
+  return (match ? `${match[1]}${match[2]}` : cleaned).toUpperCase()
+}
+
 export function isKnownBoundarySource(source) {
   return typeof source === "string" && Object.prototype.hasOwnProperty.call(PLANNING_SITE_BOUNDARY_SOURCE_PRIORITY, source)
 }

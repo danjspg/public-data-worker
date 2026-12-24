@@ -7,6 +7,8 @@ import {
   PLANNING_SITE_BOUNDARY_SOURCE,
   boundaryAttributeSignature,
   boundarySourcePriority,
+  createApplicationReferenceIndex,
+  normaliseCorkCityApasReference,
 } from "../src/planning-site-boundary.mjs"
 import {
   assessBoundarySnapshot,
@@ -161,18 +163,21 @@ test("Cork City APAS adapter maps source fields, signatures and precedence", () 
     appStatus: "Registered", appType: "Permission", Decision: "N/A", decisionDate: null, finalgrantdate: null,
     siteArea: 0.4, SHAPE__Area: 4000, SHAPE__Length: 250, Easting: 500000, Northing: 570000,
   }
-  const index = (() => {
-    const bucket = new Map([["CORKCITY", { exact: new Map([["26/45254", new Set(["app-cork-1"])]]), canonical: new Map([["26/45254", new Set(["app-cork-1"])]]) }]])
-    return bucket
-  })()
+  assert.equal(normaliseCorkCityApasReference("26/45254"), "2645254")
+  assert.equal(normaliseCorkCityApasReference("05/29431"), "0529431")
+  assert.equal(normaliseCorkCityApasReference("2645254"), "2645254")
+  // NPAD and OpenList hold Cork City references without the slash (e.g. 2645254).
+  const index = createApplicationReferenceIndex([{ id: "app-cork-1", local_authority_code: "CORKCITY", reference: "2645254" }])
   const built = buildBoundaryRecord({ attributes: attrs, geometry: square(), applicationIndex: index, source: CORKCITY_APAS_BOUNDARY_SOURCE })
   assert.ok(built.row)
   assert.equal(built.quarantine, null)
   assert.equal(built.row.source, CORKCITY_APAS_BOUNDARY_SOURCE)
   assert.equal(built.row.source_layer_url, CORKCITY_APAS_LAYER_URL)
   assert.equal(built.row.authority_code, "CORKCITY")
-  assert.equal(built.row.application_number, "26/45254")
+  assert.equal(built.row.application_number, "2645254")
+  assert.equal(built.row.reference_key, "2645254")
   assert.equal(built.row.matched_application_id, "app-cork-1")
+  assert.equal(built.row.match_method, "exact_reference")
   assert.equal(built.row.source_received_date, "2026-12-18")
   assert.equal(built.row.source_etl_date, null)
   assert.equal(built.row.source_area_value, 0.4)
