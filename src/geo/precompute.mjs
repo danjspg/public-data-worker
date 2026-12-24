@@ -26,7 +26,7 @@ const POINT_ONLY_NOTE = 'Point-only screening from the recorded application coor
 const DEFAULT_RADIUS_M = 300;
 const PILOT_DEFAULT_LIMIT = 250;
 const PUBLISH_CHUNK_SIZE = 100;
-const MAX_OVERLAY_BYTES = 12000;
+const MAX_OVERLAY_BYTES = 1800;
 
 const DATASET_CAVEATS = {
   niah_buildings: ['NIAH inclusion is an inventory record and is not the statutory Record of Protected Structures.'],
@@ -392,7 +392,14 @@ export async function computeBatch(client, targets, datasets, {
                      )
                    else null
                  end as overlay_json,
-                 st_asgeojson(st_transform(st_pointonsurface(f.geom), 4326), 7) as fallback_json
+                 st_asgeojson(
+                   st_transform(
+                     case when t.method = 'boundary'
+                       then st_closestpoint(f.geom, st_centroid(t.boundary_geom))
+                       else st_closestpoint(f.geom, t.point_geom) end,
+                     4326
+                   ), 7
+                 ) as fallback_json
           from geo_target_batch t
           join lateral (
             select f.feature_key, f.name, f.category, f.attributes, f.geom
@@ -420,7 +427,7 @@ export async function computeBatch(client, targets, datasets, {
                      case when st_npoints(f.geom) <= 10000
                        then st_asgeojson(st_transform(st_closestpoint(f.geom, target.g), 4326), 8)
                        else null end as overlay_json,
-                     st_asgeojson(st_transform(st_pointonsurface(f.geom), 4326), 7) as fallback_json
+                     st_asgeojson(st_transform(st_closestpoint(f.geom, target.g), 4326), 8) as fallback_json
               from geo.features f
               cross join lateral (
                 select case when t.method = 'boundary' then t.boundary_geom else t.point_geom end as g

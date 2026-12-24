@@ -200,6 +200,7 @@ export function parseBenchmarkArgs(argv = process.argv.slice(2)) {
     dataset: args.dataset || 'all',
     sampleSize: Math.max(5, Math.min(500, Number(args.samples || 40) || 40)),
     compression: args.compression || 'gzip',
+    snapshotDatasets: String(args['snapshot-datasets'] || '').split(',').map((value) => value.trim()).filter(Boolean),
     skipSamples: args['skip-samples'] === true || args['skip-samples'] === 'true',
     skipFingerprints: args['skip-fingerprints'] === true || args['skip-fingerprints'] === 'true',
   };
@@ -217,11 +218,27 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       await client.connect();
       try {
         payload.snapshot_exports = [];
-        for (const dataset of datasets.filter((d) => ['smr_sites', 'npws_sac', 'rzlt_final_map'].includes(d.id))) {
+        const active = await client.query(`
+          select d.dataset_id
+          from geo.datasets d
+          join geo.snapshots s on s.snapshot_id = d.current_snapshot_id
+          where d.enabled and s.status = 'active'
+          order by s.accepted_count asc, d.dataset_id
+          limit 2
+        `);
+        const requestedIds = options.snapshotDatasets.length
+          ? options.snapshotDatasets
+          : active.rows.map((row) => row.dataset_id);
+        const activeIds = new Set(active.rows.map((row) => row.dataset_id));
+        const allActive = requestedIds.length && active.rows.length
+          ? new Set((await client.query('select dataset_id from geo.datasets where enabled and current_snapshot_id is not null')).rows.map((row) => row.dataset_id))
+          : activeIds;
+        for (const datasetId of requestedIds) {
+          if (!allActive.has(datasetId)) continue;
           try {
-            payload.snapshot_exports.push(await benchmarkSnapshotExport(client, dataset.id, { compression: options.compression }));
+            payload.snapshot_exports.push(await benchmarkSnapshotExport(client, datasetId, { compression: options.compression }));
           } catch (error) {
-            payload.snapshot_exports.push({ dataset_id: dataset.id, ok: false, error: redactError(error) });
+            payload.snapshot_exports.push({ dataset_id: datasetId, ok: false, error: redactError(error) });
           }
         }
       } finally {
