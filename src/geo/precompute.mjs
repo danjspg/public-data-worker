@@ -163,10 +163,22 @@ function applyCaveats(result, dataset) {
 }
 
 export async function computeBatch(client, targets, datasets, { radiusM = DEFAULT_RADIUS_M, evaluatedAt = new Date().toISOString(), log = () => {} } = {}) {
-  await ensureBatchTempTable(client);
-  const validIds = await loadBatchPoints(client, targets);
-  const validSet = new Set(validIds);
-  const perApp = new Map();
+  await client.query('begin');
+  try {
+    // Temporary table is created inside this batch transaction so every query
+    // is pinned to the same connection/backend (safe with pooled endpoints) and
+    // disappears on commit.
+    await client.query(`
+      create temp table geo_target_batch (
+        app_id uuid primary key,
+        easting double precision,
+        northing double precision,
+        geom geometry(Point, 2157)
+      ) on commit drop
+    `);
+    const validIds = await loadBatchPoints(client, targets);
+    const validSet = new Set(validIds);
+    const perApp = new Map();
   for (const appId of validIds) {
     perApp.set(appId, {
       version: 1,
@@ -295,7 +307,12 @@ export async function computeBatch(client, targets, datasets, { radiusM = DEFAUL
     };
     for (const appId of validIds) perApp.get(appId).results.push({ ...result });
   }
-  return { perApp, stats, validSet };
+    await client.query('commit');
+    return { perApp, stats, validSet };
+  } catch (error) {
+    await client.query('rollback').catch(() => {});
+    throw error;
+  }
 }
 
 async function upsertPublishedRows(supabase, rows, log) {
@@ -404,10 +421,13 @@ export async function runPrecompute({
     return summary;
   }
 
-  const workerClient = createWorkerClient();
-  await workerClient.connect();
+  const geometryUrl = process.env.GEO_GEOMETRY_DATABASE_URL || process.env.WORKER_DATABASE_URL;
+  const geometryClient = createWorkerClient(geometryUrl);
+  await geometryClient.connect();
+  const checkpointClient = geometryUrl === process.env.WORKER_DATABASE_URL ? geometryClient : createWorkerClient();
+  if (checkpointClient !== geometryClient) await checkpointClient.connect();
   try {
-    const datasets = await loadEnrichmentDatasets(workerClient);
+    const datasets = await loadEnrichmentDatasets(geometryClient);
     if (!datasets.active.length) throw new Error('no_active_geo_datasets');
     log(`active geo datasets: ${datasets.active.map((d) => `${d.dataset_id}:${d.accepted_count}`).join(', ')}`);
     log(`unavailable dataset notices: ${datasets.unavailable.length}`);
@@ -426,7 +446,7 @@ export async function runPrecompute({
       if (error) throw new Error(`pilot_read_failed: ${String(error.message || '').slice(0, 200)}`);
       const targets = data || [];
       totals.batches = 1;
-      await processBatch({ workerClient, supabase, datasetInfo: datasets, targets, batchSize: Math.min(batchSize, pilotLimit || batchSize), publish, evaluatedAt, log, totals });
+      await processBatch({ workerClient: geometryClient, supabase, datasetInfo: datasets, targets, batchSize: Math.min(batchSize, pilotLimit || batchSize), publish, evaluatedAt, log, totals });
       if (publish) {
         const { count, error: countError } = await supabase
           .from('planning_application_geo_enrichment')
@@ -440,7 +460,7 @@ export async function runPrecompute({
 
     if (mode !== 'backfill') throw new Error(`unknown_mode: ${mode}`);
     const jobKey = 'geo:precompute:backfill';
-    const checkpoint = restart ? null : await readJobCursor(workerClient, jobKey);
+    const checkpoint = restart ? null : await readJobCursor(checkpointClient, jobKey);
     let lastId = checkpoint?.cursor?.last_id || null;
     let processedFetched = Number(checkpoint?.cursor?.processed_fetched || 0);
     const overallLimit = Number(limit) > 0 ? Number(limit) : 0;
@@ -462,10 +482,10 @@ export async function runPrecompute({
       if (!targets.length) break;
       fetchedTotal += targets.length;
       totals.batches += 1;
-      await processBatch({ workerClient, supabase, datasetInfo: datasets, targets, batchSize: fetchLimit, publish, evaluatedAt, log, totals });
+      await processBatch({ workerClient: geometryClient, supabase, datasetInfo: datasets, targets, batchSize: fetchLimit, publish, evaluatedAt, log, totals });
       lastId = targets[targets.length - 1].id;
       processedFetched += targets.length;
-      await writeJobCursor(workerClient, jobKey, {
+      await writeJobCursor(checkpointClient, jobKey, {
         last_id: lastId,
         processed_fetched: processedFetched,
         publish: Boolean(publish),
@@ -473,7 +493,7 @@ export async function runPrecompute({
       }, 'in_progress');
       if (targets.length < fetchLimit) break;
     }
-    await writeJobCursor(workerClient, jobKey, {
+    await writeJobCursor(checkpointClient, jobKey, {
       last_id: lastId,
       processed_fetched: processedFetched,
       publish: Boolean(publish),
@@ -489,7 +509,8 @@ export async function runPrecompute({
     log(JSON.stringify(summary));
     return summary;
   } finally {
-    await workerClient.end().catch(() => {});
+    await geometryClient.end().catch(() => {});
+    if (checkpointClient !== geometryClient) await checkpointClient.end().catch(() => {});
   }
 }
 
