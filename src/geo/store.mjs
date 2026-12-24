@@ -168,7 +168,7 @@ export async function getSnapshot(client, snapshotId) {
   return rows[0] || null;
 }
 
-const GEOMETRY_PROCESSING_ERROR = /GEOS|TopologyException|ptarray|bad_alloc|GeoJSON|geometry|transform|parse error|invalid input syntax/i;
+const GEOMETRY_PROCESSING_ERROR = /GEOS|TopologyException|ptarray|bad_alloc|out of memory|GeoJSON|geometry|transform|parse error|invalid input syntax/i;
 
 export async function ingestPage(client, { snapshotId, datasetId, sourceCrs, geometryKind, simplifyToleranceM, records, log = () => {} }) {
   const updateCounters = async (totals) => {
