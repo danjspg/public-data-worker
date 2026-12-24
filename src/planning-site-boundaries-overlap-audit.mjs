@@ -118,7 +118,7 @@ async function main() {
     return
   }
   const supabaseUrl = requireEnv("NEXT_PUBLIC_SUPABASE_URL")
-  const serviceKey = requireEnv("SUPABASE_SERVICE_ROLE_KEY")
+  const serviceKey = String(process.env.SUPABASE_PREVIEW_READ_KEY ?? "").trim() || requireEnv("SUPABASE_SERVICE_ROLE_KEY")
   const supabase = await createProductionSupabase({ supabaseUrl, serviceKey })
   const authorities = options.authorities.length ? [...new Set(options.authorities)] : [...PLANNING_BOUNDARY_AUTHORITY_CODES]
   const report = await runOverlapAudit({

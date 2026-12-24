@@ -13,6 +13,24 @@ export const PLANNING_SITE_BOUNDARY_LAYER_URL =
   "https://services.arcgis.com/NzlPQPKn5QF9v2US/arcgis/rest/services/IrishPlanningApplications/FeatureServer/1"
 export const PLANNING_SITE_BOUNDARY_ITEM_URL =
   "https://www.arcgis.com/home/item.html?id=8f69dffe26324ba3acc653cf6cb5cf8b"
+export const CORKCITY_APAS_BOUNDARY_SOURCE = "corkcity_apas_arcgis"
+export const CORKCITY_APAS_LAYER_URL =
+  "https://services-eu1.arcgis.com/f0ZQOHXBIeLonX0V/arcgis/rest/services/PlanningPolygonAPAS_view/FeatureServer/0"
+export const CORKCITY_APAS_ITEM_URL =
+  "https://services-eu1.arcgis.com/f0ZQOHXBIeLonX0V/arcgis/rest/services/PlanningPolygonAPAS_view/FeatureServer/0"
+// Deterministic source precedence for an application that has active matched
+// boundaries from more than one official source: lower number wins. Cork City
+// Council's own official APAS polygon layer takes precedence over the national
+// merged feed for Cork City applications; the national feed remains the
+// fallback where APAS has no valid matched boundary.
+export const PLANNING_SITE_BOUNDARY_SOURCE_PRIORITY = Object.freeze({
+  [CORKCITY_APAS_BOUNDARY_SOURCE]: 1,
+  [PLANNING_SITE_BOUNDARY_SOURCE]: 2,
+})
+export const PLANNING_BOUNDARY_SOURCE_KEYS = Object.freeze([
+  PLANNING_SITE_BOUNDARY_SOURCE,
+  CORKCITY_APAS_BOUNDARY_SOURCE,
+])
 export const PLANNING_SITE_BOUNDARY_ATTRIBUTION =
   "Department of Housing, Local Government and Heritage — National Planning Application Database (Planning Application Sites), CC BY 4.0"
 export const PLANNING_SITE_BOUNDARY_DISCLAIMER =
@@ -111,6 +129,15 @@ export function planningBoundaryReferenceKey(value) {
     .replace(/[\u2010-\u2015\u2212]/g, "-")
     .replace(/\\/g, "/")
     .replace(/\s+/g, "")
+}
+
+export function isKnownBoundarySource(source) {
+  return typeof source === "string" && Object.prototype.hasOwnProperty.call(PLANNING_SITE_BOUNDARY_SOURCE_PRIORITY, source)
+}
+
+export function boundarySourcePriority(source) {
+  if (isKnownBoundarySource(source)) return PLANNING_SITE_BOUNDARY_SOURCE_PRIORITY[source]
+  return 9
 }
 
 export function isValidAuthorityCode(value) {
@@ -610,17 +637,32 @@ export function boundaryGeometryHash(multiPolygon) {
  * for a polygon feature. Shape__Area/Shape__Length change when the outline is
  * edited, enabling incremental geometry refetches without national downloads.
  */
-export function arcgisBoundaryAttributeSignature(attributes = {}) {
+export function boundaryAttributeSignature(attributes = {}, source = PLANNING_SITE_BOUNDARY_SOURCE) {
   const round = (value, digits = 0) => {
     const number = Number(value)
     if (!Number.isFinite(number)) return ""
     const factor = 10 ** digits
     return String(Math.round(number * factor) / factor)
   }
-  // ETL_DATE is deliberately excluded: the national layer stamps every row of
-  // an authority with the same latest ETL date, so including it would mark the
-  // whole authority changed on every republication. It is stored separately as
-  // provenance (source_etl_date) instead.
+  if (source === CORKCITY_APAS_BOUNDARY_SOURCE) {
+    const payload = [
+      String(attributes.OBJECTID ?? ""),
+      cleanBoundaryText(attributes.PlanningRefNo, 120),
+      String(attributes.recievedDate ?? ""),
+      String(attributes.FileYear ?? ""),
+      cleanBoundaryText(attributes.appStatus, 200),
+      cleanBoundaryText(attributes.appType, 200),
+      cleanBoundaryText(attributes.Decision, 200),
+      String(attributes.decisionDate ?? ""),
+      String(attributes.finalgrantdate ?? ""),
+      round(attributes.siteArea, 4),
+      round(attributes.SHAPE__Area, 2),
+      round(attributes.SHAPE__Length, 2),
+    ].join("|")
+    return createHash("sha256").update(payload).digest("hex")
+  }
+  // Published dates in the national layer are authority-wide stamps and are
+  // deliberately excluded from the change signature.
   const payload = [
     String(attributes.OBJECTID ?? ""),
     cleanBoundaryText(attributes.PlanningAuthority, 120),
@@ -636,6 +678,10 @@ export function arcgisBoundaryAttributeSignature(attributes = {}) {
     cleanBoundaryText(attributes.LinkAppDetails, 500),
   ].join("|")
   return createHash("sha256").update(payload).digest("hex")
+}
+
+export function arcgisBoundaryAttributeSignature(attributes = {}) {
+  return boundaryAttributeSignature(attributes, PLANNING_SITE_BOUNDARY_SOURCE)
 }
 
 export function epochMsToIsoDate(value) {

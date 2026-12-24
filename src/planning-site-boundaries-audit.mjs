@@ -342,7 +342,8 @@ function renderMarkdown(report) {
 async function main() {
   const options = parseArgs(process.argv.slice(2))
   const supabaseUrl = requireEnv(process.env, "NEXT_PUBLIC_SUPABASE_URL")
-  const serviceKey = requireEnv(process.env, "SUPABASE_SERVICE_ROLE_KEY")
+  // Read-only audit: prefer a least-privilege read key when configured.
+  const serviceKey = String(process.env.SUPABASE_PREVIEW_READ_KEY ?? "").trim() || requireEnv(process.env, "SUPABASE_SERVICE_ROLE_KEY")
   const { createClient } = await import("@supabase/supabase-js")
   const supabase = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } })
 

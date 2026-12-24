@@ -1,35 +1,42 @@
-// Resumable, incremental ingestion of the national Planning Application Sites
-// polygon layer into openlist planning_site_boundaries.
+// Resumable, incremental ingestion of official planning application site
+// polygon layers into openlist planning_site_boundaries.
 //
-// Default mode is a read-only preview (no Supabase writes, no worker cursor
-// writes). Production writes require explicit --apply and the boundary
-// migration to be applied. Only aggregate counts are logged; references,
-// application ids, addresses and credentials are never printed.
+// Sources: NPAD "Planning Application Sites" (all 31 authorities) and Cork City
+// Council PlanningPolygonAPAS (CORKCITY). Default mode is a read-only preview
+// (no Supabase writes, no checkpoint writes). Production writes require
+// explicit --apply, a main-branch manual dispatch and the pending boundary
+// migration. Only aggregate counts are logged; references, application ids,
+// addresses and credentials are never printed.
 
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
+  CORKCITY_APAS_BOUNDARY_SOURCE,
   PLANNING_BOUNDARY_AUTHORITY_CODES,
-  PLANNING_SITE_BOUNDARY_LAYER_URL,
   PLANNING_SITE_BOUNDARY_SOURCE,
   createApplicationReferenceIndex,
 } from "./planning-site-boundary.mjs"
 import {
-  fetchBoundaryAttributesForAuthority,
   fetchBoundaryAuthorityFreshness,
+  fetchBoundaryAuthoritySnapshot,
   fetchBoundaryGeometriesByObjectIds,
 } from "./planning-site-boundaries-source.mjs"
 import {
   BOUNDARY_APPLY_BATCH_SIZE,
   BOUNDARY_GEOMETRY_CHUNK_SIZE,
-  BOUNDARY_SYNC_JOB_KEY,
+  BOUNDARY_GEOMETRY_CONCURRENCY,
+  DEFAULT_GEOMETRY_VERIFICATION_MODULO,
   authorityDueForSync,
+  boundaryFreshnessKey,
+  boundarySyncJobKey,
   buildBoundaryRecord,
   chunkArray,
   deduplicateBoundaryRecords,
   diffAuthoritySourceState,
   emptyAuthorityCounters,
   freshnessByAuthority,
+  resolveBoundarySource,
+  selectGeometryVerificationIds,
   summariseCounters,
   toApplyPayloadRow,
   toQuarantinePayloadRecord,
@@ -45,18 +52,19 @@ import {
 const APPLICATION_PAGE_SIZE = 1000
 const STORED_PAGE_SIZE = 1000
 const CHECKPOINT_EVERY_BATCHES = 5
+const FINALIZATION_BATCH_RESERVE = 3
 
 export function normaliseBoundaryCliArgs(argv) {
   const expanded = []
   for (const arg of argv) {
-    const match = /^--(limit|max-batches|batch-size|authority)=(.+)$/.exec(String(arg))
+    const match = /^--(limit|max-batches|batch-size|authority|source|geometry-chunk-size|geometry-concurrency)=(.+)$/.exec(String(arg))
     if (match) expanded.push(`--${match[1]}`, match[2])
     else expanded.push(arg)
   }
   return expanded
 }
 
-function parseArgs(rawArgv) {
+export function parseBoundarySyncArgs(rawArgv) {
   const argv = normaliseBoundaryCliArgs(rawArgv)
   const options = {
     apply: false,
@@ -67,6 +75,9 @@ function parseArgs(rawArgv) {
     maxBatches: 0,
     batchSize: BOUNDARY_APPLY_BATCH_SIZE,
     authorities: [],
+    source: PLANNING_SITE_BOUNDARY_SOURCE,
+    geometryChunkSize: BOUNDARY_GEOMETRY_CHUNK_SIZE,
+    geometryConcurrency: BOUNDARY_GEOMETRY_CONCURRENCY,
   }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -78,14 +89,24 @@ function parseArgs(rawArgv) {
     else if (arg === "--limit") options.limit = Math.max(0, Math.floor(Number(argv[++index]) || 0))
     else if (arg === "--max-batches") options.maxBatches = Math.max(0, Math.floor(Number(argv[++index]) || 0))
     else if (arg === "--batch-size") options.batchSize = Math.min(250, Math.max(1, Math.floor(Number(argv[++index]) || BOUNDARY_APPLY_BATCH_SIZE)))
+    else if (arg === "--geometry-chunk-size") options.geometryChunkSize = Math.min(500, Math.max(1, Math.floor(Number(argv[++index]) || BOUNDARY_GEOMETRY_CHUNK_SIZE)))
+    else if (arg === "--geometry-concurrency") options.geometryConcurrency = Math.min(8, Math.max(1, Math.floor(Number(argv[++index]) || BOUNDARY_GEOMETRY_CONCURRENCY)))
+    else if (arg === "--source") options.source = resolveBoundarySource(argv[++index])
     else if (arg === "--authority") {
       const values = String(argv[++index] ?? "").split(",").map((value) => value.trim().toUpperCase()).filter(Boolean)
-      for (const value of values) {
-        if (!PLANNING_BOUNDARY_AUTHORITY_CODES.includes(value)) throw new Error(`Unknown planning authority code: ${value}`)
-        options.authorities.push(value)
-      }
+      for (const value of values) options.authorities.push(value)
     } else if (arg === "--help" || arg === "-h") options.help = true
     else throw new Error(`Unknown argument: ${arg}`)
+  }
+  if (options.source === CORKCITY_APAS_BOUNDARY_SOURCE) {
+    if (options.authorities.some((code) => code !== "CORKCITY")) {
+      throw new Error("The corkcity source only covers the CORKCITY authority; omit other --authority values.")
+    }
+    options.authorities = ["CORKCITY"]
+  } else {
+    for (const value of options.authorities) {
+      if (!PLANNING_BOUNDARY_AUTHORITY_CODES.includes(value)) throw new Error(`Unknown planning authority code: ${value}`)
+    }
   }
   return options
 }
@@ -97,20 +118,47 @@ function printHelp() {
     "Read-only preview is the default. --apply writes to production Supabase and requires the",
     "pending planning_site_boundaries migration to be applied first.",
     "",
-    "  --apply                 Apply validated rows and update the worker checkpoint",
-    "  --full                  Ignore the ETL freshness shortcut; sweep every selected authority",
-    "  --refetch-geometry      Refetch geometry for all source rows (repair/full rebuild)",
-    "  --restart               Ignore previous checkpoint progress and start a new pass",
-    "  --limit N               Process at most N changed source rows this run (0 = unlimited)",
-    "  --max-batches N         Stop after N apply batches, between authorities (0 = unlimited)",
-    "  --batch-size N          Rows per apply RPC batch (1..250, default 100)",
-    "  --authority CODE[,CODE] Only sync the listed authority codes (forces a full sweep for them)",
+    "  --source npad|corkcity   Source layer (default npad national layer; corkcity = CORKCITY APAS)",
+    "  --apply                  Apply validated rows and update the worker checkpoint",
+    "  --full                   Ignore the freshness shortcut; full attribute sweep for selected authorities",
+    "  --refetch-geometry       Refetch geometry for all source rows (repair/full rebuild)",
+    "  --restart                Ignore previous checkpoint progress and start a new pass",
+    "  --limit N                Process at most N changed source rows this run (0 = unlimited)",
+    "  --max-batches N          Hard limit on write/apply batches across the whole run (0 = unlimited)",
+    "  --batch-size N           Rows per apply RPC batch (1..250, default 100)",
+    "  --geometry-chunk-size N  OBJECTIDs per geometry request (1..500, default 200)",
+    "  --geometry-concurrency N Concurrent geometry requests (1..8, default 4)",
+    "  --authority CODE[,CODE]  Only sync the listed authority codes (forces a full sweep for them)",
   ].join("\n"))
 }
 
-function logError(error) {
-  const message = error instanceof Error ? error.message : String(error)
-  console.error(message.replace(/(?:postgres(?:ql)?:\/\/)[^\s'"`]+/gi, "[redacted-database-url]").slice(0, 500))
+function sanitiseLogText(value) {
+  return String(value).replace(/(?:postgres(?:ql)?:\/\/)[^\s'"`]+/gi, "[redacted-database-url]").replace(/Bearer\s+\S+/gi, "Bearer [redacted]").slice(0, 500)
+}
+
+function ensureApplyError(error, context) {
+  const code = String(error?.code ?? "")
+  const message = String(error?.message ?? error ?? "")
+  if (code === "PGRST202" || code === "42P01" || code === "42883" || /Could not find the function|does not exist/i.test(message)) {
+    return new Error(`${context}: boundary schema/RPC is not available. Apply the pending planning_site_boundaries migration before using --apply.`)
+  }
+  return new Error(`${context}: ${message}`)
+}
+
+async function callBoundaryRpc(supabase, name, params) {
+  const { data, error } = await withBoundedRetry(async () => {
+    const result = await supabase.rpc(name, params)
+    if (result.error) throw result.error
+    return result
+  }, { attempts: 4, baseDelayMs: 500, maxDelayMs: 4000 }).catch((error) => {
+    throw ensureApplyError(error, `RPC ${name}`)
+  })
+  return data
+}
+
+function remainingBatchBudget(options, counters) {
+  if (!(options.maxBatches > 0)) return Infinity
+  return Math.max(0, options.maxBatches - counters.batches)
 }
 
 async function fetchApplicationsForAuthority(supabase, authorityCode) {
@@ -136,7 +184,7 @@ async function fetchApplicationsForAuthority(supabase, authorityCode) {
   return rows
 }
 
-async function fetchStoredBoundaryRows(supabase, authorityCode) {
+async function fetchStoredBoundaryRows(supabase, source, authorityCode, { allowMissingTable = false } = {}) {
   const rows = []
   let cursor = null
   for (let page = 0; page < 500; page += 1) {
@@ -144,8 +192,8 @@ async function fetchStoredBoundaryRows(supabase, authorityCode) {
       const data = await withBoundedRetry(async () => {
         let query = supabase
           .from("planning_site_boundaries")
-          .select("source_object_id,source_signature,geometry_hash,is_active,match_status,matched_application_id,match_method,application_number")
-          .eq("source", PLANNING_SITE_BOUNDARY_SOURCE)
+          .select("source_object_id,source_signature,geometry_hash,is_active,match_status,matched_application_id,match_method,application_number,source")
+          .eq("source", source)
           .eq("authority_code", authorityCode)
           .order("source_object_id", { ascending: true })
           .limit(STORED_PAGE_SIZE)
@@ -160,7 +208,8 @@ async function fetchStoredBoundaryRows(supabase, authorityCode) {
     } catch (error) {
       const code = String(error?.code ?? "")
       if (code === "42P01" || code === "PGRST205" || /Could not find the table.*planning_site_boundaries/i.test(String(error?.message ?? ""))) {
-        return { rows: [], tableAvailable: false }
+        if (allowMissingTable) return { rows: [], tableAvailable: false }
+        throw new Error("Boundary tables are not available. Apply the pending planning_site_boundaries migration before using --apply.")
       }
       throw error
     }
@@ -168,56 +217,26 @@ async function fetchStoredBoundaryRows(supabase, authorityCode) {
   return { rows, tableAvailable: true }
 }
 
-function ensureApplyError(error, context) {
-  const code = String(error?.code ?? "")
-  const message = String(error?.message ?? error ?? "")
-  if (code === "PGRST202" || code === "42P01" || code === "42883" || /Could not find the function|does not exist/i.test(message)) {
-    return new Error(`${context}: boundary schema/RPC is not available. Apply the pending planning_site_boundaries migration before using --apply.`)
-  }
-  return new Error(`${context}: ${message}`)
-}
-
-async function callBoundaryRpc(supabase, name, params, counters) {
-  const { data, error } = await withBoundedRetry(async () => {
-    const result = await supabase.rpc(name, params)
-    if (result.error) throw result.error
-    return result
-  }, {
-    attempts: 4,
-    baseDelayMs: 500,
-    maxDelayMs: 4000,
-  }).catch((error) => {
-    // withBoundedRetry rethrows; translate schema availability errors once.
-    throw ensureApplyError(error, `RPC ${name}`)
-  })
-  return data
-}
-
-async function applyBoundaryBatches({
-  supabase,
-  rows,
-  quarantines,
-  options,
-  counters,
-  onProgress = null,
-}) {
+async function applyBoundaryBatches({ supabase, rows, quarantines, options, counters, onProgress = null }) {
   const rowPayloads = rows.map(toApplyPayloadRow)
   const quarantinePayloads = quarantines.map(toQuarantinePayloadRecord)
   const total = Math.max(rowPayloads.length, quarantinePayloads.length)
   let batchIndex = 0
+  const rejectedBefore = counters.rejectedByDatabase
   for (let offset = 0; offset < total; offset += options.batchSize) {
+    if (remainingBatchBudget(options, counters) <= 0) {
+      return { budgetExhausted: true, batchesApplied: batchIndex, rejectedCount: counters.rejectedByDatabase - rejectedBefore }
+    }
     const rowChunk = rowPayloads.slice(offset, offset + options.batchSize)
     const quarantineChunk = quarantinePayloads.slice(offset, offset + options.batchSize)
     if (options.apply) {
-      const result = await callBoundaryRpc(supabase, "openlist_planning_site_boundaries_apply", {
-        p_rows: rowChunk,
-        p_quarantine: quarantineChunk,
-      }, counters)
+      const result = await callBoundaryRpc(supabase, "openlist_planning_site_boundaries_apply", { p_rows: rowChunk, p_quarantine: quarantineChunk })
       counters.appliedInserted += Number(result?.inserted) || 0
       counters.appliedUpdated += Number(result?.updated) || 0
       counters.appliedUnchanged += Number(result?.unchanged) || 0
       counters.rejectedByDatabase += Number(result?.rejected) || 0
       counters.quarantinedRows += Number(result?.quarantined) || 0
+      counters.deactivatedByQuarantineRows += Number(result?.deactivated) || 0
     } else {
       counters.quarantinedRows += quarantineChunk.length
     }
@@ -225,288 +244,396 @@ async function applyBoundaryBatches({
     batchIndex += 1
     if (onProgress) await onProgress({ batchIndex, totalBatches: Math.ceil(total / options.batchSize) })
   }
+  return { budgetExhausted: false, batchesApplied: batchIndex, rejectedCount: counters.rejectedByDatabase - rejectedBefore }
 }
 
-async function main() {
-  const options = parseArgs(process.argv.slice(2))
-  if (options.help) {
-    printHelp()
-    return
+function boundarySupabaseCredential(env, options) {
+  const service = String(env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()
+  const readKey = String(env.SUPABASE_PREVIEW_READ_KEY ?? env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "").trim()
+  if (options.apply) {
+    if (!service) throw new Error("Missing SUPABASE_SERVICE_ROLE_KEY for --apply")
+    return { key: service, readOnlyKey: false }
   }
-  const supabaseUrl = String(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim()
-  const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()
-  const workerUrl = String(process.env.WORKER_DATABASE_URL ?? "").trim()
-  if (!supabaseUrl || !serviceKey) throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY")
-  if (options.apply && !workerUrl) throw new Error("Missing WORKER_DATABASE_URL for --apply checkpointing")
-  if (options.limit > 0 && options.authorities.length === 0 && options.full) {
-    console.log("Bounded full sweep requested; only the first authority codes will be touched until the limit is reached.")
-  }
+  if (readKey) return { key: readKey, readOnlyKey: true }
+  if (!service) throw new Error("Missing read credential (SUPABASE_PREVIEW_READ_KEY / SUPABASE_SERVICE_ROLE_KEY)")
+  return { key: service, readOnlyKey: false }
+}
 
-  const supabase = await createProductionSupabase({ supabaseUrl, serviceKey })
-  const workerClient = workerUrl ? await createWorkerClient(workerUrl) : null
-  let workerConnected = false
-  if (workerClient) {
+/**
+ * Runs one resumable sync pass. Exported with injectable dependencies so the
+ * failure scenarios (incomplete snapshots, database rejections, hard batch
+ * budget, missing geometry) can be regression-tested end to end offline.
+ */
+export async function runBoundarySync({
+  options,
+  env = process.env,
+  supabase = null,
+  workerClient = null,
+  fetchImpl = fetch,
+  sleepImpl = undefined,
+  now = new Date(),
+  log = console.log,
+  logWarn = console.warn,
+} = {}) {
+  const source = options.source ?? PLANNING_SITE_BOUNDARY_SOURCE
+  const supabaseUrl = String(env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim()
+  const workerUrl = String(env.WORKER_DATABASE_URL ?? "").trim()
+  if (options.apply && !workerUrl && !workerClient) throw new Error("Missing WORKER_DATABASE_URL for --apply checkpointing")
+  if (!supabase) {
+    if (!supabaseUrl) throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL")
+    const credential = boundarySupabaseCredential(env, options)
+    supabase = await createProductionSupabase({ supabaseUrl, serviceKey: credential.key })
+    options = { ...options, readOnlyKey: credential.readOnlyKey }
+  }
+  let ownedWorkerClient = null
+  if (!workerClient && workerUrl) {
+    workerClient = await createWorkerClient(workerUrl)
     await withBoundedRetry(() => workerClient.connect())
-    workerConnected = true
+    ownedWorkerClient = workerClient
   }
-
+  const jobKey = boundarySyncJobKey(source)
   const counters = emptyAuthorityCounters()
-  counters.rematchedRows = 0
-  counters.authoritiesCompleted = 0
-  let cursor = { version: 1, status: "in_progress", authorities: {} }
+  let cursor = { version: 2, source, status: "in_progress", authorities: {} }
+  const nowIso = now.toISOString()
+  let incompleteRun = false
+
   try {
     if (workerClient) {
-      const loaded = await loadWorkerCursor(workerClient, BOUNDARY_SYNC_JOB_KEY)
+      const loaded = await loadWorkerCursor(workerClient, jobKey).catch(() => null)
       if (loaded && typeof loaded === "object" && loaded.authorities && typeof loaded.authorities === "object") cursor = loaded
     }
-    if (options.restart) cursor = { version: 1, status: "in_progress", authorities: {} }
-    const now = new Date()
-    const nowIso = now.toISOString()
+    if (options.restart) cursor = { version: 2, source, status: "in_progress", authorities: {} }
+    cursor.source = source
     cursor.status = "in_progress"
     cursor.startedAt = cursor.startedAt ?? nowIso
     cursor.updatedAt = nowIso
     cursor.authorities = cursor.authorities ?? {}
 
-    const saveCursor = async (extra = {}) => {
+    const saveCursor = async () => {
       cursor.updatedAt = new Date().toISOString()
       if (options.apply && workerClient) {
-        await saveWorkerCursor(workerClient, BOUNDARY_SYNC_JOB_KEY, {
+        await saveWorkerCursor(workerClient, jobKey, {
           cursor,
           status: cursor.status,
-          startedAt: nowIso,
+          startedAt: cursor.startedAt,
           completedAt: cursor.status === "completed" ? cursor.updatedAt : null,
         })
       }
-      void extra
+    }
+    const markIncomplete = async (code, state, freshness, reason, issues = []) => {
+      const existing = state ?? { sourceName: freshness?.sourceName ?? null }
+      cursor.authorities[code] = {
+        ...existing,
+        sourceName: existing.sourceName ?? freshness?.sourceName ?? null,
+        incomplete: true,
+        incompleteReason: reason,
+        incompleteIssues: issues.slice(0, 5).map((issue) => `${issue.code}: ${issue.detail}`.slice(0, 300)),
+        incompleteAt: new Date().toISOString(),
+      }
+      incompleteRun = true
+      await saveCursor()
     }
 
-    console.log(`Planning site boundary sync: mode=${options.apply ? "apply" : "preview"} source=${PLANNING_SITE_BOUNDARY_SOURCE}`)
-    const freshnessRows = await fetchBoundaryAuthorityFreshness()
+    log(`Planning site boundary sync: source=${source} mode=${options.apply ? "apply" : "preview"}${options.readOnlyKey ? " credential=read-only" : ""}`)
+    const freshnessRows = await fetchBoundaryAuthorityFreshness({ source, fetchImpl, sleepImpl })
     const { byAuthority } = freshnessByAuthority(freshnessRows)
-
-    const selectedCodes = options.authorities.length
-      ? [...new Set(options.authorities)]
-      : [...PLANNING_BOUNDARY_AUTHORITY_CODES]
+    const selectedCodes = source === CORKCITY_APAS_BOUNDARY_SOURCE
+      ? ["CORKCITY"]
+      : (options.authorities.length ? [...new Set(options.authorities)] : [...PLANNING_BOUNDARY_AUTHORITY_CODES])
     const explicitAuthority = options.authorities.length > 0
     const limit = options.limit > 0 ? options.limit : Infinity
     let processedChangedThisRun = 0
     let stoppedByLimit = false
     let stoppedByBatchBudget = false
-    let authoritiesWithChanges = 0
 
     for (const code of selectedCodes) {
       if (processedChangedThisRun >= limit) { stoppedByLimit = true; break }
-      if (options.maxBatches > 0 && counters.batches >= options.maxBatches) { stoppedByBatchBudget = true; break }
+      if (remainingBatchBudget(options, counters) <= 0) { stoppedByBatchBudget = true; break }
       const freshness = byAuthority.get(code) ?? null
       const state = cursor.authorities[code] ?? null
-      const plan = authorityDueForSync({
-        cursorAuthority: state,
-        freshness,
-        forceFull: options.full || explicitAuthority,
-        now,
-      })
+      const plan = authorityDueForSync({ cursorAuthority: state, freshness, forceFull: options.full || explicitAuthority, now })
       if (!plan.due) {
         counters.skippedAuthorities += 1
         continue
       }
-      if (!freshness || !freshness.sourceName) {
-        console.log(`[${code}] no source rows found in national polygon layer; skipping`)
+      if (!freshness) {
+        logWarn(`[${code}] no freshness rows found for source ${source}; skipping`)
         counters.skippedAuthorities += 1
         continue
       }
       counters.authorities += 1
-      const sourceName = state?.sourceName ?? freshness.sourceName
-      const attributeSweep = await fetchBoundaryAttributesForAuthority(sourceName, {
-        concurrency: 3,
-        onPage: ({ pagesDone, pagesTotal }) => {
-          if (pagesTotal > 12 && (pagesDone === pagesTotal || pagesDone % 10 === 0)) {
-            console.log(`[${code}] source attribute pages ${pagesDone}/${pagesTotal}`)
-          }
-        },
-      })
 
-      const stored = await fetchStoredBoundaryRows(supabase, code)
-      if (!stored.tableAvailable) {
-        if (options.apply) throw new Error("Boundary tables are not available. Apply the pending planning_site_boundaries migration before using --apply.")
-        console.log(`[${code}] preview: planning_site_boundaries table not present; treating stored state as empty`)
+      // 1. Complete attribute snapshot. Any completeness/consistency issue
+      // stops this authority without deactivation or checkpoint advancement.
+      let snapshot
+      try {
+        snapshot = await fetchBoundaryAuthoritySnapshot({
+          source,
+          authorityCode: code,
+          sourceName: freshness.sourceName,
+          concurrency: 3,
+          fetchImpl,
+          sleepImpl,
+          onPage: ({ pagesDone, pagesTotal }) => {
+            if (pagesTotal > 12 && (pagesDone === pagesTotal || pagesDone % 10 === 0)) log(`[${code}] source attribute pages ${pagesDone}/${pagesTotal}`)
+          },
+        })
+      } catch (error) {
+        counters.incompleteAuthorities += 1
+        counters.incompleteSnapshots += 1
+        logWarn(`[${code}] snapshot failed (${sanitiseLogText(error?.message ?? error).slice(0, 160)}); no changes applied and no rows deactivated`)
+        await markIncomplete(code, state, freshness, "snapshot_error", [{ code: "snapshot_error", detail: sanitiseLogText(error?.message ?? error) }])
+        continue
       }
-      const storedRows = stored.rows
+      if (!snapshot.complete) {
+        counters.incompleteAuthorities += 1
+        counters.incompleteSnapshots += 1
+        logWarn(`[${code}] incomplete source snapshot (${snapshot.issues.map((issue) => issue.code).join(",") || "unknown"}); no changes applied and no rows deactivated`)
+        await markIncomplete(code, state, freshness, "snapshot_incomplete", snapshot.issues)
+        continue
+      }
+
+      // 2. Read-only application index and stored state.
       const applications = await fetchApplicationsForAuthority(supabase, code)
       const applicationIndex = createApplicationReferenceIndex(applications)
-      const diff = diffAuthoritySourceState({
-        attributeRows: attributeSweep.rows,
-        storedRows,
-        forceObjectIds: options.refetchGeometry ? attributeSweep.rows.map((row) => Number(row.OBJECTID)) : [],
-      })
+      let storedRows = []
+      if (options.readOnlyKey) {
+        log(`[${code}] preview with read-only credential: stored boundary state is not readable; reporting all source rows as new`)
+      } else {
+        const stored = await fetchStoredBoundaryRows(supabase, source, code, { allowMissingTable: !options.apply })
+        if (!stored.tableAvailable) log(`[${code}] preview: planning_site_boundaries table not present; treating stored state as empty`)
+        storedRows = stored.rows
+      }
+
+      // 3. Diff against stored signatures; on full sweeps also verify a
+      // deterministic rotating geometry slice to catch geometry-only edits.
+      const fullSweep = plan.fullSweep || !state
+      const verificationGeneration = Number.isInteger(state?.geometryVerificationGeneration) ? state.geometryVerificationGeneration : 0
+      const verificationIds = fullSweep && !options.refetchGeometry
+        ? selectGeometryVerificationIds({ attributeRows: snapshot.rows, source, authorityCode: code, generation: verificationGeneration, sampleModulo: DEFAULT_GEOMETRY_VERIFICATION_MODULO })
+        : []
+      const forceObjectIds = options.refetchGeometry ? snapshot.rows.map((row) => Number(row.OBJECTID)) : verificationIds
+      const diff = diffAuthoritySourceState({ attributeRows: snapshot.rows, storedRows, forceObjectIds, source, snapshotComplete: true })
+      const verificationSet = new Set(verificationIds.map(Number))
+
       counters.sourceRows += diff.sourceRowCount
       counters.unchangedRows += diff.unchangedCount
       counters.newRows += diff.newIds.length
       counters.changedRows += diff.changedAttributeIds.length
       counters.reactivatedRows += diff.reactivatedIds.length
-      counters.removedRows += diff.removedActiveIds.length
+      counters.removedRows += options.apply ? diff.removedActiveIds.length : 0
 
       const sortedChangedIds = [...diff.changedIds].sort((left, right) => left - right)
-      const remaining = limit - processedChangedThisRun
-      const targetIds = Number.isFinite(remaining) ? sortedChangedIds.slice(0, Math.max(0, remaining)) : sortedChangedIds
-      const partial = targetIds.length < sortedChangedIds.length
-      const batchesNeeded = Math.ceil(targetIds.length / options.batchSize)
-      const batchBudgetRemaining = options.maxBatches > 0 ? options.maxBatches - counters.batches : Infinity
-      const boundedByBatchBudget = options.maxBatches > 0 && batchesNeeded > batchBudgetRemaining
-      if (boundedByBatchBudget && batchBudgetRemaining <= 0) {
-        stoppedByBatchBudget = true
-        break
+      const remainingLimit = limit - processedChangedThisRun
+      let targetIds = Number.isFinite(remainingLimit) ? sortedChangedIds.slice(0, Math.max(0, remainingLimit)) : sortedChangedIds
+      const partialByLimit = targetIds.length < sortedChangedIds.length
+
+      // 4. Hard batch budget. Reserve space for finalization writes in apply
+      // mode; never start more apply batches than the remaining budget allows.
+      const budgetBefore = remainingBatchBudget(options, counters)
+      const reserve = options.apply ? FINALIZATION_BATCH_RESERVE : 0
+      const processingBatchBudget = Math.max(0, budgetBefore - reserve)
+      const maxRowsByBudget = Number.isFinite(processingBatchBudget) ? processingBatchBudget * options.batchSize : Infinity
+      const truncatedByBudget = targetIds.length > maxRowsByBudget
+      if (truncatedByBudget) targetIds = targetIds.slice(0, Math.max(0, maxRowsByBudget))
+      const partial = partialByLimit || truncatedByBudget
+      if (partialByLimit) stoppedByLimit = true
+      if (truncatedByBudget) stoppedByBatchBudget = true
+      if (targetIds.length === 0 && partial) {
+        incompleteRun = true
+        await markIncomplete(code, state, freshness, truncatedByBudget ? "batch_budget" : "limit", [])
+        if (stoppedByBatchBudget) break
+        continue
       }
 
-      if (targetIds.length > 0 || (!partial && diff.removedActiveIds.length > 0)) {
-        authoritiesWithChanges += 1
-        let features = []
-        if (targetIds.length > 0) {
-          features = await fetchBoundaryGeometriesByObjectIds(targetIds, {
-            chunkSize: BOUNDARY_GEOMETRY_CHUNK_SIZE,
-            onChunk: ({ fetched, requested }) => {
-              if (requested > 100 && fetched % 250 === 0) console.log(`[${code}] geometry fetched ${fetched}/${requested}`)
-            },
-          })
-        }
-        processedChangedThisRun += targetIds.length
-        counters.geometryFetched += features.length
-        const fetchedById = new Map()
-        for (const feature of features) {
-          const objectId = Number(feature?.properties?.OBJECTID ?? feature?.id)
-          if (Number.isInteger(objectId)) fetchedById.set(objectId, feature)
-        }
-        const records = []
-        for (const objectId of targetIds) {
-          const feature = fetchedById.get(objectId)
-          if (!feature) continue
-          const built = buildBoundaryRecord({
-            attributes: { ...feature.properties, OBJECTID: objectId },
-            geometry: feature.geometry,
-            applicationIndex,
-          })
-          if (built.row) counters.validRows += 1
-          else if (built.quarantine?.reason_code === "invalid_geometry" || (built.issueCodes && built.issueCodes.length > 0)) counters.invalidGeometryRows += 1
-          if (built.match?.status === "matched") counters.matchedRows += 1
-          else if (built.match?.status === "ambiguous") counters.ambiguousRows += 1
-          else if (built.row) counters.unmatchedRows += 1
-          records.push(built)
-        }
-        const deduped = deduplicateBoundaryRecords(records)
-        counters.duplicateGeometryRows += deduped.duplicates.length
-        const rows = deduped.records.flatMap((record) => (record.row ? [record.row] : []))
-        const quarantines = [...deduped.records, ...deduped.duplicates].flatMap((record) => (record.quarantine ? [record.quarantine] : []))
-        const missingGeometryCount = targetIds.length - fetchedById.size
-        await applyBoundaryBatches({
-          supabase,
-          rows,
-          quarantines,
-          options,
-          counters,
-          onProgress: async ({ batchIndex }) => {
-            if (options.apply && batchIndex % CHECKPOINT_EVERY_BATCHES === 0) {
-              cursor.partial = { authorityCode: code, batchesDone: counters.batches, updatedAt: new Date().toISOString() }
-              await saveCursor()
-            }
+      let features = []
+      if (targetIds.length > 0) {
+        features = await fetchBoundaryGeometriesByObjectIds(targetIds, {
+          source,
+          chunkSize: options.geometryChunkSize,
+          concurrency: options.geometryConcurrency,
+          fetchImpl,
+          sleepImpl,
+          onChunk: ({ fetched, requested, requestsDone, requestsTotal }) => {
+            if (requested > 250 && fetched > 0 && fetched % 1000 === 0) log(`[${code}] geometry fetched ${fetched}/${requested}`)
+            if (requestsTotal > 25 && requestsDone === requestsTotal) log(`[${code}] geometry requests ${requestsDone}/${requestsTotal}`)
           },
         })
+        processedChangedThisRun += targetIds.length
+        counters.geometryFetched += features.length
+        counters.geometryRequests += features.stats?.requestCount ?? 0
+      }
 
-        const completeForAuthority = !partial && !boundedByBatchBudget && missingGeometryCount === 0
-        if (options.apply && completeForAuthority && !partial) {
-          if (diff.removedActiveIds.length > 0) {
-            for (const chunk of chunkArray(diff.removedActiveIds, 2500)) {
-              await callBoundaryRpc(supabase, "openlist_planning_site_boundaries_set_active", {
-                p_source: PLANNING_SITE_BOUNDARY_SOURCE,
-                p_object_ids: chunk,
-                p_is_active: false,
-              }, counters)
-            }
+      const fetchedById = new Map()
+      for (const feature of features) {
+        const objectId = Number(feature?.properties?.OBJECTID ?? feature?.id)
+        if (Number.isInteger(objectId)) fetchedById.set(objectId, feature)
+      }
+      const records = []
+      for (const objectId of targetIds) {
+        const feature = fetchedById.get(objectId)
+        if (!feature) continue
+        if (verificationSet.has(objectId)) counters.geometryVerificationFetched += 1
+        const built = buildBoundaryRecord({
+          attributes: { ...feature.properties, OBJECTID: objectId },
+          geometry: feature.geometry,
+          applicationIndex,
+          source,
+          fixedAuthorityCode: code,
+        })
+        if (built.row) counters.validRows += 1
+        else if (built.quarantine && built.quarantine.reason_code !== "missing_geometry") counters.invalidGeometryRows += 1
+        if (built.match?.status === "matched") counters.matchedRows += 1
+        else if (built.match?.status === "ambiguous") counters.ambiguousRows += 1
+        else if (built.row) counters.unmatchedRows += 1
+        records.push(built)
+      }
+      const deduped = deduplicateBoundaryRecords(records)
+      counters.duplicateGeometryRows += deduped.duplicates.length
+      const rows = deduped.records.flatMap((record) => (record.row ? [record.row] : []))
+      const quarantines = [...deduped.records, ...deduped.duplicates].flatMap((record) => (record.quarantine ? [record.quarantine] : []))
+      const missingGeometryCount = targetIds.length - fetchedById.size
+
+      const applyOutcome = await applyBoundaryBatches({
+        supabase,
+        rows,
+        quarantines,
+        options,
+        counters,
+        onProgress: async ({ batchIndex }) => {
+          if (options.apply && batchIndex % CHECKPOINT_EVERY_BATCHES === 0) {
+            cursor.partial = { authorityCode: code, batchesDone: counters.batches, updatedAt: new Date().toISOString() }
+            await saveCursor()
           }
-          const rematched = await callBoundaryRpc(supabase, "openlist_planning_site_boundaries_rematch", {
-            p_authority_code: code,
-          }, counters)
-          counters.rematchedRows += Number(rematched) || 0
-          await callBoundaryRpc(supabase, "openlist_planning_site_boundary_authority_refresh", {
-            p_authority_code: code,
-            p_source: PLANNING_SITE_BOUNDARY_SOURCE,
-            p_source_etl_date: freshness.maxEtl,
-            p_source_feature_count: attributeSweep.rows.length,
-            p_source_max_received_date: freshness.maxReceived,
-            p_full_sweep: plan.fullSweep || options.full || explicitAuthority || !state,
-            p_source_changed: true,
-          }, counters)
-          cursor.authorities[code] = {
-            sourceName,
-            etlDate: freshness.maxEtl,
-            featureCount: attributeSweep.rows.length,
-            lastFullSweepAt: (!state || plan.fullSweep || options.full || explicitAuthority) ? new Date().toISOString() : state.lastFullSweepAt ?? null,
-            lastIncrementalAt: new Date().toISOString(),
-            incomplete: false,
-          }
-          delete cursor.partial
-          counters.authoritiesCompleted += 1
-          await saveCursor()
-        } else if (options.apply && (!completeForAuthority || partial)) {
-          if (state) cursor.authorities[code] = { ...state, incomplete: true }
-          else cursor.authorities[code] = { sourceName, incomplete: true, etlDate: null, featureCount: 0, lastFullSweepAt: null, lastIncrementalAt: null }
-          await saveCursor()
+        },
+      })
+      if (applyOutcome.budgetExhausted) {
+        stoppedByBatchBudget = true
+        incompleteRun = true
+      }
+
+      // 5. A checkpoint may only advance when the whole authority is safely
+      // complete: full snapshot, all changed geometry present, no database
+      // rejections and finalization writes all succeeded within budget.
+      let incompleteReason = null
+      let incompleteIssues = []
+      if (partialByLimit) incompleteReason = "limit"
+      else if (truncatedByBudget || applyOutcome.budgetExhausted) incompleteReason = "batch_budget"
+      else if (missingGeometryCount > 0) {
+        incompleteReason = "missing_geometry"
+        incompleteIssues = [{ code: "missing_geometry", detail: `${missingGeometryCount} requested source rows were not returned` }]
+      } else if (applyOutcome.rejectedCount > 0) {
+        incompleteReason = "database_rejected"
+        incompleteIssues = [{ code: "database_rejected", detail: `${applyOutcome.rejectedCount} rows rejected by database validation; see quarantine` }]
+      }
+
+      let finalizationIncomplete = false
+      if (options.apply && !incompleteReason) {
+        const consumeFinalizationBatch = async () => {
+          if (remainingBatchBudget(options, counters) <= 0) return false
+          counters.batches += 1
+          return true
         }
-        console.log(`[${code}] rows=${attributeSweep.rows.length} changed=${sortedChangedIds.length} fetched=${features.length} target=${targetIds.length} complete=${completeForAuthority}${partial ? " partial" : ""}`)
-        if (boundedByBatchBudget) { stoppedByBatchBudget = true; break }
-      } else if (options.apply && !partial) {
-        // No row changes: still refresh unmatched links and authority status.
         if (diff.removedActiveIds.length > 0) {
           for (const chunk of chunkArray(diff.removedActiveIds, 2500)) {
+            if (!(await consumeFinalizationBatch())) { finalizationIncomplete = true; break }
             await callBoundaryRpc(supabase, "openlist_planning_site_boundaries_set_active", {
-              p_source: PLANNING_SITE_BOUNDARY_SOURCE, p_object_ids: chunk, p_is_active: false,
-            }, counters)
+              p_source: source, p_object_ids: chunk, p_is_active: false,
+            })
+          }
+          if (finalizationIncomplete) incompleteReason = "batch_budget"
+        }
+        if (!incompleteReason) {
+          if (!(await consumeFinalizationBatch())) {
+            finalizationIncomplete = true
+            incompleteReason = "batch_budget"
+          } else {
+            const rematched = await callBoundaryRpc(supabase, "openlist_planning_site_boundaries_rematch", { p_authority_code: code })
+            counters.rematchedRows += Number(rematched) || 0
           }
         }
-        const rematched = await callBoundaryRpc(supabase, "openlist_planning_site_boundaries_rematch", { p_authority_code: code }, counters)
-        counters.rematchedRows += Number(rematched) || 0
-        await callBoundaryRpc(supabase, "openlist_planning_site_boundary_authority_refresh", {
-          p_authority_code: code,
-          p_source: PLANNING_SITE_BOUNDARY_SOURCE,
-          p_source_etl_date: freshness.maxEtl,
-          p_source_feature_count: attributeSweep.rows.length,
-          p_source_max_received_date: freshness.maxReceived,
-          p_full_sweep: plan.fullSweep || options.full || explicitAuthority || !state,
-          p_source_changed: true,
-        }, counters)
+        if (!incompleteReason) {
+          if (!(await consumeFinalizationBatch())) {
+            finalizationIncomplete = true
+            incompleteReason = "batch_budget"
+          } else {
+            await callBoundaryRpc(supabase, "openlist_planning_site_boundary_authority_refresh", {
+              p_authority_code: code,
+              p_source: source,
+              p_source_etl_date: freshness.maxEtl ?? null,
+              p_source_feature_count: snapshot.expectedCount,
+              p_source_max_received_date: freshness.maxReceived ?? null,
+              p_full_sweep: fullSweep,
+              p_source_changed: true,
+            })
+          }
+        }
+      }
+
+      if (options.apply && incompleteReason) {
+        counters.incompleteAuthorities += 1
+        logWarn(`[${code}] incomplete: ${incompleteReason}; checkpoint not advanced${finalizationIncomplete ? " (finalization budget exhausted)" : ""}`)
+        await markIncomplete(code, state, freshness, incompleteReason, incompleteIssues)
+      } else if (options.apply) {
         cursor.authorities[code] = {
-          sourceName,
-          etlDate: freshness.maxEtl,
-          featureCount: attributeSweep.rows.length,
-          lastFullSweepAt: (!state || plan.fullSweep || options.full || explicitAuthority) ? new Date().toISOString() : state.lastFullSweepAt ?? null,
+          sourceName: freshness.sourceName,
+          source,
+          etlDate: freshness.maxEtl ?? null,
+          freshnessKey: boundaryFreshnessKey(freshness),
+          featureCount: snapshot.expectedCount,
+          lastFullSweepAt: fullSweep ? new Date().toISOString() : state?.lastFullSweepAt ?? null,
           lastIncrementalAt: new Date().toISOString(),
+          geometryVerificationGeneration: fullSweep ? (verificationGeneration + 1) % DEFAULT_GEOMETRY_VERIFICATION_MODULO : verificationGeneration,
+          lastGeometryVerificationAt: fullSweep ? new Date().toISOString() : state?.lastGeometryVerificationAt ?? null,
           incomplete: false,
         }
+        delete cursor.partial
         counters.authoritiesCompleted += 1
         await saveCursor()
-        console.log(`[${code}] rows=${attributeSweep.rows.length} changed=0 removed=${diff.removedActiveIds.length} refreshed`)
-      } else {
-        console.log(`[${code}] rows=${attributeSweep.rows.length} changed=0 unchanged=${diff.unchangedCount} removed=${diff.removedActiveIds.length}`)
+      } else if (incompleteReason) {
+        counters.incompleteAuthorities += 1
+        incompleteRun = true
       }
+
+      log(`[${code}] rows=${snapshot.expectedCount} changed=${sortedChangedIds.length} fetched=${features.length} target=${targetIds.length} geometryRequests=${features.stats?.requestCount ?? 0} verifySample=${verificationIds.length} complete=${!incompleteReason}${partial ? " partial" : ""}${incompleteReason ? ` reason=${incompleteReason}` : ""}`)
+      if (stoppedByBatchBudget || (partialByLimit && processedChangedThisRun >= limit)) break
     }
 
-    cursor.status = stoppedByLimit || stoppedByBatchBudget ? "in_progress" : "completed"
+    if (stoppedByLimit || stoppedByBatchBudget) incompleteRun = true
+    cursor.status = incompleteRun ? "in_progress" : "completed"
     if (cursor.status === "completed") {
       delete cursor.partial
       cursor.completedAt = new Date().toISOString()
+    } else {
+      cursor.partial = { ...(cursor.partial ?? {}), stoppedReason: stoppedByBatchBudget ? "batch_budget" : stoppedByLimit ? "limit" : "incomplete_authority", updatedAt: new Date().toISOString() }
     }
     cursor.lastCounters = summariseCounters(counters)
-    if (options.apply) await saveCursor()
-
-    console.log(`Planning site boundary sync finished: status=${cursor.status} authoritiesWithChanges=${authoritiesWithChanges}`)
-    console.log(JSON.stringify({ mode: options.apply ? "apply" : "preview", status: cursor.status, counters: summariseCounters(counters) }))
+    await saveCursor()
+    log(`Planning site boundary sync finished: status=${cursor.status}`)
+    log(JSON.stringify({ mode: options.apply ? "apply" : "preview", source, status: cursor.status, counters: summariseCounters(counters) }))
+    return { status: cursor.status, counters: summariseCounters(counters), cursor }
   } finally {
-    if (workerClient && workerConnected) await workerClient.end().catch(() => {})
+    if (ownedWorkerClient) await ownedWorkerClient.end().catch(() => {})
   }
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const options = parseBoundarySyncArgs(argv)
+  if (options.help) {
+    printHelp()
+    return 0
+  }
+  if (options.limit > 0 && options.authorities.length === 0 && options.full) {
+    console.log("Bounded full sweep requested; only the first authority codes will be touched until the limit is reached.")
+  }
+  await runBoundarySync({ options })
+  return 0
 }
 
 const isMain = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 if (isMain) {
   main().catch((error) => {
-    logError(error)
+    console.error(sanitiseLogText(error instanceof Error ? error.message : String(error)))
     process.exit(1)
   })
 }

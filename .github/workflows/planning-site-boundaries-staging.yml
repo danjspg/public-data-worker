@@ -1,0 +1,139 @@
+name: "[PUBLIC] Planning site boundary staging ingestion"
+
+# Representative staging ingestion using existing worker infrastructure:
+# ArcGIS public source -> deterministic processing -> isolated staging tables
+# in the worker Postgres database (boundary_staging_*). Production Supabase is
+# read-only (application references for matching) and receives no writes.
+# Aggregate metrics only are published.
+on:
+  push:
+    branches: [feat/planning-site-boundaries]
+    paths:
+      - "src/planning-site-boundaries-staging.mjs"
+      - "src/planning-site-boundaries-sync.mjs"
+      - "src/planning-site-boundaries-lib.mjs"
+      - "src/planning-site-boundaries-source.mjs"
+      - "src/planning-site-boundary.mjs"
+      - ".github/workflows/planning-site-boundaries-staging.yml"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which staging ingestions to run"
+        type: choice
+        options: [all, npad, corkcity]
+        default: all
+      authority:
+        description: "NPAD authority codes (comma-separated)"
+        required: false
+        default: "LEITRIM,CARLOW,KILDARE"
+      limit:
+        description: "Max source rows per job (0 = all rows in selected authorities)"
+        required: false
+        default: "0"
+      chunk_size:
+        description: "OBJECTIDs per geometry request (1..500)"
+        required: false
+        default: "200"
+      concurrency:
+        description: "Concurrent geometry requests (1..8)"
+        required: false
+        default: "4"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: planning-site-boundaries-staging
+  cancel-in-progress: false
+
+jobs:
+  staging-npad:
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'npad'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Staging ingestion (NPAD representative authorities)
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          STAGING_AUTHORITY: ${{ github.event_name == 'workflow_dispatch' && inputs.authority || 'LEITRIM,CARLOW,KILDARE' }}
+          STAGING_LIMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.limit || '0' }}
+          STAGING_CHUNK_SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.chunk_size || '200' }}
+          STAGING_CONCURRENCY: ${{ github.event_name == 'workflow_dispatch' && inputs.concurrency || '4' }}
+        run: |
+          set -euo pipefail
+          node src/planning-site-boundaries-staging.mjs \
+            --source npad --authority "$STAGING_AUTHORITY" --limit "$STAGING_LIMIT" \
+            --chunk-size "$STAGING_CHUNK_SIZE" --concurrency "$STAGING_CONCURRENCY" \
+            --out staging-npad-report.json | tee staging-npad-output.log
+      - name: Publish staging summary
+        if: always()
+        run: |
+          if [ -f staging-npad-output.log ]; then
+            echo '## NPAD staging ingestion' >> "$GITHUB_STEP_SUMMARY"
+            echo '```json' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 60 staging-npad-output.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload aggregate staging report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boundary-staging-npad
+          path: staging-npad-report.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  staging-corkcity:
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'corkcity'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Staging ingestion (Cork City official APAS layer)
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          STAGING_LIMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.limit || '0' }}
+          STAGING_CHUNK_SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.chunk_size || '200' }}
+          STAGING_CONCURRENCY: ${{ github.event_name == 'workflow_dispatch' && inputs.concurrency || '4' }}
+        run: |
+          set -euo pipefail
+          node src/planning-site-boundaries-staging.mjs \
+            --source corkcity --authority CORKCITY --limit "$STAGING_LIMIT" \
+            --chunk-size "$STAGING_CHUNK_SIZE" --concurrency "$STAGING_CONCURRENCY" \
+            --out staging-corkcity-report.json | tee staging-corkcity-output.log
+      - name: Publish staging summary
+        if: always()
+        run: |
+          if [ -f staging-corkcity-output.log ]; then
+            echo '## Cork City APAS staging ingestion' >> "$GITHUB_STEP_SUMMARY"
+            echo '```json' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 60 staging-corkcity-output.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload aggregate staging report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boundary-staging-corkcity
+          path: staging-corkcity-report.json
+          if-no-files-found: ignore
+          retention-days: 14
