@@ -84,26 +84,60 @@ downloads occur only when a fingerprint changes or a manual force is used.
 
 ## 3. Efficiency: official-source downloads vs compressed snapshots
 
-Benchmark evidence is produced by `src/geo/benchmark.mjs` in the ephemeral
-workflow (no production writes; aggregate JSON only): per-source metadata check
-time, sampled official page throughput, sample compression ratios (raw NDJSON,
-gzip, brotli) and full staged-snapshot export throughput/size for representative
-layers. Results from the real workflow run are recorded in section 5 below.
+Benchmark evidence produced by `src/geo/benchmark.mjs` on 24 December 2026
+(run `51671191165`, public ephemeral runner, no production writes; full JSON
+in `docs/evidence/2026-12-24-site-intelligence/benchmark-51671191165.json`).
 
-Decision framework:
+- **Lightweight fingerprint checks:** all 10 enabled datasets completed in
+  **1.798 s total** (per dataset 17–647 ms; RZLT 313 ms, GZT 321 ms, SMR sites
+  647 ms, radon 313 ms). Unchanged weekly checks require only these metadata/
+  count requests and zero geometry downloads.
+- **Official sample download throughput and compression** (40-feature sample
+  per source, projected to source counts):
 
-- **Lightweight fingerprint checks** (metadata + count only) are always the
-  first step; unchanged datasets require no geometry download.
-- **On-demand official downloads** are used for ephemeral runs and for
-  validation/spot checks; measured per-feature throughput determines projected
-  national runtimes.
-- **Persistent compressed snapshots in existing R2** are only justified if
-  measured snapshot load/export is materially faster/lower-cost than official
-  downloads for the same refresh. The benchmark records compressed sizes and
-  export rates so that decision is evidence-based; no new paid storage or R2
-  credential was introduced in this stage.
-- No numerous council-specific pipelines: nationally consistent,
-  infrequently-changing datasets only, with council-specific sources deferred.
+| Dataset | Source count | Sample feat/s | Raw B/feature | Gzip ratio | Brotli ratio | Projected raw MB | Projected gzip MB | Projected brotli MB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| RZLT Final Map | 296,293 | 320.0 | 1,467 | 0.2487 | 0.2370 | 434.8 | 108.1 | 103.0 |
+| GZT current zoning | 86,686 | 241.0 | 7,084 | 0.3186 | 0.3202 | 614.1 | 195.7 | 196.7 |
+| NPWS SAC | 433 | 20.3 | 157,842 | 0.3213 | 0.3316 | 68.3 | 22.0 | 22.7 |
+| NPWS SPA | 202 | 20.9 | 165,916 | 0.3495 | 0.3570 | 33.5 | 11.7 | 12.0 |
+| NPWS NHA | 171 | 55.8 | 30,159 | 0.3659 | 0.3607 | 5.2 | 1.9 | 1.9 |
+| NPWS pNHA | 1,180 | 28.1 | 83,324 | 0.3609 | 0.3587 | 98.3 | 35.5 | 35.3 |
+| NIAH buildings | 48,327 | 160.6 | 1,045 | 0.1610 | 0.1582 | 50.5 | 8.1 | 8.0 |
+| SMR sites | 151,308 | 138.9 | 1,395 | 0.2373 | 0.2322 | 211.1 | 50.1 | 49.0 |
+| SMR notification zones | 81,409 | 118.7 | 5,578 | 0.2763 | 0.2660 | 454.1 | 125.5 | 120.8 |
+| EPA radon risk | 68,007 | 130.7 | 1,842 | 0.2603 | 0.2576 | 125.3 | 32.6 | 32.3 |
+| **Total** | **652,816** | — | — | — | — | **~2,095** | **~591** | **~581** |
+
+Full staged-snapshot export benchmark (run `51669873589`, minimal NDJSON +
+gzip): NIAH 48,327 features → 19.68 MB raw / 3.98 MB gzip in 601 ms
+(80,411 feat/s, ratio 0.202); SMR sites 140,429 features → 54.29 MB raw /
+11.14 MB gzip in 1,575 ms (89,161 feat/s, ratio 0.205). NHA export: 171
+features, 4.13 MB raw / 1.38 MB gzip.
+
+**On-demand official downloads:** validation run `51670333666` queried all 10
+sources around 7 case sites. Mean/p95 query latency per layer ranged from
+137/243 ms (radon) to 1,377/2,697 ms (radon) and 586/2,387 ms (SAC); mean
+response size ranged from ~98 B (empty SPA/NHA queries) to 2.35 MB (radon) and
+651 KB (SAC). The 7-case on-demand validation plus overlap queries completed in
+1 m 26 s total (including container setup). Per-site on-demand is suitable for
+validation/spot checks but not for 518k applications (hundreds of thousands of
+layer requests), confirming national ephemeral snapshots/precompute as the
+right production path.
+
+**R2 evaluation:** projected compressed national snapshot storage is ~0.59 GB
+gzip (R2 standard storage ~$0.015/GB-month ≈ $0.01/month, zero egress; existing
+R2 bucket), and measured export/decompress throughput is ~80–90k features/s.
+That would make reloading unchanged layers for incremental precompute
+measurably faster than re-fetching/validating the ~2.1 GB raw official source
+(~48 min sequential measured full staging across split runs). However weekly
+unchanged checks already cost only 1.8 s and need no download, and adding R2
+snapshot persistence requires a new scoped worker credential/lifecycle
+management and archive retention checks. **Recommendation:** do not add R2
+persistent snapshot storage at this stage; revisit after activation if
+incremental full refresh volume or source instability makes the measured
+runtime advantage operationally important. No new paid service or credential
+was introduced.
 
 ## 4. Enrichment accuracy and historical site intelligence
 
@@ -124,20 +158,101 @@ Decision framework:
   to compact map overlay display geometry (clipped locally and capped). Never
   interpret missing data as absence of risk.
 - **Previous applications:** `src/geo/site-history.mjs` computes pairwise
-  canonical boundary overlaps in ephemeral PostGIS, reports intersection area,
-  current-site overlap %, ratio of smaller site and IoU, and labels pairs as
-  `spatial_overlap_only_candidate` or `existing_relationship_spatial_support`
+  canonical boundary overlaps in ephemeral PostGIS, reporting intersection
+  area, current-site overlap %, ratio of smaller site and IoU, and labels pairs
+  as `spatial_overlap_only_candidate` or `existing_relationship_spatial_support`
   using existing reviewed links read-only. It never creates relationships.
+
+### Real-world accuracy validation (run 51670333666)
+
+Official on-demand validation (`src/geo/validate-ondemand.mjs`) queried the
+official national sources for **Myrtleville 25/4466 (NPAD OBJECTID 82204)** and
+six representative applications (3 urban: Dublin City 5190/26, South Dublin
+SD26A/1008W, Cork City 2544274; 3 rural: Cork County 26/2880, Kerry 2661243,
+Galway County 26312). All 70 layer queries succeeded (`ok=7` per dataset). Full
+JSON: `docs/evidence/2026-12-24-site-intelligence/on-demand-validation-51670333666.json`.
+
+**Myrtleville 25/4466 (boundary vs recorded-coordinate point screening):**
+
+| Dataset | Site-boundary result | Point-only result | Notes |
+|---|---|---|---|
+| GZT current zoning | intersects **3** features; 96.00% R3 + 3.80% R3 + 0.20% G3 = **100% overlap**; Cork County Development Plan 2022 (R3 existing residential/mixed; G3 green infrastructure sliver) | intersects **1** feature (R3) | Boundary detects the small G3 sliver and all zone parts; point screening misses it |
+| RZLT Final Map | no match in 2026 final map within loaded source | no match | Partial coverage (30/31 authorities); not presented as absence of future liability |
+| NIAH buildings | nearby **4**; nearest Ballinluska House (coastguard station) **185.7 m** | nearby **3**; nearest **216.1 m** | Boundary distance measured from site edge; inventory not statutory RPS |
+| SMR sites | nearby **2** (Ballinluska earthwork/midden); nearest **193.4 m** | nearby **2**; nearest **225.3 m** | SMR inclusion does not itself confer protection |
+| SMR notification zones | nearby **1**; **133.5 m** | nearby **1**; **165.3 m** | Generalised zone geometry caveat |
+| EPA radon risk | intersects 100%; high risk (`4_H`) | intersects 100%; high risk (`4_H`) | Prediction only; testing required |
+| NPWS SAC/SPA/NHA/pNHA | no match within 300 m | no match within 300 m | National layers checked |
+| Same-site previous applications | Official NPAD envelope query: 168 ms, 39 applications returned; 25 geometries checked; **0 exact overlaps** with 25/4466 | — | No verified/null relationship created; adjacent applications not conflated |
+
+Representative sample findings confirmed boundary vs point distinctions in
+urban and rural cases: Dublin City RZLT/GZT intersections + SMR proximity;
+South Dublin GZT/radon; Cork City RZLT 97.76% overlap across 5 parcels + GZT +
+NIAH/SMR proximity; Cork County rural SMR/NIAH/radon; Kerry GZT 97.31% M2,
+RZLT nearby 7.4 m, pNHA nearby 282.7 m; Galway County SAC nearby 283.6 m, SMR
+nearby 105.7 m, high radon risk. Urban sites showed more multi-part RZLT parcel
+intersections and tighter NIAH/SMR proximity; rural sites showed larger GZT
+overlaps and nearby designations.
 
 ## 5. Real staging results, validation and benchmark evidence
 
-_(Generated from workflow run 51665287262 — filled below after completion.)_
+All results below are preview (`publish=false`) runs on public GitHub-hosted
+runners with throwaway PostGIS; no production Supabase or worker Neon geometry
+writes. Runs were split per dataset/cohort to keep each ephemeral job bounded.
+Full structured summary:
+`docs/evidence/2026-12-24-site-intelligence/staging-results-2026-12-24.json`.
+
+| Dataset | Run | Source | Accepted | Rejected | Repaired | Duplicates | Logical storage | Runtime |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| RZLT Final Map 2026 | 51667917638 | 296,293 | 295,841 | 0 | 89 | 452 | 200.2 MB (DB 315 MB) | 689.6 s (11.5 m) |
+| GZT current zoning | 51669864049 | 86,686 | 86,684 | 2 | 304 | 0 | 145.6 MB (DB 196 MB) | 413.1 s (6.9 m) |
+| SMR notification zones | 51669867308 | 81,409 | 81,156 | 1 | 456 | 252 | 129.0 MB (DB 178 MB) | 353.7 s (5.9 m) |
+| NPWS SAC | 51669870420 | 433 | 415 | 18 | 3 | 0 | 21.5 MB | 216.2 s |
+| NPWS SPA | 51669870420 | 202 | 199 | 3 | 1 | 0 | 16.8 MB | 101.7 s |
+| NPWS NHA | 51669870420 | 171 | 171 | 0 | 1 | 0 | 2.4 MB | 13.3 s |
+| NPWS pNHA | 51669870420 | 1,180 | 1,177 | 3 | 0 | 0 | 24.8 MB | 145.4 s |
+| NIAH buildings | 51669873589 | 48,327 | 48,327 | 0 | 0 | 0 | 18.5 MB | 12.5 s |
+| SMR sites | 51669873589 | 151,308 | 140,429 | 10,879 | 0 | 0 | 47.5 MB | 59.2 s |
+| EPA radon risk | 51669877174 | 68,007 | 67,997 | 10 | 391 | 0 | 93.5 MB (DB 135 MB) | 727.8 s (12.1 m) |
+
+**Totals:** 734,016 source features processed; 722,396 accepted; 10,916
+quarantined/rejected; 1,245 repaired; 704 duplicates. Sequential measured
+runtime across the split runs ~45.5 minutes; actual parallel wall time ~15
+minutes. All runs were preview-only and disposable.
+
+- NPWS/SMR zone/GZT vertex-guard quarantines (`geometry_exceeds_worker_validation_limit`)
+  and SMR unlocated placeholders are explicit coverage gaps recorded in
+  quarantine/status; they are never treated as absence of a designation.
+  Revisit specialised repair/clipping for extreme polygons (18 SAC, 3 SPA,
+  3 pNHA, 2 GZT features) after activation review.
+- SMR notification zones (1 `projected_coordinate_out_of_range`) and RZLT
+  duplicates are recorded in quarantine/duplicate accounting.
+- Spatial frame/status evidence for RZLT, GZT, NPWS, SMR, NIAH is retained in
+  the run logs/evidence JSON; source versions recorded in the status output.
 
 ## 6. Runtime and cost estimates
 
-_(Filled after the full staging run; standard GitHub-hosted public-repo
-runners and throwaway service containers are free; no paid infrastructure
-upgrade; production Supabase storage unchanged except compact existing table.)_
+- **GitHub Actions:** all processing on standard public-repo `ubuntu-latest`
+  runners and throwaway `postgis/postgis:16-3.4` service containers; no paid
+  runners, no artifacts uploaded. Observed split-run wall times: RZLT 11.5 m,
+  GZT 6.9 m, SMR zones 5.9 m, NPWS four layers 7.9 m total, NIAH+SMR sites
+  1.2 m, radon 12.1 m; sequential full national staging **~45.5 min**, parallel
+  split staging **~15 min wall time**. No paid infrastructure upgrade.
+- **Ongoing refresh:** one shared config-driven fingerprint check costs ~1.8 s
+  for all 10 sources when unchanged (zero geometry download); a full ephemeral
+  refresh runs only when a source fingerprint changes or on manual force.
+  Source cadences: RZLT/GZT monthly publication check; NPWS/SMR six-monthly;
+  NIAH/radon annual.
+- **Neon:** no bulk geometry; only tiny checkpoint rows in `worker_jobs`
+  (source fingerprints and publication resumable cursor). No paid Neon upgrade.
+- **Production Supabase:** no geographic layers copied; only compact per-site
+  enrichment rows on approved publication. Existing 6,241 point-based rows are
+  preserved; measured payload in the RZLT-only pilot averaged 3,525 bytes
+  (max 3,846) before the compact overlay size cap; full-national publication
+  must audit row size/compression and monitor quota before activation. No
+  paid infrastructure upgrade introduced.
+- **R2:** existing infrastructure would add ~$0.01/month storage for compressed
+  snapshots but requires new scoped credentials; deferred (see section 3).
 
 ## 7. Controlled production activation plan
 

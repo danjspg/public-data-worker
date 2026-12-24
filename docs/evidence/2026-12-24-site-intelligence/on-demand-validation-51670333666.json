@@ -1,0 +1,5047 @@
+﻿
+{
+  "generated_at": "2026-12-24T21:31:23.709Z",
+  "mode": "official_source_on_demand",
+  "radius_m": 300,
+  "enabled_datasets": [
+    {
+      "dataset_id": "rzlt_final_map",
+      "title": "Residential Zoned Land Tax - Final Map",
+      "priority": "P0",
+      "licence": "CC BY 4.0"
+    },
+    {
+      "dataset_id": "gzt_current_zoning",
+      "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+      "priority": "P0",
+      "licence": "CC BY 4.0"
+    },
+    {
+      "dataset_id": "npws_sac",
+      "title": "Special Areas of Conservation (SAC)",
+      "priority": "P1",
+      "licence": "CC BY 4.0"
+    },
+    {
+      "dataset_id": "npws_spa",
+      "title": "Special Protection Areas (SPA)",
+      "priority": "P1",
+      "licence": "CC BY 4.0"
+    },
+    {
+      "dataset_id": "npws_nha",
+      "title": "Natural Heritage Areas (NHA)",
+      "priority": "P1",
+      "licence": "CC BY 4.0"
+    },
+    {
+      "dataset_id": "npws_pnha",
+      "title": "Proposed Natural Heritage Areas (pNHA)",
+      "priority": "P1",
+      "licence": "CC BY 4.0"
+    },
+    {
+      "dataset_id": "niah_buildings",
+      "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+      "priority": "P1",
+      "licence": "CC BY 4.0"
+    },
+    {
+      "dataset_id": "smr_sites",
+      "title": "Sites and Monuments Record (SMR)",
+      "priority": "P1",
+      "licence": "CC BY 4.0"
+    },
+    {
+      "dataset_id": "smr_zones",
+      "title": "Sites and Monuments Record (SMR) Notification Zones",
+      "priority": "P1",
+      "licence": "CC BY 4.0"
+    },
+    {
+      "dataset_id": "epa_radon_risk",
+      "title": "Radon Risk Map of Ireland",
+      "priority": "P1",
+      "licence": "CC BY 4.0"
+    }
+  ],
+  "excluded_datasets": [
+    {
+      "dataset_id": "gsi_landslide_susceptibility",
+      "title": "Landslide Susceptibility Classification 1:50,000 Ireland (ROI) ITM",
+      "reason": "Official GSI endpoint unreachable from GitHub Actions on 24 December 2026 (fetch failed); no alternate official machine endpoint verified."
+    },
+    {
+      "dataset_id": "opw_flood_maps",
+      "title": "OPW Flood Maps / National Flood Hazard and Risk Mapping",
+      "reason": "Licence does not permit commercial reuse or derivatives without a separate OPW agreement."
+    },
+    {
+      "dataset_id": "rps_local_authority",
+      "title": "Records of Protected Structures (local authority registers)",
+      "reason": "Fragmented authority-by-authority coverage and insufficient licence clarity for commercial republication. Revisit authority-by-authority with explicit CC BY terms."
+    },
+    {
+      "dataset_id": "aca_local_authority",
+      "title": "Architectural Conservation Areas (local authority designations)",
+      "reason": "Fragmented coverage and licence clarity. Revisit after authority-level licence verification."
+    },
+    {
+      "dataset_id": "council_development_plan_zoning",
+      "title": "Statutory local authority development plan zoning maps",
+      "reason": "Per-authority bespoke ingestion would be high maintenance; national GZT layer selected as the low-maintenance baseline."
+    },
+    {
+      "dataset_id": "derelict_sites_registers",
+      "title": "Derelict Sites Registers",
+      "reason": "High maintenance relative to value; fragmented formats and licences."
+    },
+    {
+      "dataset_id": "public_development_land",
+      "title": "Publicly owned development land / State property register",
+      "reason": "No authoritative national open dataset with clear licence located during discovery."
+    }
+  ],
+  "official_polygon_fetch": {
+    "requested": 7,
+    "returned": 7
+  },
+  "query_summary": [
+    {
+      "dataset_id": "rzlt_final_map",
+      "queries": 7,
+      "ok": 7,
+      "mean_runtime_ms": 190,
+      "p95_runtime_ms": 281,
+      "mean_response_bytes": 65287,
+      "mean_features_returned": 69
+    },
+    {
+      "dataset_id": "gzt_current_zoning",
+      "queries": 7,
+      "ok": 7,
+      "mean_runtime_ms": 176,
+      "p95_runtime_ms": 276,
+      "mean_response_bytes": 92102,
+      "mean_features_returned": 14
+    },
+    {
+      "dataset_id": "npws_sac",
+      "queries": 7,
+      "ok": 7,
+      "mean_runtime_ms": 586,
+      "p95_runtime_ms": 2387,
+      "mean_response_bytes": 651465,
+      "mean_features_returned": 0.1
+    },
+    {
+      "dataset_id": "npws_spa",
+      "queries": 7,
+      "ok": 7,
+      "mean_runtime_ms": 238,
+      "p95_runtime_ms": 259,
+      "mean_response_bytes": 98,
+      "mean_features_returned": 0
+    },
+    {
+      "dataset_id": "npws_nha",
+      "queries": 7,
+      "ok": 7,
+      "mean_runtime_ms": 194,
+      "p95_runtime_ms": 204,
+      "mean_response_bytes": 98,
+      "mean_features_returned": 0
+    },
+    {
+      "dataset_id": "npws_pnha",
+      "queries": 7,
+      "ok": 7,
+      "mean_runtime_ms": 308,
+      "p95_runtime_ms": 809,
+      "mean_response_bytes": 81506,
+      "mean_features_returned": 0.1
+    },
+    {
+      "dataset_id": "niah_buildings",
+      "queries": 7,
+      "ok": 7,
+      "mean_runtime_ms": 291,
+      "p95_runtime_ms": 695,
+      "mean_response_bytes": 652,
+      "mean_features_returned": 1.7
+    },
+    {
+      "dataset_id": "smr_sites",
+      "queries": 7,
+      "ok": 7,
+      "mean_runtime_ms": 235,
+      "p95_runtime_ms": 446,
+      "mean_response_bytes": 637,
+      "mean_features_returned": 2
+    },
+    {
+      "dataset_id": "smr_zones",
+      "queries": 7,
+      "ok": 7,
+      "mean_runtime_ms": 204,
+      "p95_runtime_ms": 243,
+      "mean_response_bytes": 5319,
+      "mean_features_returned": 1.4
+    },
+    {
+      "dataset_id": "epa_radon_risk",
+      "queries": 7,
+      "ok": 7,
+      "mean_runtime_ms": 1377,
+      "p95_runtime_ms": 2697,
+      "mean_response_bytes": 2352246,
+      "mean_features_returned": 2.3
+    }
+  ],
+  "cases": [
+    {
+      "objectId": 82204,
+      "label": "Myrtleville 25/4466",
+      "reference": "25/4466",
+      "authority": "Cork County Council",
+      "kind": "rural",
+      "highlight": true,
+      "point": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 177,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 209,
+            "response_bytes": 58399,
+            "features_returned": 8,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:32cfcdbb71b46a08610e6d894649de76",
+              "name": "Cork County Development Plan 2022",
+              "category": "R3",
+              "attributes": {
+                "LA_CODE": "CO",
+                "LA_NAME": "Cork County",
+                "PLAN_ID": "CO-001",
+                "PLAN_TO": "2028-06-05",
+                "ZONE_GZT": "R3",
+                "PLAN_FROM": "2022-06-06",
+                "PLAN_NAME": "Cork County Development Plan 2022",
+                "ZONE_ORIG": "Existing Residential/Mixed Residential and Other Uses",
+                "PLAN_LEVEL": "DP",
+                "UPLOAD_DATE": "2025-05-14",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 385,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 244,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 197,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 391,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 695,
+            "response_bytes": 1351,
+            "features_returned": 4,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 3,
+          "nearest_distance_m": "216.1",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "20909926",
+              "name": "Ballinluska House",
+              "category": "coastguard station",
+              "attributes": {
+                "NAME": "Ballinluska House",
+                "TOWN": "Myrtleville",
+                "COUNTY": "CORK",
+                "DATETO": 1910,
+                "RATING": "Regional",
+                "REG_NO": 20909926,
+                "DATEFROM": 1870,
+                "TOWNLAND": "BALLINLUSKA, WILLOWHILL",
+                "ORIGINAL_TYPE": "coastguard station"
+              },
+              "distance_m": "216.1"
+            },
+            {
+              "feature_key": "20909925",
+              "name": "Myrtleville",
+              "category": "house",
+              "attributes": {
+                "TOWN": "Myrtleville",
+                "COUNTY": "CORK",
+                "DATETO": 1920,
+                "RATING": "Regional",
+                "REG_NO": 20909925,
+                "DATEFROM": 1880,
+                "TOWNLAND": "MYRTLEVILLE",
+                "ORIGINAL_TYPE": "house",
+                "IN_USE_AS_TYPE": "house"
+              },
+              "distance_m": "277.8"
+            },
+            {
+              "feature_key": "20909927",
+              "name": "Myrtleville",
+              "category": "gate lodge",
+              "attributes": {
+                "TOWN": "Myrtleville",
+                "COUNTY": "CORK",
+                "DATETO": 1940,
+                "RATING": "Regional",
+                "REG_NO": 20909927,
+                "DATEFROM": 1900,
+                "TOWNLAND": "MYRTLEVILLE",
+                "ORIGINAL_TYPE": "gate lodge",
+                "IN_USE_AS_TYPE": "house"
+              },
+              "distance_m": "299.5"
+            }
+          ]
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 446,
+            "response_bytes": 634,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 2,
+          "nearest_distance_m": "225.3",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "CO13353",
+              "name": "BALLINLUSKA",
+              "category": "Earthwork",
+              "attributes": {
+                "SMRS": "CO099-034----",
+                "COUNTY": "CORK",
+                "TOWNLAND": "BALLINLUSKA",
+                "ENTITY_ID": "CO13353",
+                "ZONE_ID_1": "R130102",
+                "CLASS_CODE": "EART",
+                "MONUMENT_CLASS": "Earthwork"
+              },
+              "distance_m": "225.3"
+            },
+            {
+              "feature_key": "CO13354",
+              "name": "BALLINLUSKA",
+              "category": "Midden",
+              "attributes": {
+                "SMRS": "CO099-035----",
+                "COUNTY": "CORK",
+                "TOWNLAND": "BALLINLUSKA",
+                "ENTITY_ID": "CO13354",
+                "ZONE_ID_1": "R130098",
+                "CLASS_CODE": "MIDD",
+                "MONUMENT_CLASS": "Midden"
+              },
+              "distance_m": "256.4"
+            }
+          ]
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 231,
+            "response_bytes": 7201,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "165.3",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "R130102",
+              "name": null,
+              "category": "SMR_ZONE",
+              "attributes": {
+                "ZONE_ID": "R130102"
+              },
+              "distance_m": "165.3"
+            }
+          ]
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 383,
+            "response_bytes": 28143,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:c4e3c98c8290f5c5e88034918a286393",
+              "name": "Homes in this area have a High Risk of radon levels above the Reference Level",
+              "category": "4_H",
+              "attributes": {
+                "hra": 1,
+                "category": "4_H",
+                "category_1": "Homes in this area have a High Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        }
+      },
+      "ok": true,
+      "official_attributes": {
+        "authority": "Cork County Council",
+        "reference": "25/4466",
+        "received_date": "2025-03-18",
+        "status": "Application Closed                               "
+      },
+      "boundary": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 177,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 209,
+            "response_bytes": 58399,
+            "features_returned": 8,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 3,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "hash:0e5c0a30e84fb0336c0dd308f326798b",
+              "name": "Cork County Development Plan 2022",
+              "category": "R3",
+              "attributes": {
+                "LA_CODE": "CO",
+                "LA_NAME": "Cork County",
+                "PLAN_ID": "CO-001",
+                "PLAN_TO": "2028-06-05",
+                "ZONE_GZT": "R3",
+                "PLAN_FROM": "2022-06-06",
+                "PLAN_NAME": "Cork County Development Plan 2022",
+                "ZONE_ORIG": "Existing Residential/Mixed Residential and Other Uses",
+                "PLAN_LEVEL": "DP",
+                "UPLOAD_DATE": "2025-05-14",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": 109.44108884969252,
+              "overlap_percent": "3.80"
+            },
+            {
+              "feature_key": "hash:32cfcdbb71b46a08610e6d894649de76",
+              "name": "Cork County Development Plan 2022",
+              "category": "R3",
+              "attributes": {
+                "LA_CODE": "CO",
+                "LA_NAME": "Cork County",
+                "PLAN_ID": "CO-001",
+                "PLAN_TO": "2028-06-05",
+                "ZONE_GZT": "R3",
+                "PLAN_FROM": "2022-06-06",
+                "PLAN_NAME": "Cork County Development Plan 2022",
+                "ZONE_ORIG": "Existing Residential/Mixed Residential and Other Uses",
+                "PLAN_LEVEL": "DP",
+                "UPLOAD_DATE": "2025-05-14",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": 2763.2246258695345,
+              "overlap_percent": "96.00"
+            },
+            {
+              "feature_key": "hash:deefd17e2092470fc7f05f39f3a4b566",
+              "name": "Cork County Development Plan 2022",
+              "category": "G3",
+              "attributes": {
+                "LA_CODE": "CO",
+                "LA_NAME": "Cork County",
+                "PLAN_ID": "CO-001",
+                "PLAN_TO": "2028-06-05",
+                "ZONE_GZT": "G3",
+                "PLAN_FROM": "2022-06-06",
+                "PLAN_NAME": "Cork County Development Plan 2022",
+                "ZONE_ORIG": "Green Infrastructure",
+                "PLAN_LEVEL": "DP",
+                "UPLOAD_DATE": "2025-05-14",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": 5.693931114842373,
+              "overlap_percent": "0.20"
+            }
+          ]
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 385,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 244,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 197,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 391,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 695,
+            "response_bytes": 1351,
+            "features_returned": 4,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 4,
+          "nearest_distance_m": "185.7",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "20909926",
+              "name": "Ballinluska House",
+              "category": "coastguard station",
+              "attributes": {
+                "NAME": "Ballinluska House",
+                "TOWN": "Myrtleville",
+                "COUNTY": "CORK",
+                "DATETO": 1910,
+                "RATING": "Regional",
+                "REG_NO": 20909926,
+                "DATEFROM": 1870,
+                "TOWNLAND": "BALLINLUSKA, WILLOWHILL",
+                "ORIGINAL_TYPE": "coastguard station"
+              },
+              "distance_m": "185.7"
+            },
+            {
+              "feature_key": "20909925",
+              "name": "Myrtleville",
+              "category": "house",
+              "attributes": {
+                "TOWN": "Myrtleville",
+                "COUNTY": "CORK",
+                "DATETO": 1920,
+                "RATING": "Regional",
+                "REG_NO": 20909925,
+                "DATEFROM": 1880,
+                "TOWNLAND": "MYRTLEVILLE",
+                "ORIGINAL_TYPE": "house",
+                "IN_USE_AS_TYPE": "house"
+              },
+              "distance_m": "239.5"
+            },
+            {
+              "feature_key": "20909927",
+              "name": "Myrtleville",
+              "category": "gate lodge",
+              "attributes": {
+                "TOWN": "Myrtleville",
+                "COUNTY": "CORK",
+                "DATETO": 1940,
+                "RATING": "Regional",
+                "REG_NO": 20909927,
+                "DATEFROM": 1900,
+                "TOWNLAND": "MYRTLEVILLE",
+                "ORIGINAL_TYPE": "gate lodge",
+                "IN_USE_AS_TYPE": "house"
+              },
+              "distance_m": "265.0"
+            },
+            {
+              "feature_key": "20909928",
+              "name": "Myrtleville",
+              "category": "house",
+              "attributes": {
+                "TOWN": "Myrtleville",
+                "COUNTY": "CORK",
+                "DATETO": 1940,
+                "RATING": "Regional",
+                "REG_NO": 20909928,
+                "DATEFROM": 1900,
+                "TOWNLAND": "MYRTLEVILLE",
+                "ORIGINAL_TYPE": "house"
+              },
+              "distance_m": "281.4"
+            }
+          ]
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 446,
+            "response_bytes": 634,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 2,
+          "nearest_distance_m": "193.4",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "CO13353",
+              "name": "BALLINLUSKA",
+              "category": "Earthwork",
+              "attributes": {
+                "SMRS": "CO099-034----",
+                "COUNTY": "CORK",
+                "TOWNLAND": "BALLINLUSKA",
+                "ENTITY_ID": "CO13353",
+                "ZONE_ID_1": "R130102",
+                "CLASS_CODE": "EART",
+                "MONUMENT_CLASS": "Earthwork"
+              },
+              "distance_m": "193.4"
+            },
+            {
+              "feature_key": "CO13354",
+              "name": "BALLINLUSKA",
+              "category": "Midden",
+              "attributes": {
+                "SMRS": "CO099-035----",
+                "COUNTY": "CORK",
+                "TOWNLAND": "BALLINLUSKA",
+                "ENTITY_ID": "CO13354",
+                "ZONE_ID_1": "R130098",
+                "CLASS_CODE": "MIDD",
+                "MONUMENT_CLASS": "Midden"
+              },
+              "distance_m": "228.3"
+            }
+          ]
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 231,
+            "response_bytes": 7201,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "133.5",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "R130102",
+              "name": null,
+              "category": "SMR_ZONE",
+              "attributes": {
+                "ZONE_ID": "R130102"
+              },
+              "distance_m": "133.5"
+            }
+          ]
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 383,
+            "response_bytes": 28143,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "hash:c4e3c98c8290f5c5e88034918a286393",
+              "name": "Homes in this area have a High Risk of radon levels above the Reference Level",
+              "category": "4_H",
+              "attributes": {
+                "hra": 1,
+                "category": "4_H",
+                "category_1": "Homes in this area have a High Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": 2878.3596458322036,
+              "overlap_percent": "100.00"
+            }
+          ]
+        }
+      },
+      "boundary_only_intersections": [],
+      "point_only_intersections": [],
+      "official_on_demand_overlap_query": {
+        "ok": true,
+        "query_runtime_ms": 168,
+        "returned": 39,
+        "applications": [
+          {
+            "object_id": 29585,
+            "authority": "Cork County Council",
+            "reference": "26/2673",
+            "received_date": "2026-10-15",
+            "status": "Invalid - Case Closed                            "
+          },
+          {
+            "object_id": 44861,
+            "authority": "Cork County Council",
+            "reference": "26/2664",
+            "received_date": "2026-10-15",
+            "status": "Awaiting Recommendation                          "
+          },
+          {
+            "object_id": 53456,
+            "authority": "Cork County Council",
+            "reference": "26/1866",
+            "received_date": "2026-07-13",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 49193,
+            "authority": "Cork County Council",
+            "reference": "26/1726",
+            "received_date": "2026-06-26",
+            "status": "Decision Issued                                  "
+          },
+          {
+            "object_id": 63401,
+            "authority": "Cork County Council",
+            "reference": "26/1682",
+            "received_date": "2026-06-24",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 42673,
+            "authority": "Cork County Council",
+            "reference": "26/1138",
+            "received_date": "2026-05-01",
+            "status": "Invalid  - Case Closed                           "
+          },
+          {
+            "object_id": 55237,
+            "authority": "Cork County Council",
+            "reference": "26/1097",
+            "received_date": "2026-04-29",
+            "status": "Awaiting F.I. Response                           "
+          },
+          {
+            "object_id": 92892,
+            "authority": "Cork County Council",
+            "reference": "26/0916",
+            "received_date": "2026-04-13",
+            "status": "Decision Issued                                  "
+          },
+          {
+            "object_id": 46990,
+            "authority": "Cork County Council",
+            "reference": "26/0537",
+            "received_date": "2026-03-06",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 50156,
+            "authority": "Cork County Council",
+            "reference": "26/0515",
+            "received_date": "2026-03-03",
+            "status": "Invalid  - Case Closed                           "
+          },
+          {
+            "object_id": 90519,
+            "authority": "Cork County Council",
+            "reference": "26/0402",
+            "received_date": "2026-02-19",
+            "status": "Invalid - Case Closed                            "
+          },
+          {
+            "object_id": 112586,
+            "authority": "Cork County Council",
+            "reference": "26/0309",
+            "received_date": "2026-02-11",
+            "status": "Decision Issued                                  "
+          },
+          {
+            "object_id": 63606,
+            "authority": "Cork County Council",
+            "reference": "26/0250",
+            "received_date": "2026-02-06",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 65802,
+            "authority": "Cork County Council",
+            "reference": "26/0211",
+            "received_date": "2026-02-03",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 63971,
+            "authority": "Cork County Council",
+            "reference": "26/0005",
+            "received_date": "2026-01-05",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 117277,
+            "authority": "Cork County Council",
+            "reference": "25/6900",
+            "received_date": "2025-12-19",
+            "status": "Prepare Invalid Letter                           "
+          },
+          {
+            "object_id": 68829,
+            "authority": "Cork County Council",
+            "reference": "25/6507",
+            "received_date": "2025-11-18",
+            "status": "Invalid - Case Closed                            "
+          },
+          {
+            "object_id": 97484,
+            "authority": "Cork County Council",
+            "reference": "25/6446",
+            "received_date": "2025-11-12",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 66697,
+            "authority": "Cork County Council",
+            "reference": "25/6405",
+            "received_date": "2025-11-07",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 64043,
+            "authority": "Cork County Council",
+            "reference": "25/6062",
+            "received_date": "2025-09-30",
+            "status": "Invalid - Case Closed                            "
+          }
+        ]
+      },
+      "spatial_overlap_candidates": {
+        "loaded_boundary_candidates": 24,
+        "overlapping_applications": []
+      }
+    },
+    {
+      "objectId": 203493,
+      "label": "Dublin City urban sample",
+      "reference": "5190/26",
+      "authority": "Dublin City Council",
+      "kind": "urban",
+      "ok": true,
+      "official_attributes": {
+        "authority": "Dublin City Council",
+        "reference": "5190/26",
+        "received_date": "2026-07-30",
+        "status": "Registered Application"
+      },
+      "boundary": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 194,
+            "response_bytes": 111765,
+            "features_returned": 18,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 2,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "DCC000062904",
+              "name": "Dublin City Council",
+              "category": "R2",
+              "attributes": {
+                "ZONE_GZT": "R2",
+                "LIVE_SITE": "Y",
+                "PARCEL_ID": "DCC000062904",
+                "SITE_AREA": 8.682618,
+                "DATE_ADDED": "2022-01-01",
+                "LOCAL_AUTHORITY_NAME": "Dublin City Council"
+              },
+              "intersection_area_m2": 1483.4565928406512,
+              "overlap_percent": "99.74"
+            },
+            {
+              "feature_key": "DCC000064260",
+              "name": "Dublin City Council",
+              "category": "R2",
+              "attributes": {
+                "ZONE_GZT": "R2",
+                "LIVE_SITE": "Y",
+                "PARCEL_ID": "DCC000064260",
+                "SITE_AREA": 1.441985,
+                "DATE_ADDED": "2022-12-14",
+                "LOCAL_AUTHORITY_NAME": "Dublin City Council"
+              },
+              "intersection_area_m2": 3.926204918730293,
+              "overlap_percent": "0.26"
+            }
+          ]
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 150,
+            "response_bytes": 147487,
+            "features_returned": 35,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 2,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "hash:663174b85f25e00807d82e081f28f081",
+              "name": "Development Plan 2022-2028 (Variation No. 11)",
+              "category": "R2",
+              "attributes": {
+                "LA_CODE": "DU",
+                "LA_NAME": "Dublin City",
+                "PLAN_ID": "DU-002",
+                "PLAN_TO": "2028-12-31",
+                "ZONE_GZT": "R2",
+                "PLAN_FROM": "2022-12-14",
+                "PLAN_NAME": "Development Plan 2022-2028 (Variation No. 11)",
+                "ZONE_ORIG": "Z12: Institutional Land (Future Development Potential)",
+                "PLAN_LEVEL": "DP",
+                "UPLOAD_DATE": "2024-10-31",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": 3.925888677587036,
+              "overlap_percent": "0.26"
+            },
+            {
+              "feature_key": "hash:6d3629bd7f31eb855138b0abb51fc2a2",
+              "name": "Development Plan 2022-2028 (Variation No. 11)",
+              "category": "R2",
+              "attributes": {
+                "LA_CODE": "DU",
+                "LA_NAME": "Dublin City",
+                "PLAN_ID": "DU-002",
+                "PLAN_TO": "2028-12-31",
+                "ZONE_GZT": "R2",
+                "PLAN_FROM": "2022-12-14",
+                "PLAN_NAME": "Development Plan 2022-2028 (Variation No. 11)",
+                "ZONE_ORIG": "Z1: Sustainable Residential Neighbourhoods",
+                "PLAN_LEVEL": "DP",
+                "UPLOAD_DATE": "2024-10-31",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": 1483.4569090824841,
+              "overlap_percent": "99.74"
+            }
+          ]
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 546,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 239,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 204,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 204,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 198,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 286,
+            "response_bytes": 889,
+            "features_returned": 3,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 2,
+          "nearest_distance_m": "179.8",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "DU01865",
+              "name": null,
+              "category": "Bridge",
+              "attributes": {
+                "SMRS": "DU022-097----",
+                "COUNTY": "DUBLIN",
+                "ENTITY_ID": "DU01865",
+                "ZONE_ID_1": "R149450",
+                "CLASS_CODE": "BRID",
+                "MONUMENT_CLASS": "Bridge"
+              },
+              "distance_m": "179.8"
+            },
+            {
+              "feature_key": "DU01866",
+              "name": null,
+              "category": "Mill - fulling",
+              "attributes": {
+                "SMRS": "DU022-098----",
+                "COUNTY": "DUBLIN",
+                "ENTITY_ID": "DU01866",
+                "CLASS_CODE": "FUMI",
+                "MONUMENT_CLASS": "Mill - fulling"
+              },
+              "distance_m": "289.1"
+            }
+          ]
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 243,
+            "response_bytes": 7943,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "119.9",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "R149450",
+              "name": null,
+              "category": "SMR_ZONE",
+              "attributes": {
+                "ZONE_ID": "R149450"
+              },
+              "distance_m": "119.9"
+            }
+          ]
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 2697,
+            "response_bytes": 5169006,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "hash:18ee94f3c8f91738ae6fa4c625ca0fb5",
+              "name": "Homes in this area have a Lower Risk of radon levels above the Reference Level",
+              "category": "2_L",
+              "attributes": {
+                "hra": 0,
+                "category": "2_L",
+                "category_1": "Homes in this area have a Lower Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": 1487.3827977599726,
+              "overlap_percent": "100.00"
+            }
+          ]
+        }
+      },
+      "point": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 194,
+            "response_bytes": 111765,
+            "features_returned": 18,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "DCC000062904",
+              "name": "Dublin City Council",
+              "category": "R2",
+              "attributes": {
+                "ZONE_GZT": "R2",
+                "LIVE_SITE": "Y",
+                "PARCEL_ID": "DCC000062904",
+                "SITE_AREA": 8.682618,
+                "DATE_ADDED": "2022-01-01",
+                "LOCAL_AUTHORITY_NAME": "Dublin City Council"
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 150,
+            "response_bytes": 147487,
+            "features_returned": 35,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:6d3629bd7f31eb855138b0abb51fc2a2",
+              "name": "Development Plan 2022-2028 (Variation No. 11)",
+              "category": "R2",
+              "attributes": {
+                "LA_CODE": "DU",
+                "LA_NAME": "Dublin City",
+                "PLAN_ID": "DU-002",
+                "PLAN_TO": "2028-12-31",
+                "ZONE_GZT": "R2",
+                "PLAN_FROM": "2022-12-14",
+                "PLAN_NAME": "Development Plan 2022-2028 (Variation No. 11)",
+                "ZONE_ORIG": "Z1: Sustainable Residential Neighbourhoods",
+                "PLAN_LEVEL": "DP",
+                "UPLOAD_DATE": "2024-10-31",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 546,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 239,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 204,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 204,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 198,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 286,
+            "response_bytes": 889,
+            "features_returned": 3,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "210.3",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "DU01865",
+              "name": null,
+              "category": "Bridge",
+              "attributes": {
+                "SMRS": "DU022-097----",
+                "COUNTY": "DUBLIN",
+                "ENTITY_ID": "DU01865",
+                "ZONE_ID_1": "R149450",
+                "CLASS_CODE": "BRID",
+                "MONUMENT_CLASS": "Bridge"
+              },
+              "distance_m": "210.3"
+            }
+          ]
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 243,
+            "response_bytes": 7943,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "150.3",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "R149450",
+              "name": null,
+              "category": "SMR_ZONE",
+              "attributes": {
+                "ZONE_ID": "R149450"
+              },
+              "distance_m": "150.3"
+            }
+          ]
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 2697,
+            "response_bytes": 5169006,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:18ee94f3c8f91738ae6fa4c625ca0fb5",
+              "name": "Homes in this area have a Lower Risk of radon levels above the Reference Level",
+              "category": "2_L",
+              "attributes": {
+                "hra": 0,
+                "category": "2_L",
+                "category_1": "Homes in this area have a Lower Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        }
+      },
+      "boundary_only_intersections": [],
+      "point_only_intersections": [],
+      "official_on_demand_overlap_query": {
+        "ok": true,
+        "query_runtime_ms": 207,
+        "returned": 39,
+        "applications": [
+          {
+            "object_id": 227185,
+            "authority": "Dun Laoghaire Rathdown County Council",
+            "reference": "D26B/0462/WEB",
+            "received_date": "2026-08-20",
+            "status": "Final Grant"
+          },
+          {
+            "object_id": 194474,
+            "authority": "Dublin City Council",
+            "reference": "WEB2673/26",
+            "received_date": "2026-07-07",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 194473,
+            "authority": "Dublin City Council",
+            "reference": "WEB2641/26",
+            "received_date": "2026-07-02",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 199366,
+            "authority": "Dublin City Council",
+            "reference": "WEB2559/26",
+            "received_date": "2026-06-23",
+            "status": "Registered Application"
+          },
+          {
+            "object_id": 203636,
+            "authority": "Dublin City Council",
+            "reference": "WEB2426/26",
+            "received_date": "2026-06-10",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 208346,
+            "authority": "Dublin City Council",
+            "reference": "WEB1482/26",
+            "received_date": "2026-03-03",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 208350,
+            "authority": "Dublin City Council",
+            "reference": "WEB1421/26",
+            "received_date": "2026-02-25",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 200268,
+            "authority": "Dublin City Council",
+            "reference": "WEB1318/26",
+            "received_date": "2026-02-13",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 200266,
+            "authority": "Dublin City Council",
+            "reference": "WEB5736/25",
+            "received_date": "2025-11-20",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 195364,
+            "authority": "Dublin City Council",
+            "reference": "WEB5663/25",
+            "received_date": "2025-11-13",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 202835,
+            "authority": "Dublin City Council",
+            "reference": "WEB5606/25",
+            "received_date": "2025-11-06",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 202833,
+            "authority": "Dublin City Council",
+            "reference": "WEB5567/25",
+            "received_date": "2025-10-31",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 200263,
+            "authority": "Dublin City Council",
+            "reference": "WEB5373/25",
+            "received_date": "2025-10-10",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 200262,
+            "authority": "Dublin City Council",
+            "reference": "WEB5334/25",
+            "received_date": "2025-10-07",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 200908,
+            "authority": "Dublin City Council",
+            "reference": "WEB5194/25",
+            "received_date": "2025-09-22",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 200899,
+            "authority": "Dublin City Council",
+            "reference": "WEB5144/25",
+            "received_date": "2025-09-15",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 240274,
+            "authority": "Dun Laoghaire Rathdown County Council",
+            "reference": "D25A/0590/WEB",
+            "received_date": "2025-07-25",
+            "status": "Final Grant"
+          },
+          {
+            "object_id": 222261,
+            "authority": "Dun Laoghaire Rathdown County Council",
+            "reference": "D25B/0293/WEB",
+            "received_date": "2025-05-26",
+            "status": "Final Grant"
+          },
+          {
+            "object_id": 198653,
+            "authority": "Dublin City Council",
+            "reference": "WEB2090/25",
+            "received_date": "2025-05-19",
+            "status": "Decision Notice Issued"
+          },
+          {
+            "object_id": 200639,
+            "authority": "Dublin City Council",
+            "reference": "WEB1807/25",
+            "received_date": "2025-04-11",
+            "status": "Decision Notice Issued"
+          }
+        ]
+      }
+    },
+    {
+      "objectId": 442819,
+      "label": "South Dublin urban sample",
+      "reference": "SD26A/1008W",
+      "authority": "South Dublin County Council",
+      "kind": "urban",
+      "ok": true,
+      "official_attributes": {
+        "authority": "South Dublin County Council",
+        "reference": "SD26A/1008W",
+        "received_date": "2026-12-08",
+        "status": "REGISTERED APPLICATION"
+      },
+      "boundary": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 173,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 276,
+            "response_bytes": 128430,
+            "features_returned": 38,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "hash:f5e502bd34f0261532813563f30baf7b",
+              "name": "South Dublin County Development Plan 2022-2028",
+              "category": "C2.1",
+              "attributes": {
+                "LA_CODE": "SD",
+                "LA_NAME": "South Dublin",
+                "PLAN_ID": "SD-001",
+                "PLAN_TO": "2028-03-08",
+                "ZONE_GZT": "C2.1",
+                "PLAN_FROM": "2022-03-08",
+                "PLAN_NAME": "South Dublin County Development Plan 2022-2028",
+                "ZONE_ORIG": "EE",
+                "PLAN_LEVEL": "DP",
+                "UPLOAD_DATE": "2024-06-27",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": 1186.5621917258745,
+              "overlap_percent": "100.00"
+            }
+          ]
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 218,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 223,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 194,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 187,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 188,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 181,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 188,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 2323,
+            "response_bytes": 5169006,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "hash:4bb1da8e6ed06feb652d731bf35bed64",
+              "name": "Homes in this area have a Lower Risk of radon levels above the Reference Level",
+              "category": "3_M",
+              "attributes": {
+                "hra": 0,
+                "category": "3_M",
+                "category_1": "Homes in this area have a Lower Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": 1186.5621917258745,
+              "overlap_percent": "100.00"
+            }
+          ]
+        }
+      },
+      "point": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 173,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 276,
+            "response_bytes": 128430,
+            "features_returned": 38,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:f5e502bd34f0261532813563f30baf7b",
+              "name": "South Dublin County Development Plan 2022-2028",
+              "category": "C2.1",
+              "attributes": {
+                "LA_CODE": "SD",
+                "LA_NAME": "South Dublin",
+                "PLAN_ID": "SD-001",
+                "PLAN_TO": "2028-03-08",
+                "ZONE_GZT": "C2.1",
+                "PLAN_FROM": "2022-03-08",
+                "PLAN_NAME": "South Dublin County Development Plan 2022-2028",
+                "ZONE_ORIG": "EE",
+                "PLAN_LEVEL": "DP",
+                "UPLOAD_DATE": "2024-06-27",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 218,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 223,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 194,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 187,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 188,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 181,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 188,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 2323,
+            "response_bytes": 5169006,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:4bb1da8e6ed06feb652d731bf35bed64",
+              "name": "Homes in this area have a Lower Risk of radon levels above the Reference Level",
+              "category": "3_M",
+              "attributes": {
+                "hra": 0,
+                "category": "3_M",
+                "category_1": "Homes in this area have a Lower Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        }
+      },
+      "boundary_only_intersections": [],
+      "point_only_intersections": [],
+      "official_on_demand_overlap_query": {
+        "ok": true,
+        "query_runtime_ms": 203,
+        "returned": 39,
+        "applications": [
+          {
+            "object_id": 446943,
+            "authority": "South Dublin County Council",
+            "reference": "SD25A/0311W",
+            "received_date": "2025-12-19",
+            "status": "FINAL GRANT"
+          },
+          {
+            "object_id": 418547,
+            "authority": "South Dublin County Council",
+            "reference": "ED25/0089",
+            "received_date": "2025-10-03",
+            "status": "DECISION"
+          },
+          {
+            "object_id": 448479,
+            "authority": "South Dublin County Council",
+            "reference": "SD25A/0220W",
+            "received_date": "2025-09-17",
+            "status": "FINAL GRANT"
+          },
+          {
+            "object_id": 449082,
+            "authority": "South Dublin County Council",
+            "reference": "SD25A/0221W",
+            "received_date": "2025-09-17",
+            "status": "FINAL GRANT"
+          },
+          {
+            "object_id": 442642,
+            "authority": "South Dublin County Council",
+            "reference": " ED25/0040",
+            "received_date": "2025-05-20",
+            "status": "DECISION"
+          },
+          {
+            "object_id": 449078,
+            "authority": "South Dublin County Council",
+            "reference": "SD25A/0101W",
+            "received_date": "2025-04-29",
+            "status": "FINAL GRANT"
+          },
+          {
+            "object_id": 448282,
+            "authority": "South Dublin County Council",
+            "reference": "SD24A/0118",
+            "received_date": "2024-05-14",
+            "status": "FINAL GRANT"
+          },
+          {
+            "object_id": 447415,
+            "authority": "South Dublin County Council",
+            "reference": "SD24A/0052",
+            "received_date": "2024-03-14",
+            "status": "FINAL GRANT"
+          },
+          {
+            "object_id": 447203,
+            "authority": "South Dublin County Council",
+            "reference": "SD23A/0327",
+            "received_date": "2023-12-13",
+            "status": "DECISION"
+          },
+          {
+            "object_id": 447846,
+            "authority": "South Dublin County Council",
+            "reference": "SD23A/0144",
+            "received_date": "2023-06-22",
+            "status": "FINAL GRANT"
+          },
+          {
+            "object_id": 436035,
+            "authority": "South Dublin County Council",
+            "reference": "SD23A/0102",
+            "received_date": "2023-05-09",
+            "status": "FINAL GRANT"
+          },
+          {
+            "object_id": 446509,
+            "authority": "South Dublin County Council",
+            "reference": "SD23A/0033",
+            "received_date": "2023-02-17",
+            "status": "FINAL GRANT"
+          },
+          {
+            "object_id": 445896,
+            "authority": "South Dublin County Council",
+            "reference": "SD22A/0380",
+            "received_date": "2022-10-06",
+            "status": "DECISION"
+          },
+          {
+            "object_id": 440973,
+            "authority": "South Dublin County Council",
+            "reference": "SD22A/0310",
+            "received_date": "2022-07-25",
+            "status": "DECISION"
+          },
+          {
+            "object_id": 445169,
+            "authority": "South Dublin County Council",
+            "reference": "SD22A/0281",
+            "received_date": "2022-06-21",
+            "status": "DECISION"
+          },
+          {
+            "object_id": 423301,
+            "authority": "South Dublin County Council",
+            "reference": "SD22A/0100",
+            "received_date": "2022-04-07",
+            "status": "DECISION"
+          },
+          {
+            "object_id": 444810,
+            "authority": "South Dublin County Council",
+            "reference": "SD21A/0111",
+            "received_date": "2021-05-11",
+            "status": "DECISION FOLLOWING A.I."
+          },
+          {
+            "object_id": 447748,
+            "authority": "South Dublin County Council",
+            "reference": "SD21A/0062",
+            "received_date": "2021-03-16",
+            "status": "DECISION FOLLOWING A.I."
+          },
+          {
+            "object_id": 446868,
+            "authority": "South Dublin County Council",
+            "reference": "SD20A/0330",
+            "received_date": "2020-12-11",
+            "status": "DECISION"
+          },
+          {
+            "object_id": 450091,
+            "authority": "South Dublin County Council",
+            "reference": "SD20A/0270",
+            "received_date": "2020-10-23",
+            "status": "DECISION"
+          }
+        ]
+      }
+    },
+    {
+      "objectId": 27666,
+      "label": "Cork City urban sample",
+      "reference": "2544274",
+      "authority": "Cork City Council",
+      "kind": "urban",
+      "ok": true,
+      "official_attributes": {
+        "authority": "Cork City Council",
+        "reference": "2544274",
+        "received_date": "2025-11-04",
+        "status": "INCOMPLETED APPLICATION"
+      },
+      "boundary": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 281,
+            "response_bytes": 277438,
+            "features_returned": 438,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 5,
+          "nearest_distance_m": 0,
+          "overlap_percent": 97.76,
+          "matches": [
+            {
+              "feature_key": "CCLA00026643",
+              "name": "Cork City Council",
+              "category": "R2",
+              "attributes": {
+                "ZONE_GZT": "R2",
+                "LIVE_SITE": "Y",
+                "PARCEL_ID": "CCLA00026643",
+                "SITE_AREA": 0.6675382,
+                "DATE_ADDED": "2022-08-08",
+                "LOCAL_AUTHORITY_NAME": "Cork City Council"
+              },
+              "intersection_area_m2": 2507.472990947656,
+              "overlap_percent": "94.53"
+            },
+            {
+              "feature_key": "CCLA00026656",
+              "name": "Cork City Council",
+              "category": "R2",
+              "attributes": {
+                "ZONE_GZT": "R2",
+                "LIVE_SITE": "Y",
+                "PARCEL_ID": "CCLA00026656",
+                "SITE_AREA": 0.1043302,
+                "DATE_ADDED": "2022-08-08",
+                "LOCAL_AUTHORITY_NAME": "Cork City Council"
+              },
+              "intersection_area_m2": 2.6128085668654345e-8,
+              "overlap_percent": "0.00"
+            },
+            {
+              "feature_key": "CCLA00026657",
+              "name": "Cork City Council",
+              "category": "R2",
+              "attributes": {
+                "ZONE_GZT": "R2",
+                "LIVE_SITE": "Y",
+                "PARCEL_ID": "CCLA00026657",
+                "SITE_AREA": 0.1220678,
+                "DATE_ADDED": "2022-08-08",
+                "LOCAL_AUTHORITY_NAME": "Cork City Council"
+              },
+              "intersection_area_m2": 0.000567150252729976,
+              "overlap_percent": "0.00"
+            },
+            {
+              "feature_key": "CCLA00026661",
+              "name": "Cork City Council",
+              "category": "R2",
+              "attributes": {
+                "ZONE_GZT": "R2",
+                "LIVE_SITE": "Y",
+                "PARCEL_ID": "CCLA00026661",
+                "SITE_AREA": 0.008770802,
+                "DATE_ADDED": "2022-08-08",
+                "LOCAL_AUTHORITY_NAME": "Cork City Council"
+              },
+              "intersection_area_m2": 85.61955037352422,
+              "overlap_percent": "3.23"
+            },
+            {
+              "feature_key": "CCLA00026662",
+              "name": "Cork City Council",
+              "category": "R2",
+              "attributes": {
+                "ZONE_GZT": "R2",
+                "LIVE_SITE": "Y",
+                "PARCEL_ID": "CCLA00026662",
+                "SITE_AREA": 0.113246,
+                "DATE_ADDED": "2022-08-08",
+                "LOCAL_AUTHORITY_NAME": "Cork City Council"
+              },
+              "intersection_area_m2": 0.00015907333409486747,
+              "overlap_percent": "0.00"
+            }
+          ]
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 138,
+            "response_bytes": 137997,
+            "features_returned": 8,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "hash:87fdf124818bdd7cb79031a50d409486",
+              "name": "Cork City Development Plan 2022-2028 Variation No. 3 (NPF Implementation)",
+              "category": "R2",
+              "attributes": {
+                "LA_CODE": "CI",
+                "LA_NAME": "Cork City",
+                "PLAN_ID": "CI-002",
+                "PLAN_TO": "2028-08-08",
+                "ZONE_GZT": "R2",
+                "PLAN_FROM": "2022-08-08",
+                "PLAN_NAME": "Cork City Development Plan 2022-2028 Variation No. 3 (NPF Implementation)",
+                "ZONE_ORIG": "Sustainable Residential Neighbourhoods",
+                "PLAN_LEVEL": "DP",
+                "UPLOAD_DATE": "2026-09-07",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": 2652.5789713853637,
+              "overlap_percent": "100.00"
+            }
+          ]
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 186,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 240,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 195,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 193,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 364,
+            "response_bytes": 761,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 2,
+          "nearest_distance_m": "117.3",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "20906417",
+              "name": "Copperalley Bridge",
+              "category": "bridge",
+              "attributes": {
+                "NAME": "Copperalley Bridge",
+                "TOWN": "Riverstown",
+                "COUNTY": "CORK",
+                "DATETO": 1790,
+                "RATING": "Regional",
+                "REG_NO": 20906417,
+                "DATEFROM": 1770,
+                "TOWNLAND": "BROOKLODGE, RIVERSTOWN",
+                "ORIGINAL_TYPE": "bridge",
+                "IN_USE_AS_TYPE": "bridge"
+              },
+              "distance_m": "117.3"
+            },
+            {
+              "feature_key": "20906414",
+              "name": "Riverstown House",
+              "category": "country house",
+              "attributes": {
+                "NAME": "Riverstown House",
+                "TOWN": "Riverstown",
+                "COUNTY": "CORK",
+                "DATETO": 1720,
+                "RATING": "National",
+                "REG_NO": 20906414,
+                "DATEFROM": 1700,
+                "TOWNLAND": "RIVERSTOWN",
+                "ORIGINAL_TYPE": "country house",
+                "IN_USE_AS_TYPE": "country house"
+              },
+              "distance_m": "230.1"
+            }
+          ]
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 177,
+            "response_bytes": 641,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 2,
+          "nearest_distance_m": "223.1",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "CO09442",
+              "name": "RIVERSTOWN",
+              "category": "Country house",
+              "attributes": {
+                "SMRS": "CO064-051----",
+                "COUNTY": "CORK",
+                "TOWNLAND": "RIVERSTOWN",
+                "ENTITY_ID": "CO09442",
+                "ZONE_ID_1": "R180377",
+                "CLASS_CODE": "CYHO",
+                "MONUMENT_CLASS": "Country house"
+              },
+              "distance_m": "223.1"
+            },
+            {
+              "feature_key": "CO10809",
+              "name": "BALLINGLANNA",
+              "category": "Distillery",
+              "attributes": {
+                "SMRS": "CO075-003----",
+                "COUNTY": "CORK",
+                "TOWNLAND": "BALLINGLANNA",
+                "ENTITY_ID": "CO10809",
+                "ZONE_ID_1": "R178503",
+                "CLASS_CODE": "DIST",
+                "MONUMENT_CLASS": "Distillery"
+              },
+              "distance_m": "238.5"
+            }
+          ]
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 182,
+            "response_bytes": 7363,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "163.3",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "R180377",
+              "name": null,
+              "category": "SMR_ZONE",
+              "attributes": {
+                "ZONE_ID": "R180377"
+              },
+              "distance_m": "163.3"
+            }
+          ]
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 2671,
+            "response_bytes": 5118423,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 2,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "hash:2a620635cd96dcc0931dd98022b6b40e",
+              "name": "Homes in this area have a Lower Risk of radon levels above the Reference Level",
+              "category": "3_M",
+              "attributes": {
+                "hra": 0,
+                "category": "3_M",
+                "category_1": "Homes in this area have a Lower Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": 332.52194394280696,
+              "overlap_percent": "12.54"
+            },
+            {
+              "feature_key": "hash:cfdd8ab9fceb407a9815aea566092541",
+              "name": "Homes in this area have a High Risk of radon levels above the Reference Level",
+              "category": "4_H",
+              "attributes": {
+                "hra": 1,
+                "category": "4_H",
+                "category_1": "Homes in this area have a High Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": 2320.0570274416573,
+              "overlap_percent": "87.46"
+            }
+          ]
+        }
+      },
+      "point": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 281,
+            "response_bytes": 277438,
+            "features_returned": 438,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "CCLA00026643",
+              "name": "Cork City Council",
+              "category": "R2",
+              "attributes": {
+                "ZONE_GZT": "R2",
+                "LIVE_SITE": "Y",
+                "PARCEL_ID": "CCLA00026643",
+                "SITE_AREA": 0.6675382,
+                "DATE_ADDED": "2022-08-08",
+                "LOCAL_AUTHORITY_NAME": "Cork City Council"
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 138,
+            "response_bytes": 137997,
+            "features_returned": 8,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:87fdf124818bdd7cb79031a50d409486",
+              "name": "Cork City Development Plan 2022-2028 Variation No. 3 (NPF Implementation)",
+              "category": "R2",
+              "attributes": {
+                "LA_CODE": "CI",
+                "LA_NAME": "Cork City",
+                "PLAN_ID": "CI-002",
+                "PLAN_TO": "2028-08-08",
+                "ZONE_GZT": "R2",
+                "PLAN_FROM": "2022-08-08",
+                "PLAN_NAME": "Cork City Development Plan 2022-2028 Variation No. 3 (NPF Implementation)",
+                "ZONE_ORIG": "Sustainable Residential Neighbourhoods",
+                "PLAN_LEVEL": "DP",
+                "UPLOAD_DATE": "2026-09-07",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 186,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 240,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 195,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 193,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 364,
+            "response_bytes": 761,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 2,
+          "nearest_distance_m": "168.6",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "20906417",
+              "name": "Copperalley Bridge",
+              "category": "bridge",
+              "attributes": {
+                "NAME": "Copperalley Bridge",
+                "TOWN": "Riverstown",
+                "COUNTY": "CORK",
+                "DATETO": 1790,
+                "RATING": "Regional",
+                "REG_NO": 20906417,
+                "DATEFROM": 1770,
+                "TOWNLAND": "BROOKLODGE, RIVERSTOWN",
+                "ORIGINAL_TYPE": "bridge",
+                "IN_USE_AS_TYPE": "bridge"
+              },
+              "distance_m": "168.6"
+            },
+            {
+              "feature_key": "20906414",
+              "name": "Riverstown House",
+              "category": "country house",
+              "attributes": {
+                "NAME": "Riverstown House",
+                "TOWN": "Riverstown",
+                "COUNTY": "CORK",
+                "DATETO": 1720,
+                "RATING": "National",
+                "REG_NO": 20906414,
+                "DATEFROM": 1700,
+                "TOWNLAND": "RIVERSTOWN",
+                "ORIGINAL_TYPE": "country house",
+                "IN_USE_AS_TYPE": "country house"
+              },
+              "distance_m": "275.7"
+            }
+          ]
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 177,
+            "response_bytes": 641,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 2,
+          "nearest_distance_m": "268.9",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "CO09442",
+              "name": "RIVERSTOWN",
+              "category": "Country house",
+              "attributes": {
+                "SMRS": "CO064-051----",
+                "COUNTY": "CORK",
+                "TOWNLAND": "RIVERSTOWN",
+                "ENTITY_ID": "CO09442",
+                "ZONE_ID_1": "R180377",
+                "CLASS_CODE": "CYHO",
+                "MONUMENT_CLASS": "Country house"
+              },
+              "distance_m": "268.9"
+            },
+            {
+              "feature_key": "CO10809",
+              "name": "BALLINGLANNA",
+              "category": "Distillery",
+              "attributes": {
+                "SMRS": "CO075-003----",
+                "COUNTY": "CORK",
+                "TOWNLAND": "BALLINGLANNA",
+                "ENTITY_ID": "CO10809",
+                "ZONE_ID_1": "R178503",
+                "CLASS_CODE": "DIST",
+                "MONUMENT_CLASS": "Distillery"
+              },
+              "distance_m": "284.1"
+            }
+          ]
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 182,
+            "response_bytes": 7363,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "208.9",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "R180377",
+              "name": null,
+              "category": "SMR_ZONE",
+              "attributes": {
+                "ZONE_ID": "R180377"
+              },
+              "distance_m": "208.9"
+            }
+          ]
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 2671,
+            "response_bytes": 5118423,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:cfdd8ab9fceb407a9815aea566092541",
+              "name": "Homes in this area have a High Risk of radon levels above the Reference Level",
+              "category": "4_H",
+              "attributes": {
+                "hra": 1,
+                "category": "4_H",
+                "category_1": "Homes in this area have a High Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        }
+      },
+      "boundary_only_intersections": [],
+      "point_only_intersections": [],
+      "official_on_demand_overlap_query": {
+        "ok": true,
+        "query_runtime_ms": 207,
+        "returned": 37,
+        "applications": [
+          {
+            "object_id": 23034,
+            "authority": "Cork City Council",
+            "reference": "2543824",
+            "received_date": "2025-04-22",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 23438,
+            "authority": "Cork City Council",
+            "reference": "2543762",
+            "received_date": "2025-03-31",
+            "status": "WITHDRAWN"
+          },
+          {
+            "object_id": 23223,
+            "authority": "Cork City Council",
+            "reference": "2341728",
+            "received_date": "2023-01-25",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 30692,
+            "authority": "Cork City Council",
+            "reference": "2240867",
+            "received_date": "2022-02-11",
+            "status": "WITHDRAWN"
+          },
+          {
+            "object_id": 24649,
+            "authority": "Cork City Council",
+            "reference": "2140671",
+            "received_date": "2021-11-19",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 23021,
+            "authority": "Cork City Council",
+            "reference": "2140541",
+            "received_date": "2021-10-04",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 24605,
+            "authority": "Cork City Council",
+            "reference": "2140507",
+            "received_date": "2021-09-17",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 22156,
+            "authority": "Cork City Council",
+            "reference": "2140467",
+            "received_date": "2021-09-03",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 25764,
+            "authority": "Cork City Council",
+            "reference": "2039512",
+            "received_date": "2020-09-01",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 32972,
+            "authority": "Cork City Council",
+            "reference": "2039459",
+            "received_date": "2020-08-07",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 33928,
+            "authority": "Cork City Council",
+            "reference": "2039381",
+            "received_date": "2020-07-06",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 33795,
+            "authority": "Cork City Council",
+            "reference": "2039344",
+            "received_date": "2020-06-16",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 28898,
+            "authority": "Cork City Council",
+            "reference": "2039229",
+            "received_date": "2020-04-07",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 33300,
+            "authority": "Cork City Council",
+            "reference": "1939006",
+            "received_date": "2019-12-20",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 26038,
+            "authority": "Cork City Council",
+            "reference": "1938799",
+            "received_date": "2019-10-16",
+            "status": "INCOMPLETED APPLICATION"
+          },
+          {
+            "object_id": 25580,
+            "authority": "Cork City Council",
+            "reference": "195356",
+            "received_date": "2019-05-27",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 20949,
+            "authority": "Cork City Council",
+            "reference": "195095",
+            "received_date": "2019-05-01",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 25154,
+            "authority": "Cork City Council",
+            "reference": "194946",
+            "received_date": "2019-04-16",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 24285,
+            "authority": "Cork City Council",
+            "reference": "194798",
+            "received_date": "2019-04-01",
+            "status": "INCOMPLETED APPLICATION"
+          },
+          {
+            "object_id": 22143,
+            "authority": "Cork City Council",
+            "reference": "194696",
+            "received_date": "2019-03-21",
+            "status": "APPLICATION FINALISED"
+          }
+        ]
+      }
+    },
+    {
+      "objectId": 156706,
+      "label": "Cork County rural sample",
+      "reference": "26/2880",
+      "authority": "Cork County Council",
+      "kind": "rural",
+      "ok": true,
+      "official_attributes": {
+        "authority": "Cork County Council",
+        "reference": "26/2880",
+        "received_date": "2026-11-06",
+        "status": "Awaiting Technical Validation                    "
+      },
+      "boundary": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 183,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 154,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 188,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 235,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 195,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 182,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 192,
+            "response_bytes": 390,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "188.1",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "20908912",
+              "name": "BALLYBRANAGH",
+              "category": "house",
+              "attributes": {
+                "COUNTY": "CORK",
+                "DATETO": 1830,
+                "RATING": "Regional",
+                "REG_NO": 20908912,
+                "DATEFROM": 1810,
+                "TOWNLAND": "BALLYBRANAGH",
+                "ORIGINAL_TYPE": "house"
+              },
+              "distance_m": "188.1"
+            }
+          ]
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 189,
+            "response_bytes": 914,
+            "features_returned": 3,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 2,
+          "nearest_distance_m": "219.7",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "CO12345",
+              "name": "BALLYBRANAGH",
+              "category": "Kiln - lime",
+              "attributes": {
+                "SMRS": "CO089-001----",
+                "COUNTY": "CORK",
+                "TOWNLAND": "BALLYBRANAGH",
+                "ENTITY_ID": "CO12345",
+                "ZONE_ID_1": "R130259",
+                "CLASS_CODE": "LIME",
+                "MONUMENT_CLASS": "Kiln - lime"
+              },
+              "distance_m": "219.7"
+            },
+            {
+              "feature_key": "CO12429",
+              "name": "BALLYBRANAGH",
+              "category": "Enclosure",
+              "attributes": {
+                "SMRS": "CO089-073----",
+                "COUNTY": "CORK",
+                "TOWNLAND": "BALLYBRANAGH",
+                "ENTITY_ID": "CO12429",
+                "ZONE_ID_1": "R130259",
+                "CLASS_CODE": "ENCL",
+                "MONUMENT_CLASS": "Enclosure"
+              },
+              "distance_m": "226.6"
+            }
+          ]
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 203,
+            "response_bytes": 5882,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "166.8",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "R130259",
+              "name": null,
+              "category": "SMR_ZONE",
+              "attributes": {
+                "ZONE_ID": "R130259"
+              },
+              "distance_m": "166.8"
+            }
+          ]
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 373,
+            "response_bytes": 43605,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "hash:2092980fa9cb7f6db17b53036010d27c",
+              "name": "Homes in this area have a High Risk of radon levels above the Reference Level",
+              "category": "4_H",
+              "attributes": {
+                "hra": 1,
+                "category": "4_H",
+                "category_1": "Homes in this area have a High Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": 136071.74118875337,
+              "overlap_percent": "100.00"
+            }
+          ]
+        }
+      },
+      "point": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 183,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 154,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 188,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 235,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 195,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 182,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 192,
+            "response_bytes": 390,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 189,
+            "response_bytes": 914,
+            "features_returned": 3,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 203,
+            "response_bytes": 5882,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 373,
+            "response_bytes": 43605,
+            "features_returned": 2,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:2092980fa9cb7f6db17b53036010d27c",
+              "name": "Homes in this area have a High Risk of radon levels above the Reference Level",
+              "category": "4_H",
+              "attributes": {
+                "hra": 1,
+                "category": "4_H",
+                "category_1": "Homes in this area have a High Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        }
+      },
+      "boundary_only_intersections": [],
+      "point_only_intersections": [],
+      "official_on_demand_overlap_query": {
+        "ok": true,
+        "query_runtime_ms": 108,
+        "returned": 39,
+        "applications": [
+          {
+            "object_id": 76279,
+            "authority": "Cork County Council",
+            "reference": "26/2137",
+            "received_date": "2026-08-13",
+            "status": "Decision Issued                                  "
+          },
+          {
+            "object_id": 54798,
+            "authority": "Cork County Council",
+            "reference": "26/2017",
+            "received_date": "2026-07-29",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 156141,
+            "authority": "Cork County Council",
+            "reference": "26/1843",
+            "received_date": "2026-07-09",
+            "status": "Invalid - Prepare Letters                        "
+          },
+          {
+            "object_id": 50138,
+            "authority": "Cork County Council",
+            "reference": "26/1739",
+            "received_date": "2026-06-29",
+            "status": "Invalid - Case Closed                            "
+          },
+          {
+            "object_id": 156828,
+            "authority": "Cork County Council",
+            "reference": "26/1641",
+            "received_date": "2026-06-19",
+            "status": "Invalid - Case Closed                            "
+          },
+          {
+            "object_id": 110207,
+            "authority": "Cork County Council",
+            "reference": "26/0037",
+            "received_date": "2026-01-12",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 54491,
+            "authority": "Cork County Council",
+            "reference": "25/5200",
+            "received_date": "2025-06-23",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 120293,
+            "authority": "Cork County Council",
+            "reference": "25/4802",
+            "received_date": "2025-04-30",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 66772,
+            "authority": "Cork County Council",
+            "reference": "24/5610",
+            "received_date": "2024-08-26",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 121021,
+            "authority": "Cork County Council",
+            "reference": "24/4274",
+            "received_date": "2024-02-20",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 148860,
+            "authority": "Cork County Council",
+            "reference": "22/5958",
+            "received_date": "2022-08-26",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 121142,
+            "authority": "Cork County Council",
+            "reference": "21/5524",
+            "received_date": "2021-06-01",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 150130,
+            "authority": "Cork County Council",
+            "reference": "21/5521",
+            "received_date": "2021-06-01",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 150115,
+            "authority": "Cork County Council",
+            "reference": "19/7104",
+            "received_date": "2019-12-23",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 115508,
+            "authority": "Cork County Council",
+            "reference": "19/4762",
+            "received_date": "2019-03-28",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 147846,
+            "authority": "Cork County Council",
+            "reference": "18/4784",
+            "received_date": "2018-04-03",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 156172,
+            "authority": "Cork County Council",
+            "reference": "18/4258",
+            "received_date": "2018-02-05",
+            "status": "Application Closed                               "
+          },
+          {
+            "object_id": 156186,
+            "authority": "Cork County Council",
+            "reference": "18/4051",
+            "received_date": "2018-01-12",
+            "status": "INCOMPLETED APPLICATION"
+          },
+          {
+            "object_id": 121416,
+            "authority": "Cork County Council",
+            "reference": "17/4572",
+            "received_date": "2017-03-10",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 103449,
+            "authority": "Cork County Council",
+            "reference": "16/4851",
+            "received_date": "2016-04-18",
+            "status": "APPLICATION FINALISED"
+          }
+        ]
+      }
+    },
+    {
+      "objectId": 293754,
+      "label": "Kerry rural sample",
+      "reference": "2661243",
+      "authority": "Kerry County Council",
+      "kind": "rural",
+      "ok": true,
+      "official_attributes": {
+        "authority": "Kerry County Council",
+        "reference": "2661243",
+        "received_date": "2026-12-09",
+        "status": "NEW APPLICATION"
+      },
+      "boundary": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 188,
+            "response_bytes": 67417,
+            "features_returned": 27,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "7.4",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "KY0000000335",
+              "name": "Kerry County Council",
+              "category": "R2",
+              "attributes": {
+                "ZONE_GZT": "R2",
+                "LIVE_SITE": "Y",
+                "PARCEL_ID": "KY0000000335",
+                "SITE_AREA": 0.481734,
+                "DATE_ADDED": "2022-01-01",
+                "LOCAL_AUTHORITY_NAME": "Kerry County Council"
+              },
+              "distance_m": "7.4"
+            }
+          ]
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 192,
+            "response_bytes": 172206,
+            "features_returned": 9,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": 97.31,
+          "matches": [
+            {
+              "feature_key": "hash:d5f8a4efa1bf7bcfdefb4a039c26b5b6",
+              "name": "Kenmare Minicipal District Local Area Plan 2024-2030",
+              "category": "M2",
+              "attributes": {
+                "LA_CODE": "KE",
+                "LA_NAME": "Kerry",
+                "PLAN_ID": "KE-001",
+                "PLAN_TO": "2030-05-23",
+                "ZONE_GZT": "M2",
+                "PLAN_FROM": "2024-05-24",
+                "PLAN_NAME": "Kenmare Minicipal District Local Area Plan 2024-2030",
+                "ZONE_ORIG": "Town/Village Centre",
+                "PLAN_LEVEL": "LAP",
+                "UPLOAD_DATE": "2024-06-24",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": 196.31975450038527,
+              "overlap_percent": "97.31"
+            }
+          ]
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 194,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 259,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 193,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 809,
+            "response_bytes": 569951,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "282.7",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:44ca83441aaa343ca8193663f2ef79a3",
+              "name": "Valencia River Estuary",
+              "category": "pNHA",
+              "attributes": {
+                "HA": 673.208526141,
+                "COUNTY": "ke",
+                "VERSION": 1,
+                "SITECODE": "001383",
+                "SITE_NAME": "Valencia River Estuary",
+                "SourcScale": "1:10560",
+                "Source_CRS": "Irish Grid"
+              },
+              "distance_m": "282.7"
+            }
+          ]
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 198,
+            "response_bytes": 1450,
+            "features_returned": 4,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 3,
+          "nearest_distance_m": "176.7",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "21400902",
+              "name": "Cahersiveen",
+              "category": "library/archive",
+              "attributes": {
+                "TOWN": "Cahersiveen",
+                "COUNTY": "KERRY",
+                "DATETO": 1915,
+                "RATING": "Regional",
+                "REG_NO": 21400902,
+                "DATEFROM": 1905,
+                "TOWNLAND": "CAHERSIVEEN",
+                "ORIGINAL_TYPE": "library/archive",
+                "IN_USE_AS_TYPE": "library/archive"
+              },
+              "distance_m": "176.7"
+            },
+            {
+              "feature_key": "21400909",
+              "name": "Murphy's",
+              "category": "house",
+              "attributes": {
+                "NAME": "Murphy's",
+                "TOWN": "Cahersiveen",
+                "COUNTY": "KERRY",
+                "DATETO": 1920,
+                "RATING": "Regional",
+                "REG_NO": 21400909,
+                "DATEFROM": 1880,
+                "TOWNLAND": "CAHERSIVEEN",
+                "ORIGINAL_TYPE": "house",
+                "IN_USE_AS_TYPE": "house"
+              },
+              "distance_m": "272.2"
+            },
+            {
+              "feature_key": "21400901",
+              "name": "The Old Barracks",
+              "category": "RIC barracks",
+              "attributes": {
+                "NAME": "The Old Barracks",
+                "TOWN": "Cahersiveen",
+                "COUNTY": "KERRY",
+                "DATETO": 1880,
+                "RATING": "Regional",
+                "REG_NO": 21400901,
+                "DATEFROM": 1865,
+                "TOWNLAND": "CAHERSIVEEN",
+                "ORIGINAL_TYPE": "RIC barracks",
+                "IN_USE_AS_TYPE": "heritage centre/interpretative centre"
+              },
+              "distance_m": "277.1"
+            }
+          ]
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 187,
+            "response_bytes": 920,
+            "features_returned": 3,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 3,
+          "nearest_distance_m": "255.3",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "KE11517",
+              "name": "CAHERSIVEEN",
+              "category": "Souterrain",
+              "attributes": {
+                "SMRS": "KE079-046002-",
+                "COUNTY": "KERRY",
+                "TOWNLAND": "CAHERSIVEEN",
+                "ENTITY_ID": "KE11517",
+                "ZONE_ID_1": "R101843",
+                "CLASS_CODE": "SOUT",
+                "MONUMENT_CLASS": "Souterrain"
+              },
+              "distance_m": "255.3"
+            },
+            {
+              "feature_key": "KE07281",
+              "name": "CAHERSIVEEN",
+              "category": "Ringfort - cashel",
+              "attributes": {
+                "SMRS": "KE079-046----",
+                "COUNTY": "KERRY",
+                "TOWNLAND": "CAHERSIVEEN",
+                "ENTITY_ID": "KE07281",
+                "ZONE_ID_1": "R101843",
+                "CLASS_CODE": "CASH",
+                "MONUMENT_CLASS": "Ringfort - cashel"
+              },
+              "distance_m": "262.3"
+            },
+            {
+              "feature_key": "KE07282",
+              "name": "CAHERSIVEEN",
+              "category": "Souterrain",
+              "attributes": {
+                "SMRS": "KE079-046001-",
+                "COUNTY": "KERRY",
+                "TOWNLAND": "CAHERSIVEEN",
+                "ENTITY_ID": "KE07282",
+                "ZONE_ID_1": "R101843",
+                "CLASS_CODE": "SOUT",
+                "MONUMENT_CLASS": "Souterrain"
+              },
+              "distance_m": "268.6"
+            }
+          ]
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 183,
+            "response_bytes": 2705,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "188.6",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "R101843",
+              "name": null,
+              "category": "SMR_ZONE",
+              "attributes": {
+                "ZONE_ID": "R101843"
+              },
+              "distance_m": "188.6"
+            }
+          ]
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 247,
+            "response_bytes": 204521,
+            "features_returned": 3,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "hash:44836366e0e1880d3dfd57bc9d038b79",
+              "name": "Homes in this area have a Lower Risk of radon levels above the Reference Level",
+              "category": "3_M",
+              "attributes": {
+                "hra": 0,
+                "category": "3_M",
+                "category_1": "Homes in this area have a Lower Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": 201.73785260262395,
+              "overlap_percent": "100.00"
+            }
+          ]
+        }
+      },
+      "point": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 188,
+            "response_bytes": 67417,
+            "features_returned": 27,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "26.9",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "KY0000000335",
+              "name": "Kerry County Council",
+              "category": "R2",
+              "attributes": {
+                "ZONE_GZT": "R2",
+                "LIVE_SITE": "Y",
+                "PARCEL_ID": "KY0000000335",
+                "SITE_AREA": 0.481734,
+                "DATE_ADDED": "2022-01-01",
+                "LOCAL_AUTHORITY_NAME": "Kerry County Council"
+              },
+              "distance_m": "26.9"
+            }
+          ]
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 192,
+            "response_bytes": 172206,
+            "features_returned": 9,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:d5f8a4efa1bf7bcfdefb4a039c26b5b6",
+              "name": "Kenmare Minicipal District Local Area Plan 2024-2030",
+              "category": "M2",
+              "attributes": {
+                "LA_CODE": "KE",
+                "LA_NAME": "Kerry",
+                "PLAN_ID": "KE-001",
+                "PLAN_TO": "2030-05-23",
+                "ZONE_GZT": "M2",
+                "PLAN_FROM": "2024-05-24",
+                "PLAN_NAME": "Kenmare Minicipal District Local Area Plan 2024-2030",
+                "ZONE_ORIG": "Town/Village Centre",
+                "PLAN_LEVEL": "LAP",
+                "UPLOAD_DATE": "2024-06-24",
+                "CURRENT_PLAN": 1
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 194,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 259,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 193,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 809,
+            "response_bytes": 569951,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 198,
+            "response_bytes": 1450,
+            "features_returned": 4,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 3,
+          "nearest_distance_m": "181.0",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "21400902",
+              "name": "Cahersiveen",
+              "category": "library/archive",
+              "attributes": {
+                "TOWN": "Cahersiveen",
+                "COUNTY": "KERRY",
+                "DATETO": 1915,
+                "RATING": "Regional",
+                "REG_NO": 21400902,
+                "DATEFROM": 1905,
+                "TOWNLAND": "CAHERSIVEEN",
+                "ORIGINAL_TYPE": "library/archive",
+                "IN_USE_AS_TYPE": "library/archive"
+              },
+              "distance_m": "181.0"
+            },
+            {
+              "feature_key": "21400909",
+              "name": "Murphy's",
+              "category": "house",
+              "attributes": {
+                "NAME": "Murphy's",
+                "TOWN": "Cahersiveen",
+                "COUNTY": "KERRY",
+                "DATETO": 1920,
+                "RATING": "Regional",
+                "REG_NO": 21400909,
+                "DATEFROM": 1880,
+                "TOWNLAND": "CAHERSIVEEN",
+                "ORIGINAL_TYPE": "house",
+                "IN_USE_AS_TYPE": "house"
+              },
+              "distance_m": "276.1"
+            },
+            {
+              "feature_key": "21400901",
+              "name": "The Old Barracks",
+              "category": "RIC barracks",
+              "attributes": {
+                "NAME": "The Old Barracks",
+                "TOWN": "Cahersiveen",
+                "COUNTY": "KERRY",
+                "DATETO": 1880,
+                "RATING": "Regional",
+                "REG_NO": 21400901,
+                "DATEFROM": 1865,
+                "TOWNLAND": "CAHERSIVEEN",
+                "ORIGINAL_TYPE": "RIC barracks",
+                "IN_USE_AS_TYPE": "heritage centre/interpretative centre"
+              },
+              "distance_m": "294.8"
+            }
+          ]
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 187,
+            "response_bytes": 920,
+            "features_returned": 3,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 3,
+          "nearest_distance_m": "274.7",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "KE11517",
+              "name": "CAHERSIVEEN",
+              "category": "Souterrain",
+              "attributes": {
+                "SMRS": "KE079-046002-",
+                "COUNTY": "KERRY",
+                "TOWNLAND": "CAHERSIVEEN",
+                "ENTITY_ID": "KE11517",
+                "ZONE_ID_1": "R101843",
+                "CLASS_CODE": "SOUT",
+                "MONUMENT_CLASS": "Souterrain"
+              },
+              "distance_m": "274.7"
+            },
+            {
+              "feature_key": "KE07281",
+              "name": "CAHERSIVEEN",
+              "category": "Ringfort - cashel",
+              "attributes": {
+                "SMRS": "KE079-046----",
+                "COUNTY": "KERRY",
+                "TOWNLAND": "CAHERSIVEEN",
+                "ENTITY_ID": "KE07281",
+                "ZONE_ID_1": "R101843",
+                "CLASS_CODE": "CASH",
+                "MONUMENT_CLASS": "Ringfort - cashel"
+              },
+              "distance_m": "281.7"
+            },
+            {
+              "feature_key": "KE07282",
+              "name": "CAHERSIVEEN",
+              "category": "Souterrain",
+              "attributes": {
+                "SMRS": "KE079-046001-",
+                "COUNTY": "KERRY",
+                "TOWNLAND": "CAHERSIVEEN",
+                "ENTITY_ID": "KE07282",
+                "ZONE_ID_1": "R101843",
+                "CLASS_CODE": "SOUT",
+                "MONUMENT_CLASS": "Souterrain"
+              },
+              "distance_m": "288.0"
+            }
+          ]
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 183,
+            "response_bytes": 2705,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "207.9",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "R101843",
+              "name": null,
+              "category": "SMR_ZONE",
+              "attributes": {
+                "ZONE_ID": "R101843"
+              },
+              "distance_m": "207.9"
+            }
+          ]
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 247,
+            "response_bytes": 204521,
+            "features_returned": 3,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:44836366e0e1880d3dfd57bc9d038b79",
+              "name": "Homes in this area have a Lower Risk of radon levels above the Reference Level",
+              "category": "3_M",
+              "attributes": {
+                "hra": 0,
+                "category": "3_M",
+                "category_1": "Homes in this area have a Lower Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        }
+      },
+      "boundary_only_intersections": [],
+      "point_only_intersections": [],
+      "official_on_demand_overlap_query": {
+        "ok": true,
+        "query_runtime_ms": 113,
+        "returned": 39,
+        "applications": [
+          {
+            "object_id": 296207,
+            "authority": "Kerry County Council",
+            "reference": "2661105",
+            "received_date": "2026-11-07",
+            "status": "NEW APPLICATION"
+          },
+          {
+            "object_id": 292090,
+            "authority": "Kerry County Council",
+            "reference": "2660933",
+            "received_date": "2026-09-28",
+            "status": "DECISION MADE"
+          },
+          {
+            "object_id": 304778,
+            "authority": "Kerry County Council",
+            "reference": "2660830",
+            "received_date": "2026-09-01",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 304186,
+            "authority": "Kerry County Council",
+            "reference": "2660802",
+            "received_date": "2026-08-25",
+            "status": "FURTHER INFORMATION"
+          },
+          {
+            "object_id": 298667,
+            "authority": "Kerry County Council",
+            "reference": "2660698",
+            "received_date": "2026-07-23",
+            "status": "FURTHER INFORMATION"
+          },
+          {
+            "object_id": 293749,
+            "authority": "Kerry County Council",
+            "reference": "2660462",
+            "received_date": "2026-05-26",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 299307,
+            "authority": "Kerry County Council",
+            "reference": "2560451",
+            "received_date": "2025-05-28",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 292198,
+            "authority": "Kerry County Council",
+            "reference": "2560066",
+            "received_date": "2025-02-10",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 299653,
+            "authority": "Kerry County Council",
+            "reference": "2560018",
+            "received_date": "2025-01-20",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 293039,
+            "authority": "Kerry County Council",
+            "reference": "2460875",
+            "received_date": "2024-11-08",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 296048,
+            "authority": "Kerry County Council",
+            "reference": "2460774",
+            "received_date": "2024-10-09",
+            "status": "WITHDRAWN"
+          },
+          {
+            "object_id": 291559,
+            "authority": "Kerry County Council",
+            "reference": "2460728",
+            "received_date": "2024-09-27",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 298851,
+            "authority": "Kerry County Council",
+            "reference": "2360250",
+            "received_date": "2023-10-20",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 298972,
+            "authority": "Kerry County Council",
+            "reference": "2360198",
+            "received_date": "2023-10-02",
+            "status": "INCOMPLETED APPLICATION"
+          },
+          {
+            "object_id": 298882,
+            "authority": "Kerry County Council",
+            "reference": "2360179",
+            "received_date": "2023-09-22",
+            "status": "INCOMPLETED APPLICATION"
+          },
+          {
+            "object_id": 302077,
+            "authority": "Kerry County Council",
+            "reference": "2360122",
+            "received_date": "2023-08-28",
+            "status": "INCOMPLETED APPLICATION"
+          },
+          {
+            "object_id": 299756,
+            "authority": "Kerry County Council",
+            "reference": "23797",
+            "received_date": "2023-07-13",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 294480,
+            "authority": "Kerry County Council",
+            "reference": "23347",
+            "received_date": "2023-03-30",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 296589,
+            "authority": "Kerry County Council",
+            "reference": "22981",
+            "received_date": "2022-09-16",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 298846,
+            "authority": "Kerry County Council",
+            "reference": "22474",
+            "received_date": "2022-05-06",
+            "status": "APPLICATION FINALISED"
+          }
+        ]
+      }
+    },
+    {
+      "objectId": 268880,
+      "label": "Galway County rural sample",
+      "reference": "26312",
+      "authority": "Galway County Council",
+      "kind": "rural",
+      "ok": true,
+      "official_attributes": {
+        "authority": "Galway County Council",
+        "reference": "26312",
+        "received_date": "2026-12-14",
+        "status": "NEW APPLICATION"
+      },
+      "boundary": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 133,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 113,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 2387,
+            "response_bytes": 4559669,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "283.6",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:114204a641af788bef95ee26646113e8",
+              "name": "Lough Corrib SAC",
+              "category": "SAC",
+              "attributes": {
+                "HA": 24956.6244,
+                "URL": "https://www.npws.ie/protected-sites/sac/000297",
+                "COUNTY": "ga, ma, ro",
+                "VERSION": 3.16,
+                "SITECODE": "000297",
+                "SITE_NAME": "Lough Corrib SAC",
+                "SourcScale": "1:5000",
+                "Source_CRS": "ITM"
+              },
+              "distance_m": "283.6"
+            }
+          ]
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 228,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 180,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 193,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 203,
+            "response_bytes": 417,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 179,
+            "response_bytes": 364,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "105.7",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "GA00615",
+              "name": "LISKEEVY",
+              "category": "Field system",
+              "attributes": {
+                "SMRS": "GA016-104----",
+                "COUNTY": "GALWAY",
+                "TOWNLAND": "LISKEEVY",
+                "ENTITY_ID": "GA00615",
+                "CLASS_CODE": "FISY",
+                "MONUMENT_CLASS": "Field system"
+              },
+              "distance_m": "105.7"
+            }
+          ]
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 196,
+            "response_bytes": 6042,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 948,
+            "response_bytes": 733021,
+            "features_returned": 4,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": 100,
+          "matches": [
+            {
+              "feature_key": "hash:efa9995325436efacdf69c0561137ccc",
+              "name": "Homes in this area have a High Risk of radon levels above the Reference Level",
+              "category": "4_H",
+              "attributes": {
+                "hra": 1,
+                "category": "4_H",
+                "category_1": "Homes in this area have a High Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": 2310.978392239589,
+              "overlap_percent": "100.00"
+            }
+          ]
+        }
+      },
+      "point": {
+        "rzlt_final_map": {
+          "dataset_id": "rzlt_final_map",
+          "title": "Residential Zoned Land Tax - Final Map",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 133,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "gzt_current_zoning": {
+          "dataset_id": "gzt_current_zoning",
+          "title": "Generalised Zoning Types - Current Development and Local Area Plans",
+          "coverage": "partial",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 113,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_sac": {
+          "dataset_id": "npws_sac",
+          "title": "Special Areas of Conservation (SAC)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 2387,
+            "response_bytes": 4559669,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_spa": {
+          "dataset_id": "npws_spa",
+          "title": "Special Protection Areas (SPA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 228,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_nha": {
+          "dataset_id": "npws_nha",
+          "title": "Natural Heritage Areas (NHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 180,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "npws_pnha": {
+          "dataset_id": "npws_pnha",
+          "title": "Proposed Natural Heritage Areas (pNHA)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 193,
+            "response_bytes": 98,
+            "features_returned": 0,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "niah_buildings": {
+          "dataset_id": "niah_buildings",
+          "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 203,
+            "response_bytes": 417,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "smr_sites": {
+          "dataset_id": "smr_sites",
+          "title": "Sites and Monuments Record (SMR)",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 179,
+            "response_bytes": 364,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "nearby",
+          "match_count": 1,
+          "nearest_distance_m": "142.7",
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "GA00615",
+              "name": "LISKEEVY",
+              "category": "Field system",
+              "attributes": {
+                "SMRS": "GA016-104----",
+                "COUNTY": "GALWAY",
+                "TOWNLAND": "LISKEEVY",
+                "ENTITY_ID": "GA00615",
+                "CLASS_CODE": "FISY",
+                "MONUMENT_CLASS": "Field system"
+              },
+              "distance_m": "142.7"
+            }
+          ]
+        },
+        "smr_zones": {
+          "dataset_id": "smr_zones",
+          "title": "Sites and Monuments Record (SMR) Notification Zones",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 196,
+            "response_bytes": 6042,
+            "features_returned": 1,
+            "error": null
+          },
+          "relation": "no_match",
+          "match_count": 0,
+          "nearest_distance_m": null,
+          "overlap_percent": null,
+          "matches": []
+        },
+        "epa_radon_risk": {
+          "dataset_id": "epa_radon_risk",
+          "title": "Radon Risk Map of Ireland",
+          "coverage": "national",
+          "official_fetch": {
+            "ok": true,
+            "runtime_ms": 948,
+            "response_bytes": 733021,
+            "features_returned": 4,
+            "error": null
+          },
+          "relation": "intersects",
+          "match_count": 1,
+          "nearest_distance_m": 0,
+          "overlap_percent": null,
+          "matches": [
+            {
+              "feature_key": "hash:efa9995325436efacdf69c0561137ccc",
+              "name": "Homes in this area have a High Risk of radon levels above the Reference Level",
+              "category": "4_H",
+              "attributes": {
+                "hra": 1,
+                "category": "4_H",
+                "category_1": "Homes in this area have a High Risk of radon levels above the Reference Level"
+              },
+              "intersection_area_m2": null,
+              "overlap_percent": null
+            }
+          ]
+        }
+      },
+      "boundary_only_intersections": [],
+      "point_only_intersections": [],
+      "official_on_demand_overlap_query": {
+        "ok": true,
+        "query_runtime_ms": 251,
+        "returned": 5,
+        "applications": [
+          {
+            "object_id": 265360,
+            "authority": "Galway County Council",
+            "reference": "2461730",
+            "received_date": "2024-12-16",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 283025,
+            "authority": "Galway County Council",
+            "reference": "2360424",
+            "received_date": "2023-04-26",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 368186,
+            "authority": "Mayo County Council",
+            "reference": "22780",
+            "received_date": "2022-09-08",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 281756,
+            "authority": "Galway County Council",
+            "reference": "221030",
+            "received_date": "2022-09-07",
+            "status": "APPLICATION FINALISED"
+          },
+          {
+            "object_id": 270511,
+            "authority": "Galway County Council",
+            "reference": "171225",
+            "received_date": "2017-08-14",
+            "status": "APPLICATION FINALISED"
+          }
+        ]
+      }
+    }
+  ]
+}
+
