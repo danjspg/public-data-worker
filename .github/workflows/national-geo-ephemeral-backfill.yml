@@ -1,14 +1,15 @@
 name: "[PUBLIC] National geo ephemeral national backfill"
 
 # Ephemeral PostGIS on a standard GitHub-hosted runner: fetches the official
-# national datasets into a throwaway local PostGIS service container, computes
-# compact per-application enrichment for all planning applications with usable
-# coordinates, and (only with publish=true on main after protected production
-# approval) upserts compact JSON into the approved server-only production
-# table. Preview is the default and never writes to production or worker Neon.
-# The worker Neon database is used only by an approved publication for a tiny
-# resumable checkpoint row in worker_jobs; no geo geometry is written to Neon.
-# Manual dispatch only; no artifacts; logs contain aggregate counts only.
+# national datasets (including heavy RZLT, GZT and SMR notification zones) into
+# a throwaway local PostGIS service container, computes compact per-application
+# enrichment for planning applications, and (only with publish=true on main
+# after protected production approval) upserts compact JSON into the approved
+# server-only production table. Preview is the default and never writes to
+# production or worker Neon. The worker Neon database is used only by an
+# approved publication for a tiny resumable checkpoint row in worker_jobs; no
+# geo geometry is written to Neon. Manual dispatch only; no artifacts; logs
+# contain aggregate counts only.
 on:
   workflow_dispatch:
     inputs:
@@ -24,12 +25,36 @@ on:
         description: "Ignore the backfill checkpoint and start from the beginning (publish only)"
         type: boolean
         default: false
+      datasets:
+        description: "Dataset ids (comma-separated) or all"
+        type: string
+        default: "all"
+      precompute_mode:
+        description: "Preview precompute mode: pilot (bounded sample) or backfill (all applications with coordinates)"
+        type: choice
+        options: [pilot, backfill]
+        default: pilot
+      precompute_limit:
+        description: "Preview precompute limit (0 = pilot default 250)"
+        type: string
+        default: "250"
+      validation:
+        description: "Run Myrtleville and representative urban/rural validation against official polygons"
+        type: boolean
+        default: false
+      benchmark:
+        description: "Run official-source sample and compressed snapshot benchmark"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: national-geo
+  # Preview runs use a throwaway per-run PostGIS container and write no shared
+  # state, so they do not share a serialization group. Publication is
+  # serialized on main behind the protected environment.
+  group: national-geo-${{ inputs.publish && 'publish' || format('preview-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -40,6 +65,8 @@ jobs:
     env:
       TZ: UTC
       LOCAL_GEO_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_EPHEMERAL_WORKSPACE: "1"
+      WORKER_STORAGE_LIMIT_MB: "12288"
     services:
       postgis:
         image: postgis/postgis:16-3.4
@@ -50,6 +77,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --shm-size=1g
           --health-cmd "pg_isready -U postgres -d geo"
           --health-interval 5s
           --health-timeout 5s
@@ -72,29 +100,51 @@ jobs:
           try {
             await client.query(fs.readFileSync('sql/001_worker_schema.sql', 'utf8'))
             await client.query(fs.readFileSync('sql/geo/001_geo_schema.sql', 'utf8'))
+            await client.query("alter database geo set geo.storage_limit_mb = '12288'")
           } finally {
             await client.end()
           }
           NODE
-      - name: Fetch official national datasets into throwaway PostGIS
+      - name: Migrate throwaway geo schema
         env:
           WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
-          WORKER_STORAGE_LIMIT_MB: "8192"
         run: |
           set -euo pipefail
           node src/geo/operator.mjs --command=migrate --dataset=all
-          node src/geo/operator.mjs --command=ingest --mode=apply --limit=0 --restart --dataset=npws_sac,npws_spa,npws_nha,npws_pnha,niah_buildings,smr_sites,epa_radon_risk
+      - name: Fetch official national datasets into throwaway PostGIS
+        env:
+          WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+          DATASETS: ${{ inputs.datasets }}
+        run: |
+          set -euo pipefail
+          node src/geo/operator.mjs --command=ingest --mode=apply --limit=0 --restart --dataset="$DATASETS"
+      - name: Report ephemeral staging status
+        env:
+          WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+        run: node src/geo/operator.mjs --command=status --dataset=all
+      - name: Validate Myrtleville and representative urban/rural cases
+        if: ${{ inputs.validation }}
+        env:
+          GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+        run: node src/geo/validate.mjs
+      - name: Benchmark official-source downloads and compressed snapshots
+        if: ${{ inputs.benchmark }}
+        env:
+          GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+        run: node src/geo/benchmark.mjs --dataset=all --samples=40
       - name: Compute preview enrichment without publishing
         env:
           GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY }}
           BATCH_SIZE: ${{ inputs.batch_size }}
+          PRECOMPUTE_MODE: ${{ inputs.precompute_mode }}
+          PRECOMPUTE_LIMIT: ${{ inputs.precompute_limit }}
           PUBLISH: "false"
           RESTART: "false"
         run: |
           set -euo pipefail
-          args=(--mode=backfill --limit=0 --batch-size="$BATCH_SIZE")
+          args=(--mode="$PRECOMPUTE_MODE" --limit="$PRECOMPUTE_LIMIT" --batch-size="$BATCH_SIZE")
           node src/geo/precompute.mjs "${args[@]}"
 
   publish:
@@ -105,6 +155,8 @@ jobs:
     env:
       TZ: UTC
       LOCAL_GEO_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_EPHEMERAL_WORKSPACE: "1"
+      WORKER_STORAGE_LIMIT_MB: "12288"
     services:
       postgis:
         image: postgis/postgis:16-3.4
@@ -115,6 +167,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --shm-size=1g
           --health-cmd "pg_isready -U postgres -d geo"
           --health-interval 5s
           --health-timeout 5s
@@ -137,18 +190,24 @@ jobs:
           try {
             await client.query(fs.readFileSync('sql/001_worker_schema.sql', 'utf8'))
             await client.query(fs.readFileSync('sql/geo/001_geo_schema.sql', 'utf8'))
+            await client.query("alter database geo set geo.storage_limit_mb = '12288'")
           } finally {
             await client.end()
           }
           NODE
-      - name: Fetch official national datasets into throwaway PostGIS
+      - name: Migrate throwaway geo schema
         env:
           WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
-          WORKER_STORAGE_LIMIT_MB: "8192"
         run: |
           set -euo pipefail
           node src/geo/operator.mjs --command=migrate --dataset=all
-          node src/geo/operator.mjs --command=ingest --mode=apply --limit=0 --restart --dataset=npws_sac,npws_spa,npws_nha,npws_pnha,niah_buildings,smr_sites,epa_radon_risk
+      - name: Fetch official national datasets into throwaway PostGIS
+        env:
+          WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+          DATASETS: ${{ inputs.datasets }}
+        run: |
+          set -euo pipefail
+          node src/geo/operator.mjs --command=ingest --mode=apply --limit=0 --restart --dataset="$DATASETS"
       - name: Compute and publish national compact enrichment
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}

@@ -89,23 +89,26 @@ test('geo staging registry preserves official reproducible source provenance', (
     assert.ok(dataset.layerId !== undefined && dataset.layerId !== null, dataset.id);
     assert.ok(Number(dataset.sourceCrs) > 0, dataset.id);
   }
-  const disabledHeavy = DATASETS.filter((dataset) => ['rzlt_final_map', 'gzt_current_zoning', 'smr_zones'].includes(dataset.id));
-  assert.equal(disabledHeavy.length, 3);
-  for (const dataset of disabledHeavy) {
-    assert.equal(dataset.enabled, false);
-    assert.match(dataset.acceptanceReason, /storage|1024 MB/i);
+  const heavy = DATASETS.filter((dataset) => ['rzlt_final_map', 'gzt_current_zoning', 'smr_zones'].includes(dataset.id));
+  assert.equal(heavy.length, 3);
+  for (const dataset of heavy) {
+    assert.equal(dataset.enabled, true);
+    assert.equal(dataset.ephemeralOnly, true);
+    assert.equal(dataset.licenceStatus, 'approved');
+    assert.match(dataset.acceptanceReason, /ephemeral/i);
   }
+  assert.ok(!ENABLED_DATASETS.some((dataset) => /planning.?site.?boundar|npad/i.test(`${dataset.id} ${dataset.title}`)));
 });
 
-test('geo refresh workflow is stopped and guarded against Neon staging', async () => {
-  const refresh = await readFile(new URL('../.github/workflows/national-geo-refresh.yml', import.meta.url), 'utf8');
-  assert.equal(/\bschedule:/.test(refresh), false);
-  assert.match(refresh, /vars\.NATIONAL_GEO_NEON_STAGING_ENABLED == 'true'/);
-  for (const workflow of ['national-geo-ingest.yml', 'national-geo-precompute.yml']) {
-    const contents = await readFile(new URL(`../.github/workflows/${workflow}`, import.meta.url), 'utf8');
-    assert.match(contents, /vars\.NATIONAL_GEO_NEON_STAGING_ENABLED == 'true'/, workflow);
+test('legacy Neon geo staging workflows are removed and maintenance is read-only', async () => {
+  for (const workflow of ['national-geo-ingest.yml', 'national-geo-refresh.yml', 'national-geo-precompute.yml']) {
+    await assert.rejects(() => readFile(new URL(`../.github/workflows/${workflow}`, import.meta.url), 'utf8'), { code: 'ENOENT' });
   }
+  const refreshCheck = await readFile(new URL('../.github/workflows/national-geo-refresh-check.yml', import.meta.url), 'utf8');
+  assert.match(refreshCheck, /source-check\.mjs/);
+  assert.doesNotMatch(refreshCheck, /schedule:/);
   const maintenance = await readFile(new URL('../.github/workflows/national-geo-maintenance.yml', import.meta.url), 'utf8');
   assert.match(maintenance, /reclaim/);
   assert.match(maintenance, /confirm/);
+  assert.doesNotMatch(maintenance, /options:.*migrate|options:.*reset-geo|options:.*cleanup/);
 });

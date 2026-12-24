@@ -5,16 +5,19 @@ import fs from 'node:fs';
 const workflow = fs.readFileSync(new URL('../.github/workflows/national-geo-ephemeral-backfill.yml', import.meta.url), 'utf8');
 
 test('ephemeral geo backfill defaults to read-only preview', () => {
-  assert.match(workflow, /publish:\s*\n\s*description:[^\n]*\n\s*type: boolean\s*\n\s*default: false/);
-  assert.match(workflow, /^  preview:\s*\n\s*if: \$\{\{ !inputs\.publish \}\}/m);
+  assert.match(workflow, /publish:\s*\r?\n\s*description:[^\n]*\n\s*type: boolean\s*\r?\n\s*default: false/);
+  assert.match(workflow, /^  preview:\s*\r?\n\s*if: \$\{\{ !inputs\.publish \}\}/m);
   assert.match(workflow, /Compute preview enrichment without publishing/);
-  const previewJob = workflow.slice(workflow.indexOf('\n  preview:\n'), workflow.indexOf('\n  publish:\n'));
+  const previewJob = workflow.slice(workflow.search(/\n  preview:\r?\n/), workflow.search(/\n  publish:\r?\n/));
+  assert.ok(previewJob.length > 100);
   assert.doesNotMatch(previewJob, /SUPABASE_SERVICE_ROLE_KEY|secrets\.WORKER_DATABASE_URL|--publish/);
   assert.match(previewJob, /SUPABASE_PREVIEW_READ_KEY/);
+  assert.match(previewJob, /GEO_EPHEMERAL_WORKSPACE/);
+  assert.match(previewJob, /geo\.storage_limit_mb/);
 });
 
 test('ephemeral geo publication is main-only and requires the protected production environment', () => {
-  const publishJob = workflow.slice(workflow.indexOf('\n  publish:\n'));
+  const publishJob = workflow.slice(workflow.search(/\n  publish:\r?\n/));
   assert.match(publishJob, /if: \$\{\{ inputs\.publish && github\.ref == 'refs\/heads\/main' \}\}/);
   assert.match(publishJob, /environment: planning-geo-enrichment-production/);
   assert.match(publishJob, /if \[ "\$\{GITHUB_REF\}" != "refs\/heads\/main" \]; then/);

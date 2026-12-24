@@ -1,12 +1,28 @@
 # National geographic enrichment
 
-Status: **stop/recovered — Neon staging removed; disabled pending revised ephemeral architecture** (24 December 2026).
+Status: **ephemeral PostGIS architecture implemented — Neon staging removed;
+production publication and Site Intelligence activation stopped pending separate
+approval** (24 December 2026).
+
+Heavy geographic staging now runs only in a throwaway PostgreSQL/PostGIS
+service container on public GitHub-hosted Actions runners
+(`national-geo-ephemeral-backfill.yml`; preview default, protected production
+environment for publication). The retired worker Neon `geo` schema is not
+recreated and no heavy geometry is written to Neon; only tiny lightweight
+checkpoints live in `worker_jobs`. P0/P1 layers including RZLT, GZT and SMR
+notification zones are enabled for ephemeral ingestion; OPW flood mapping
+remains excluded for licence reasons. See
+`docs/SITE_INTELLIGENCE_2026-12-24.md` for the current architecture, source
+inventory, staging/validation/benchmark evidence and activation plan, and
+`docs/GEO_STORAGE_RECOVERY_2026-12-24.md` for the storage recovery that removed
+the legacy Neon staging schema. The historical sections below record the
+earlier Neon staging pilot and stop controls.
 
 The experimental `geo` schema was removed from the worker Neon database during
 P0 capacity recovery (database 1,044 MB -> 649 MB; ~395 MiB reclaimed; run
-`51659250256`). The refresh, ingest and precompute workflows are disabled and
-guarded; heavy geographic processing must move to ephemeral PostGIS on public
-GitHub Actions runners before reactivation. See
+`51659250256`). Legacy Neon staging ingest/refresh/precompute workflows were
+subsequently removed and replaced by throwaway ephemeral PostGIS workflows;
+the maintenance workflow remains read-only/reclaim only. See
 `docs/GEO_STORAGE_RECOVERY_2026-12-24.md` and
 `docs/evidence/2026-12-24-geo-storage-recovery/` for the provenance manifest,
 preflight, reclaim evidence and retention recommendations.

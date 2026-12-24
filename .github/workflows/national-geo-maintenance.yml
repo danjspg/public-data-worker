@@ -1,17 +1,17 @@
 name: "[PUBLIC] National geo maintenance"
 
-# Manual-only maintenance for the isolated worker geo schema: read-only status,
-# storage preflight, provenance manifest, cleanup, schema migration, full
-# geo-schema reset, or targeted physical storage reclaim. Never touches
-# operational worker/public tables outside `geo` (and removes only `geo:*`
-# checkpoints from worker_jobs during reclaim). Uses only WORKER_DATABASE_URL.
+# Manual-only read-only maintenance and storage evidence for the legacy worker
+# geo schema (now removed). Heavy geographic processing runs exclusively in
+# throwaway PostGIS on public GitHub Actions runners; this workflow never
+# recreates the retired Neon geo staging schema or writes geometry. The
+# confirmation-gated reclaim command remains for storage recovery only.
 on:
   workflow_dispatch:
     inputs:
       command:
-        description: "status | preflight | manifest | storage-report | cleanup | migrate | reset-geo | reclaim"
+        description: "status | preflight | manifest | storage-report | reclaim"
         type: choice
-        options: [status, preflight, manifest, storage-report, cleanup, migrate, reset-geo, reclaim]
+        options: [status, preflight, manifest, storage-report, reclaim]
         default: status
       confirm:
         description: "For reclaim only: exact confirmation token"
@@ -45,12 +45,4 @@ jobs:
           NATIONAL_GEO_NEON_STAGING_ENABLED: ${{ vars.NATIONAL_GEO_NEON_STAGING_ENABLED || '' }}
         run: |
           set -euo pipefail
-          case "$COMMAND" in
-            cleanup|migrate|reset-geo)
-              if [ "$NATIONAL_GEO_NEON_STAGING_ENABLED" != "true" ]; then
-                echo "::error::Legacy geo staging write command '$COMMAND' is stopped during P0 storage recovery"
-                exit 1
-              fi
-              ;;
-          esac
           node src/geo/operator.mjs --command="$COMMAND"

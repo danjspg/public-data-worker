@@ -1,5 +1,6 @@
 import { normaliseArcgisFeature, normaliseGeoJsonFeature, shortHash } from './geometry.mjs';
 import { createSource } from './sources.mjs';
+import { assertEphemeralWorkspace } from './ephemeral-guard.mjs';
 import { assertNoCanonicalPlanningGeometryDuplication } from '../planning-site-geometry-contract.mjs';
 import {
   createSnapshot,
@@ -122,7 +123,8 @@ function sourceTypeOfGeometry(geometry, dataset) {
 }
 
 function choosePageSize(dataset, version) {
-  const configured = Number(dataset.pageSize || 1000);
+  const ephemeral = String(process.env.GEO_EPHEMERAL_WORKSPACE ?? '').toLowerCase() === '1';
+  const configured = Number((ephemeral && dataset.ephemeralPageSize) || dataset.pageSize || 1000);
   const max = Number(version.layerMeta?.maxRecordCount || version.maxRecordCount || configured);
   return Math.max(1, Math.min(configured, max, 2000));
 }
@@ -160,9 +162,10 @@ async function beginApplySnapshot({ client, dataset, datasetRow, source, limit, 
       sourceFingerprint: version.fingerprint,
       sourceFeatureCount: 0,
       metadata: {
-        source_url: dataset.serviceUrl || dataset.sourceUrl || null,
-        layer_id: version.layerId ?? dataset.layerId ?? null,
-        source_count: targetCount,
+      source_url: dataset.serviceUrl || dataset.sourceUrl || null,
+      layer_id: version.layerId ?? dataset.layerId ?? null,
+      ephemeral_only: Boolean(dataset.ephemeralOnly),
+      source_count: targetCount,
         total_source_count: version.count,
         limit: Number(limit || 0),
         source_type: sourceType,
@@ -194,6 +197,7 @@ export async function applyDataset({
   sourceType = dataset.sourceType,
 }) {
   assertNoCanonicalPlanningGeometryDuplication(dataset);
+  assertEphemeralWorkspace({ operation: `dataset ${dataset.id} ephemeral PostGIS ingest` });
   const startedMs = Date.now();
   await upsertDataset(client, dataset);
   const datasetRow = await getDataset(client, dataset.id);
@@ -214,10 +218,30 @@ export async function applyDataset({
     let offset = plan.nextOffset;
     let pages = 0;
     let pageAccepted = 0;
+    const configuredConcurrency = Number(process.env.GEO_PAGE_CONCURRENCY || (process.env.GEO_EPHEMERAL_WORKSPACE === '1' ? 4 : 1));
+    const pageConcurrency = Math.max(1, Math.min(8, Number.isFinite(configuredConcurrency) ? configuredConcurrency : 1));
+    const inFlight = new Map();
+    let nextFetchOffset = offset;
+    const launchAhead = () => {
+      while (nextFetchOffset < plan.targetCount && inFlight.size < pageConcurrency) {
+        const fetchOffset = nextFetchOffset;
+        const fetchCount = Math.min(plan.pageSize, plan.targetCount - fetchOffset);
+        inFlight.set(fetchOffset, sourceImpl.page(fetchOffset, fetchCount));
+        nextFetchOffset += fetchCount;
+      }
+    };
     while (offset < plan.targetCount) {
-      const count = Math.min(plan.pageSize, plan.targetCount - offset);
-      const page = await sourceImpl.page(offset, count);
+      launchAhead();
+      let pending = inFlight.get(offset);
+      if (!pending) {
+        const fetchCount = Math.min(plan.pageSize, plan.targetCount - offset);
+        pending = sourceImpl.page(offset, fetchCount);
+        nextFetchOffset = offset + fetchCount;
+      }
+      inFlight.delete(offset);
+      const page = await pending;
       const features = page.features || [];
+      const count = Math.min(plan.pageSize, plan.targetCount - offset);
       if (features.length === 0) throw new Error(`source_page_empty_at_offset_${offset}`);
       if (features.length > count) throw new Error('source_page_exceeded_requested_count');
       const { records } = normalisePage(dataset, features, { sourceType });
@@ -230,6 +254,12 @@ export async function applyDataset({
         records,
       });
       offset += features.length;
+      if (features.length < count) {
+        // Unexpected short page: discard prefetched offsets that no longer align
+        // and continue from the actual returned offset.
+        inFlight.clear();
+        nextFetchOffset = offset;
+      }
       pages += 1;
       pageAccepted += Number(result.accepted || 0);
       await writeJobCursor(client, jobKey, {
@@ -306,6 +336,7 @@ export async function runIngest({
   let db = client;
   let ownsClient = false;
   if (mode === 'apply') {
+    assertEphemeralWorkspace({ operation: 'geo dataset registry sync and ingest' });
     if (!db) { db = createWorkerClient(); await db.connect(); ownsClient = true; }
     await syncDatasetRegistry(db, datasets);
   }
