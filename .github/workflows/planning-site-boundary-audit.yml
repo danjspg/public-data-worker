@@ -1,0 +1,50 @@
+name: "[PUBLIC] Planning site boundary coverage audit"
+
+# Read-only national audit of the NPAD Planning Application Sites polygon feed
+# against the production OpenList planning corpus. Aggregate counts only.
+on:
+  push:
+    branches: [feat/planning-site-boundaries]
+    paths:
+      - "src/planning-site-boundaries-audit.mjs"
+      - "src/planning-site-boundaries-source.mjs"
+      - "src/planning-site-boundary.mjs"
+      - ".github/workflows/planning-site-boundary-audit.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: planning-site-boundary-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Audit national planning site boundary coverage (read-only)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node src/planning-site-boundaries-audit.mjs --out planning-site-boundary-coverage.json --markdown planning-site-boundary-coverage.md
+      - name: Publish aggregate summary
+        if: always()
+        run: |
+          if [ -f planning-site-boundary-coverage.md ]; then cat planning-site-boundary-coverage.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Upload aggregate coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: planning-site-boundary-coverage
+          path: |
+            planning-site-boundary-coverage.json
+            planning-site-boundary-coverage.md
+          if-no-files-found: ignore
+          retention-days: 14
