@@ -740,7 +740,7 @@ export async function runPrecompute({
         .select('id,grid_easting,grid_northing,registration_date')
         .not('grid_easting', 'is', null)
         .not('grid_northing', 'is', null)
-        .order('registration_date', { ascending: false, nullsFirst: false })
+        .order('id', { ascending: false })
         .limit(pilotLimit);
       if (error) throw new Error(`pilot_read_failed: ${String(error.message || '').slice(0, 200)}`);
       const targets = data || [];
