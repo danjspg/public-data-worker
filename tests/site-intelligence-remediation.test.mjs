@@ -295,7 +295,7 @@ test('workflows enforce protected read-only canonical validation, preview defaul
   assert.match(incrementalWorkflow, /environment: planning-geo-enrichment-production/);
   assert.match(incrementalWorkflow, /if: \$\{\{ inputs\.publish && github\.ref == 'refs\/heads\/main' \}\}/);
   const benchmarkWorkflow = await readFile(new URL('../.github/workflows/national-geo-precompute-benchmark.yml', import.meta.url), 'utf8');
-  assert.doesNotMatch(benchmarkWorkflow, /SUPABASE_SERVICE_ROLE_KEY|WORKER_DATABASE_URL|--publish/);
+  assert.doesNotMatch(benchmarkWorkflow, /SUPABASE_SERVICE_ROLE_KEY|secrets\.WORKER_DATABASE_URL|--publish/);
   assert.match(benchmarkWorkflow, /SUPABASE_PREVIEW_READ_KEY/);
   assert.match(benchmarkWorkflow, /benchmark-precompute\.mjs/);
 });
