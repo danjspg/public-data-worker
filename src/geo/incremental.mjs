@@ -18,6 +18,7 @@ import {
 } from './precompute.mjs';
 import { siteHistoryResultForApplication } from './site-history.mjs';
 import {
+  advanceIncrementalCursor,
   buildIncrementalCursor,
   normalizeIncrementalPlan,
   resolveIncrementalCursor,
@@ -358,12 +359,12 @@ export async function runIncremental({
         if (method === 'boundary') totals.boundary_method_rows += 1;
         log(`incremental target ${target.id}: method=${method} results=${results.length} bytes=${bytes}`);
       }
+      if (publish) await upsertRows(supabase, rows, log);
+      const nextCursor = advanceIncrementalCursor({ lastUpdatedAt, lastId, processedTotal }, targets);
+      lastUpdatedAt = nextCursor.lastUpdatedAt;
+      lastId = nextCursor.lastId;
+      processedTotal = nextCursor.processedTotal;
       if (publish) {
-        await upsertRows(supabase, rows, log);
-        processedTotal += targets.length;
-        const lastTarget = targets[targets.length - 1];
-        lastUpdatedAt = lastTarget.updated_at;
-        lastId = lastTarget.id;
         await writeJobCursor(checkpointClient, INCREMENTAL_JOB_KEY, buildIncrementalCursor({
           manifestHash: metadata.manifestHash,
           manifest: metadata.manifest,

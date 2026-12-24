@@ -74,6 +74,17 @@ export function resolveIncrementalCursor(existing, {
   };
 }
 
+export function advanceIncrementalCursor(cursor, targets = []) {
+  const last = Array.isArray(targets) && targets.length ? targets[targets.length - 1] : null;
+  if (!last) return { ...cursor };
+  return {
+    ...cursor,
+    lastUpdatedAt: last.updated_at,
+    lastId: last.id,
+    processedTotal: Number(cursor.processedTotal || 0) + targets.length,
+  };
+}
+
 export function buildIncrementalCursor({
   manifestHash,
   manifest,

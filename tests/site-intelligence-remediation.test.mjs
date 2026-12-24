@@ -27,6 +27,7 @@ import {
 } from '../src/geo/publication-checkpoint.mjs';
 import {
   INCREMENTAL_MAX_LIMIT,
+  advanceIncrementalCursor,
   buildIncrementalCursor,
   normalizeIncrementalPlan,
   resolveIncrementalCursor,
@@ -198,6 +199,19 @@ test('incremental guard and cursor enforce bounded publication and outstanding f
   const inProgress = { last_status: 'in_progress', cursor };
   assert.throws(() => resolveIncrementalCursor(inProgress, { manifestHash: 'm2' }), /manifest_mismatch/);
   assert.equal(resolveIncrementalCursor(inProgress, { manifestHash: 'm2', restart: true }).resume, false);
+  const cursorBefore = { lastUpdatedAt: null, lastId: null, processedTotal: 0 };
+  const advanced = advanceIncrementalCursor(cursorBefore, [
+    { id: 'a', updated_at: '2026-12-24T02:00:00Z' },
+    { id: 'b', updated_at: '2026-12-24T03:00:00Z' },
+  ]);
+  assert.equal(advanced.lastId, 'b');
+  assert.equal(advanced.lastUpdatedAt, '2026-12-24T03:00:00Z');
+  assert.equal(advanced.processedTotal, 2);
+  assert.equal(cursorBefore.lastId, null);
+  const advancedAgain = advanceIncrementalCursor(advanced, [{ id: 'c', updated_at: '2026-12-24T04:00:00Z' }]);
+  assert.equal(advancedAgain.lastId, 'c');
+  assert.equal(advancedAgain.processedTotal, 3);
+  assert.equal(advanceIncrementalCursor(advanced, []).lastId, 'b');
 });
 
 test('encyclopedia neighbourhood RPC helper paginates, dedupes and marks incomplete chunks', async () => {
