@@ -41,6 +41,10 @@ concurrency:
 
 jobs:
   ingest:
+    # PROTECTED STOP (24 December 2026): disabled while geo staging is migrated
+    # to ephemeral PostGIS on GitHub Actions runners. Requires an explicit repo
+    # variable in addition to manual dispatch.
+    if: ${{ vars.NATIONAL_GEO_NEON_STAGING_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
