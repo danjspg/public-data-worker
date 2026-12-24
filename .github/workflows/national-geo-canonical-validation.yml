@@ -1,0 +1,54 @@
+name: "[PUBLIC] National geo protected canonical boundary validation"
+
+# Protected, READ-ONLY validation of the real canonical boundary source RPCs
+# for Myrtleville 25/4466 using its actual production canonical boundary.
+# Requires the protected planning-geo-enrichment-production environment and
+# service-role read access. Never writes production/Neon data and never
+# modifies planning_development_links. Apply the pending canonical read
+# migration through its separate approval process before expecting status
+# "validated"; otherwise the workflow reports the explicit unavailable state.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: national-geo-${{ format('canonical-validation-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  validate-canonical-production:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: planning-geo-enrichment-production
+    env:
+      TZ: UTC
+      GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_EPHEMERAL_WORKSPACE: "1"
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: geo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d geo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Validate actual canonical boundary RPCs and Myrtleville 25/4466 read-only
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node src/geo/validate-canonical-production.mjs

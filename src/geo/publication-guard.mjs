@@ -1,0 +1,137 @@
+// Pure publication-plan and dataset-completeness guards for approved
+// Site Intelligence enrichment publication. Kept dependency-free so the
+// workflow and offline tests both exercise the exact fail-closed rules.
+import { assertPublicationEnvironment } from './precompute-guard.mjs';
+
+export const PILOT_MAX_LIMIT = 500;
+export const PUBLICATION_MODES = Object.freeze(['pilot', 'national']);
+export const PUBLICATION_COHORTS = Object.freeze(['recent', 'authority', 'applications']);
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function parseApplicationIds(value) {
+  const raw = Array.isArray(value) ? value : String(value || '').split(/[\s,]+/);
+  const ids = raw.map((item) => String(item || '').trim()).filter(Boolean);
+  for (const id of ids) {
+    if (!UUID_PATTERN.test(id)) throw new Error(`invalid_application_id:${id.slice(0, 40)}`);
+  }
+  return [...new Set(ids.map((id) => id.toLowerCase()))];
+}
+
+export function normalizePublicationPlan({
+  publish = false,
+  mode = 'backfill',
+  publicationMode = null,
+  pilotLimit = null,
+  cohort = null,
+  authorityCode = null,
+  applicationIds = [],
+  env = process.env,
+} = {}) {
+  assertPublicationEnvironment({ publish, mode, env });
+  if (!publish) {
+    return {
+      publish: false,
+      publicationMode: 'preview',
+      mode,
+      cohort: null,
+      authorityCode: null,
+      applicationIds: [],
+      pilotLimit: null,
+    };
+  }
+  if (mode !== 'backfill') throw new Error('publication_requires_backfill_mode');
+  if (!PUBLICATION_MODES.includes(publicationMode)) {
+    throw new Error('publication_mode_required:explicit_pilot_or_national_required');
+  }
+  if (publicationMode === 'national') {
+    return {
+      publish: true,
+      publicationMode: 'national',
+      mode,
+      cohort: 'national',
+      authorityCode: null,
+      applicationIds: [],
+      pilotLimit: null,
+    };
+  }
+  const selectedCohort = cohort || 'recent';
+  if (!PUBLICATION_COHORTS.includes(selectedCohort)) {
+    throw new Error(`invalid_publication_cohort:${selectedCohort}`);
+  }
+  const normalizedAuthority = authorityCode ? String(authorityCode).trim().toUpperCase() : null;
+  if (selectedCohort === 'authority' && !normalizedAuthority) {
+    throw new Error('publication_authority_code_required');
+  }
+  if (selectedCohort === 'authority' && !/^[A-Z0-9_]{2,32}$/.test(normalizedAuthority)) {
+    throw new Error('invalid_publication_authority_code');
+  }
+  const ids = selectedCohort === 'applications' ? parseApplicationIds(applicationIds) : [];
+  if (selectedCohort === 'applications' && ids.length === 0) {
+    throw new Error('publication_application_ids_required');
+  }
+  if (pilotLimit === null || pilotLimit === undefined || String(pilotLimit).trim() === '') {
+    throw new Error('pilot_limit_required:explicit_positive_integer_required');
+  }
+  const value = Number(pilotLimit);
+  if (!Number.isInteger(value) || value < 1) throw new Error('pilot_limit_required:explicit_positive_integer_required');
+  if (value > PILOT_MAX_LIMIT) throw new Error(`pilot_limit_exceeded:max_${PILOT_MAX_LIMIT}`);
+  if (selectedCohort === 'applications' && ids.length > value) {
+    throw new Error(`pilot_limit_exceeded:application_ids_${ids.length}_exceeds_${value}`);
+  }
+  return {
+    publish: true,
+    publicationMode: 'pilot',
+    mode,
+    cohort: selectedCohort,
+    authorityCode: selectedCohort === 'authority' ? normalizedAuthority : null,
+    applicationIds: ids,
+    pilotLimit: value,
+  };
+}
+
+export function assertPilotProcessedWithinLimit(plan, processedFetched) {
+  if (!plan?.publish || plan.publicationMode !== 'pilot') return;
+  if (!Number.isInteger(plan.pilotLimit) || plan.pilotLimit < 1) throw new Error('pilot_limit_required');
+  if (Number(processedFetched) > plan.pilotLimit) {
+    throw new Error(`pilot_limit_exceeded:processed_${processedFetched}_exceeds_${plan.pilotLimit}`);
+  }
+}
+
+export function assertPublicationDatasetCompleteness(activeDatasets, expectedDatasetIds) {
+  const activeById = new Map((activeDatasets || []).map((dataset) => [dataset.dataset_id, dataset]));
+  const missing = [];
+  const incomplete = [];
+  for (const id of expectedDatasetIds || []) {
+    const dataset = activeById.get(id);
+    if (!dataset) { missing.push(id); continue; }
+    if (dataset.snapshot_status !== 'active' || !dataset.snapshot_id) incomplete.push(`${id}:no_active_snapshot`);
+    const source = Number(dataset.source_feature_count ?? 0);
+    const accepted = Number(dataset.accepted_count ?? 0);
+    const rejected = Number(dataset.rejected_count ?? 0);
+    const duplicates = Number(dataset.duplicate_count ?? 0);
+    if (source <= 0 || accepted + rejected + duplicates !== source) {
+      incomplete.push(`${id}:accounting_${accepted}+${rejected}+${duplicates}!=${source}`);
+    }
+  }
+  if (missing.length || incomplete.length) {
+    const details = [
+      missing.length ? `missing=${missing.join(',')}` : null,
+      incomplete.length ? `incomplete=${incomplete.join(',')}` : null,
+    ].filter(Boolean).join(';');
+    throw new Error(`publication_dataset_coverage_incomplete:${details}`);
+  }
+  return true;
+}
+
+export function assertSnapshotAccounting(dataset) {
+  if (!dataset || dataset.snapshot_status !== 'active' || !dataset.snapshot_id) throw new Error('publication_snapshot_inactive');
+  const source = Number(dataset.source_feature_count ?? 0);
+  const accepted = Number(dataset.accepted_count ?? 0);
+  const rejected = Number(dataset.rejected_count ?? 0);
+  const duplicates = Number(dataset.duplicate_count ?? 0);
+  if (source <= 0 || accepted + rejected + duplicates !== source) {
+    throw new Error(`publication_snapshot_accounting_mismatch:${dataset.dataset_id}`);
+  }
+  return true;
+}

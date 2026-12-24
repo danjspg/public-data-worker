@@ -151,7 +151,9 @@ declare
   v_db_bytes bigint;
   v_storage_limit_mb bigint;
   v_admission_ceiling bigint;
+  v_max_vertices bigint;
 begin
+  v_max_vertices := greatest(1000, coalesce(nullif(current_setting('geo.max_vertices', true), '')::bigint, 50000));
   -- Hard storage admission control for protected worker Neon infrastructure.
   -- The verified Neon project limit is 1024 MB; keep a 128 MB operational
   -- reserve. The throwaway ephemeral PostGIS workflow raises
@@ -187,13 +189,13 @@ begin
   ), repaired_stage as (
     select p.*,
       (p.g0 is not null and not st_isempty(p.g0)) as has_geom,
-      (p.g0 is not null and st_npoints(p.g0) > 50000) as too_large,
+      (p.g0 is not null and st_npoints(p.g0) > v_max_vertices) as too_large,
       case
-        when p.g0 is null or st_isempty(p.g0) or st_npoints(p.g0) > 50000 then false
+        when p.g0 is null or st_isempty(p.g0) or st_npoints(p.g0) > v_max_vertices then false
         else st_isvalid(p.g0)
       end as was_valid,
       case
-        when p.g0 is null or st_isempty(p.g0) or st_npoints(p.g0) > 50000 then null
+        when p.g0 is null or st_isempty(p.g0) or st_npoints(p.g0) > v_max_vertices then null
         when st_isvalid(p.g0) then p.g0
         else st_makevalid(p.g0)
       end as g1

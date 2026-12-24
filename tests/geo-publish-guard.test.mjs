@@ -21,7 +21,12 @@ test('ephemeral geo publication is main-only and requires the protected producti
   assert.match(publishJob, /if: \$\{\{ inputs\.publish && github\.ref == 'refs\/heads\/main' \}\}/);
   assert.match(publishJob, /environment: planning-geo-enrichment-production/);
   assert.match(publishJob, /if \[ "\$\{GITHUB_REF\}" != "refs\/heads\/main" \]; then/);
-  assert.match(publishJob, /args=\(--mode=backfill --limit=0 --batch-size="\$BATCH_SIZE" --publish\)/);
+  assert.match(workflow, /args=\(--mode=backfill --limit=0 --batch-size="\$BATCH_SIZE" --publish --publication-mode="\$PUBLICATION_MODE" --cohort="\$COHORT"\)/);
+  assert.match(workflow, /--pilot-limit="\$PILOT_LIMIT"/);
+  assert.match(publishJob, /DATASETS: all/);
+  assert.match(publishJob, /mark-published-source\.mjs/);
+  assert.match(workflow, /publication_mode:/);
+  assert.match(workflow, /pilot_limit:/);
 });
 
 test('precompute refuses publication or verification without the service-role key', async () => {

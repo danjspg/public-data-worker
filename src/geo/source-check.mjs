@@ -5,7 +5,7 @@
 import { pathToFileURL } from 'node:url';
 import { createSource } from './sources.mjs';
 import { DATASETS, resolveDataset } from './config.mjs';
-import { compareSourceState } from './source-state.mjs';
+import { buildObservedCheckpoint, evaluateSourceState, normalizeSourceCheckpoint } from './source-state.mjs';
 import { createWorkerClient, redactError, writeJobCursor } from './store.mjs';
 
 export const SOURCE_STATE_PREFIX = 'geo:source_state:';
@@ -41,17 +41,22 @@ export async function checkSourceFingerprints({
         let previous = null;
         if (db) {
           const row = await readSourceState(db, dataset.id);
-          previous = row?.cursor?.fingerprint || null;
+          previous = row?.cursor || null;
         }
         const source = createSource(dataset);
         const version = await source.version();
-        const state = compareSourceState(previous, version);
+        const evaluated = evaluateSourceState(previous, version);
+        const state = evaluated.status;
         summary.checked += 1;
         if (state === 'unchanged') summary.unchanged += 1;
         else summary.changed += 1;
+        const normalizedPrevious = normalizeSourceCheckpoint(previous);
         const result = {
           dataset_id: dataset.id,
           status: state,
+          pending_publication: evaluated.pending_publication,
+          observed_fingerprint: version.fingerprint,
+          published_fingerprint: normalizedPrevious.published?.fingerprint || null,
           source_count: version.count,
           source_version: version.sourceVersion || null,
           fingerprint: version.fingerprint,
@@ -59,17 +64,10 @@ export async function checkSourceFingerprints({
         };
         summary.results.push(result);
         if (db && record) {
-          const existing = await readSourceState(db, dataset.id);
-          const cursor = {
-            fingerprint: version.fingerprint,
-            source_count: version.count,
-            source_version: version.sourceVersion || null,
-            checked_at: new Date().toISOString(),
-            last_changed_at: state === 'unchanged' ? (existing?.cursor?.last_changed_at || null) : new Date().toISOString(),
-          };
-          await writeJobCursor(db, `${SOURCE_STATE_PREFIX}${dataset.id}`, cursor, state === 'unchanged' ? 'unchanged' : state, null, false);
+          const cursor = buildObservedCheckpoint(previous, version);
+          await writeJobCursor(db, `${SOURCE_STATE_PREFIX}${dataset.id}`, cursor, state, null, false);
         }
-        log(`${state} ${dataset.id}: count=${version.count} source_version=${version.sourceVersion || ''}`);
+        log(`${state} ${dataset.id}: count=${version.count} pending_publication=${evaluated.pending_publication} source_version=${version.sourceVersion || ''}`);
       } catch (error) {
         summary.failed += 1;
         const message = redactError(error);

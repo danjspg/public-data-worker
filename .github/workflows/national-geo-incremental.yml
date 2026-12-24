@@ -1,0 +1,132 @@
+name: "[PUBLIC] National geo incremental refresh"
+
+# Reliable bounded refresh for newly added or amended planning applications
+# even when external geographic datasets are unchanged. Uses official-source
+# on-demand envelope queries and throwaway PostGIS; preview is default. Any
+# publication requires explicit bounded limit, main only, and the protected
+# production environment. No production geometry/Neon geometry is stored.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish incremental compact enrichment (false = read-only preview default)"
+        type: boolean
+        default: false
+      limit:
+        description: "Maximum applications to process (REQUIRED positive integer for publish; max 500; preview defaults to 25)"
+        type: string
+        default: ""
+      since:
+        description: "Optional ISO timestamp lower bound for first run (default last 24h preview / checkpoint cursor)"
+        type: string
+        default: ""
+      batch_size:
+        description: "Applications per batch (max 25)"
+        type: string
+        default: "10"
+      restart:
+        description: "Ignore incremental checkpoint and start from since/lookback (publish only)"
+        type: boolean
+        default: false
+  push:
+    branches: [fix/site-intelligence-remediation]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: national-geo-${{ inputs.publish && 'publish' || format('incremental-preview-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: ${{ !inputs.publish }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TZ: UTC
+      GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_EPHEMERAL_WORKSPACE: "1"
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: geo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d geo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Compute preview incremental enrichment without publishing
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY }}
+          LIMIT: ${{ inputs.limit }}
+          SINCE: ${{ inputs.since }}
+          BATCH_SIZE: ${{ inputs.batch_size }}
+        run: |
+          set -euo pipefail
+          args=(--batch-size="${BATCH_SIZE:-10}")
+          if [ -n "$LIMIT" ]; then args+=(--limit="$LIMIT"); fi
+          if [ -n "$SINCE" ]; then args+=(--since="$SINCE"); fi
+          node src/geo/incremental.mjs "${args[@]}"
+
+  publish:
+    if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: planning-geo-enrichment-production
+    env:
+      TZ: UTC
+      GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_EPHEMERAL_WORKSPACE: "1"
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: geo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d geo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Publish bounded incremental compact enrichment
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          LIMIT: ${{ inputs.limit }}
+          SINCE: ${{ inputs.since }}
+          BATCH_SIZE: ${{ inputs.batch_size }}
+          RESTART: ${{ inputs.restart }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "Incremental geo publication is only allowed from main." >&2
+            exit 1
+          fi
+          args=(--publish --batch-size="${BATCH_SIZE:-10}")
+          if [ -n "$LIMIT" ]; then args+=(--limit="$LIMIT"); fi
+          if [ -n "$SINCE" ]; then args+=(--since="$SINCE"); fi
+          if [ "$RESTART" = "true" ]; then args+=(--restart); fi
+          node src/geo/incremental.mjs "${args[@]}"

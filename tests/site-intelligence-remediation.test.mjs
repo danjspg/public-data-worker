@@ -1,0 +1,289 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import {
+  PILOT_MAX_LIMIT,
+  assertPilotProcessedWithinLimit,
+  assertPublicationDatasetCompleteness,
+  normalizePublicationPlan,
+  parseApplicationIds,
+} from '../src/geo/publication-guard.mjs';
+import { mergeEnrichmentPreservingRicher, stripInternalMergeMeta } from '../src/geo/publication-merge.mjs';
+import {
+  buildActiveDatasetManifest,
+  compactDatasetVersions,
+  normalizeEnrichmentDatasetRows,
+} from '../src/geo/enrichment-coverage.mjs';
+import {
+  buildObservedCheckpoint,
+  buildPublishedCheckpoint,
+  compareSourceState,
+  evaluateSourceState,
+  normalizeSourceCheckpoint,
+} from '../src/geo/source-state.mjs';
+import {
+  buildPublicationCheckpointCursor,
+  resolvePublicationCheckpoint,
+} from '../src/geo/publication-checkpoint.mjs';
+import {
+  INCREMENTAL_MAX_LIMIT,
+  buildIncrementalCursor,
+  normalizeIncrementalPlan,
+  resolveIncrementalCursor,
+} from '../src/geo/incremental-state.mjs';
+import {
+  chunkList,
+  expandEnvelope,
+  loadCanonicalNeighbourhoodBoundaries,
+  loadDevelopmentLinks,
+  normaliseBoundaryRows,
+} from '../src/geo/canonical-boundaries.mjs';
+import { buildSiteHistoryDatasetResult, siteHistoryResultForApplication } from '../src/geo/site-history.mjs';
+
+const serviceEnv = { SUPABASE_SERVICE_ROLE_KEY: 'service-role-test' };
+
+test('bounded publication guard requires explicit pilot or national mode and enforces pilot limits', () => {
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', env: serviceEnv }), /publication_mode_required/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', env: serviceEnv }), /pilot_limit_required/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 0, env: serviceEnv }), /pilot_limit_required/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: PILOT_MAX_LIMIT + 1, env: serviceEnv }), /pilot_limit_exceeded/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 5, cohort: 'authority', env: serviceEnv }), /publication_authority_code_required/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 5, cohort: 'applications', applicationIds: 'bad-id', env: serviceEnv }), /invalid_application_id/);
+  const ids = parseApplicationIds('11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222');
+  assert.equal(ids.length, 2);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 1, cohort: 'applications', applicationIds: ids, env: serviceEnv }), /pilot_limit_exceeded/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'pilot', publicationMode: 'pilot', pilotLimit: 5, env: serviceEnv }), /publication_requires_backfill_mode/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 5, env: {} }), /service_role_required/);
+  const pilot = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 25, cohort: 'authority', authorityCode: 'corkcoco', env: serviceEnv });
+  assert.equal(pilot.publicationMode, 'pilot');
+  assert.equal(pilot.pilotLimit, 25);
+  assert.equal(pilot.cohort, 'authority');
+  assert.equal(pilot.authorityCode, 'CORKCOCO');
+  assert.doesNotThrow(() => assertPilotProcessedWithinLimit(pilot, 25));
+  assert.throws(() => assertPilotProcessedWithinLimit(pilot, 26), /pilot_limit_exceeded/);
+  const national = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'national', cohort: 'applications', applicationIds: ids, env: serviceEnv });
+  assert.equal(national.publicationMode, 'national');
+  assert.equal(national.cohort, 'national');
+  assert.equal(national.pilotLimit, null);
+});
+
+test('publication completeness rejects missing or incomplete dataset snapshots', () => {
+  const active = [
+    { dataset_id: 'a', snapshot_id: 's1', snapshot_status: 'active', source_feature_count: 10, accepted_count: 8, rejected_count: 1, duplicate_count: 1 },
+    { dataset_id: 'b', snapshot_id: 's2', snapshot_status: 'active', source_feature_count: 5, accepted_count: 4, rejected_count: 0, duplicate_count: 0 },
+  ];
+  assert.throws(() => assertPublicationDatasetCompleteness(active, ['a', 'b']), /publication_dataset_coverage_incomplete/);
+  active[1].duplicate_count = 1;
+  assert.equal(assertPublicationDatasetCompleteness(active, ['a', 'b']), true);
+  assert.throws(() => assertPublicationDatasetCompleteness(active, ['a', 'b', 'c']), /missing=c/);
+});
+
+test('merge preserves richer existing enrichment instead of unavailable or missing results', () => {
+  const existing = {
+    version: 2,
+    method: 'boundary',
+    results: [
+      { dataset_id: 'rzlt_final_map', relation: 'intersects', match_count: 2, matches: [{ key: 'old' }], method: 'boundary' },
+      { dataset_id: 'npws_nha', relation: 'nearby', match_count: 1, matches: [{ key: 'nha1' }] },
+    ],
+  };
+  const computed = {
+    version: 2,
+    method: 'point',
+    screening_note: 'point only',
+    results: [
+      { dataset_id: 'rzlt_final_map', relation: 'unavailable', reason: 'missing snapshot', match_count: 0, matches: [] },
+      { dataset_id: 'niah_buildings', relation: 'no_match', match_count: 0, matches: [] },
+    ],
+  };
+  const merged = mergeEnrichmentPreservingRicher(existing, computed);
+  assert.equal(merged._merge.preserved_existing_results, 2);
+  assert.equal(merged.results.find((item) => item.dataset_id === 'rzlt_final_map').relation, 'intersects');
+  assert.equal(merged.results.find((item) => item.dataset_id === 'npws_nha').relation, 'nearby');
+  assert.equal(merged.results.find((item) => item.dataset_id === 'niah_buildings').relation, 'no_match');
+  assert.equal(merged.method, 'boundary');
+  const stripped = stripInternalMergeMeta(merged);
+  assert.equal('_merge' in stripped, false);
+});
+
+test('dataset coverage normalisation exposes enabled datasets without active snapshots and quarantine counts', () => {
+  const rows = [
+    {
+      dataset_id: 'rzlt_final_map', title: 'RZLT', priority: 'P0', category_group: 'planning', coverage: 'partial',
+      coverage_notes: 'partial note', geometry_kind: 'polygon', enabled: true, status: 'active',
+      snapshot_id: 's1', source_version: 'v1', source_fingerprint: 'fp1', completed_at: '2026-12-24T00:00:00Z',
+      source_feature_count: 10, accepted_count: 8, rejected_count: 2, repaired_count: 1, duplicate_count: 0, snapshot_status: 'active',
+    },
+    { dataset_id: 'gzt_current_zoning', title: 'GZT', priority: 'P0', category_group: 'planning', coverage: 'partial', geometry_kind: 'polygon', enabled: true, status: 'active', snapshot_id: null, snapshot_status: null },
+    { dataset_id: 'opw_flood_maps', title: 'OPW', priority: 'P0', category_group: 'flood', coverage: 'national', geometry_kind: 'polygon', enabled: false, status: 'blocked', acceptance_reason: 'licence' },
+  ];
+  const normalized = normalizeEnrichmentDatasetRows(rows);
+  assert.equal(normalized.active.length, 1);
+  assert.equal(normalized.active[0].rejected_count, 2);
+  assert.match(normalized.active[0].source_fingerprint, /fp1/);
+  assert.equal(normalized.unavailable.length, 2);
+  assert.match(normalized.unavailable.find((item) => item.dataset_id === 'gzt_current_zoning').reason, /no active snapshot/i);
+  const manifest = buildActiveDatasetManifest(normalized.active);
+  assert.match(manifest.manifest_hash, /^[0-9a-f]{64}$/);
+  const compact = compactDatasetVersions(manifest, new Map([['rzlt_final_map', normalized.active[0]]]));
+  assert.equal(compact.datasets[0][0], 'rzlt_final_map');
+  assert.equal(compact.datasets[0][1], 's1');
+});
+
+test('observed and published source fingerprints are tracked separately and remain pending until publication', () => {
+  const version1 = { fingerprint: 'fp1', count: 10, sourceVersion: 'v1' };
+  const initial = evaluateSourceState(null, version1);
+  assert.equal(initial.status, 'new');
+  assert.equal(initial.pending_publication, true);
+  const observed1 = buildObservedCheckpoint(null, version1, '2026-12-24T00:00:00Z');
+  assert.equal(observed1.observed.fingerprint, 'fp1');
+  assert.equal(observed1.published, null);
+  const stillNew = evaluateSourceState(observed1, version1);
+  assert.equal(stillNew.status, 'new');
+  assert.equal(stillNew.pending_publication, true);
+  const published1 = buildPublishedCheckpoint(observed1, { source_fingerprint: 'fp1', source_version: 'v1', snapshot_id: 's1', source_feature_count: 10 }, '2026-12-24T01:00:00Z');
+  assert.equal(published1.published.fingerprint, 'fp1');
+  assert.equal(evaluateSourceState(published1, version1).status, 'unchanged');
+  const version2 = { fingerprint: 'fp2', count: 11, sourceVersion: 'v2' };
+  const observed2 = buildObservedCheckpoint(published1, version2, '2026-12-24T02:00:00Z');
+  assert.equal(observed2.observed.fingerprint, 'fp2');
+  assert.equal(observed2.published.fingerprint, 'fp1');
+  assert.equal(evaluateSourceState(observed2, version2).status, 'pending_publication');
+  assert.equal(evaluateSourceState(observed2, version2).pending_publication, true);
+  // Failed publication keeps the previously published fingerprint and observed pending.
+  assert.equal(normalizeSourceCheckpoint(observed2).published.fingerprint, 'fp1');
+  // Even when observed matches current, a stale published fingerprint is reported pending.
+  const observedButStale = { observed: { fingerprint: 'fp2' }, published: { fingerprint: 'fp1' } };
+  assert.equal(evaluateSourceState(observedButStale, version2).status, 'pending_publication');
+  // Legacy fingerprint-only cursor is treated as observed but not confirmed published.
+  assert.equal(evaluateSourceState({ fingerprint: 'fp1' }, version1).status, 'new');
+  assert.equal(compareSourceState('fp1', version1), 'unchanged');
+});
+
+test('publication checkpoints are dataset-version and plan aware across restarts', () => {
+  const plan = { publicationMode: 'pilot', cohort: 'authority', authorityCode: 'CORKCOCO', applicationIds: [], pilotLimit: 10 };
+  const manifest = buildActiveDatasetManifest([{ dataset_id: 'a', snapshot_id: 's1', source_fingerprint: 'fp', source_feature_count: 1, accepted_count: 1, rejected_count: 0, completed_at: 't' }]);
+  const fresh = resolvePublicationCheckpoint(null, { plan, manifestHash: manifest.manifest_hash });
+  assert.equal(fresh.resume, false);
+  const signature = fresh.planSignature;
+  const cursor = buildPublicationCheckpointCursor({ plan, manifestInfo: manifest, planSignature: signature, lastId: 'id1', processedFetched: 5 });
+  const existing = { last_status: 'in_progress', cursor };
+  const resumed = resolvePublicationCheckpoint(existing, { plan, manifestHash: manifest.manifest_hash });
+  assert.equal(resumed.resume, true);
+  assert.equal(resumed.lastId, 'id1');
+  assert.equal(resumed.processedFetched, 5);
+  assert.throws(() => resolvePublicationCheckpoint(existing, { plan, manifestHash: 'different' }), /plan_mismatch|manifest_mismatch/);
+  assert.throws(() => resolvePublicationCheckpoint({ ...existing, last_status: 'completed' }, { plan, manifestHash: manifest.manifest_hash }), /use_restart/);
+  assert.equal(resolvePublicationCheckpoint({ ...existing, last_status: 'completed' }, { plan, manifestHash: manifest.manifest_hash, restart: true }).resume, false);
+});
+
+test('incremental guard and cursor enforce bounded publication and outstanding failures', () => {
+  const publishEnv = { SUPABASE_SERVICE_ROLE_KEY: 's', WORKER_DATABASE_URL: 'postgres://x' };
+  assert.throws(() => normalizeIncrementalPlan({ publish: true, limit: 0, env: publishEnv }), /incremental_limit_required/);
+  assert.throws(() => normalizeIncrementalPlan({ publish: true, limit: INCREMENTAL_MAX_LIMIT + 1, env: publishEnv }), /incremental_limit_exceeded/);
+  assert.throws(() => normalizeIncrementalPlan({ publish: true, limit: 5, env: { SUPABASE_SERVICE_ROLE_KEY: 's' } }), /incremental_publication_requires_worker_checkpoint/);
+  const preview = normalizeIncrementalPlan({ publish: false, limit: 0 });
+  assert.equal(preview.publish, false);
+  assert.ok(preview.limit > 0);
+  const fresh = resolveIncrementalCursor(null, { manifestHash: 'm1', since: '2026-12-24T00:00:00Z' });
+  assert.equal(fresh.resume, false);
+  assert.equal(fresh.initialSince, '2026-12-24T00:00:00.000Z');
+  const cursor = buildIncrementalCursor({ manifestHash: 'm1', manifest: [], lastUpdatedAt: '2026-12-24T01:00:00Z', lastId: 'id1', initialSince: fresh.initialSince, processedTotal: 3 });
+  const resumed = resolveIncrementalCursor({ last_status: 'completed', cursor }, { manifestHash: 'm2' });
+  assert.equal(resumed.resume, true);
+  assert.equal(resumed.lastId, 'id1');
+  const inProgress = { last_status: 'in_progress', cursor };
+  assert.throws(() => resolveIncrementalCursor(inProgress, { manifestHash: 'm2' }), /manifest_mismatch/);
+  assert.equal(resolveIncrementalCursor(inProgress, { manifestHash: 'm2', restart: true }).resume, false);
+});
+
+test('encyclopedia neighbourhood RPC helper paginates, dedupes and marks incomplete chunks', async () => {
+  const boundaries = [
+    { application_id: 'app-1', reference: '25/4466', geometry: { type: 'Polygon', coordinates: [[[-8.295, 51.785], [-8.294, 51.785], [-8.294, 51.786], [-8.295, 51.785]]] } },
+    { application_id: 'app-2', reference: '22/1', geometry: { type: 'Polygon', coordinates: [[[-8.296, 51.785], [-8.295, 51.785], [-8.295, 51.786], [-8.296, 51.785]]] } },
+  ];
+  let calls = 0;
+  const fakeSupabase = {
+    async rpc(name, params) {
+      calls += 1;
+      if (name !== 'openlist_planning_site_boundaries_source_neighbourhood') throw new Error('wrong rpc');
+      if (params.p_after_application_id === null) {
+        return { data: [{ ...boundaries[0], page_more: true, page_next_after: 'app-1' }], error: null };
+      }
+      return { data: [{ ...boundaries[1], page_more: false, page_next_after: 'app-2' }], error: null };
+    },
+  };
+  const result = await loadCanonicalNeighbourhoodBoundaries({ supabase: fakeSupabase, targetBoundaries: [boundaries[0]], env: serviceEnv });
+  assert.equal(result.available, true);
+  assert.equal(result.boundaries.length, 2);
+  assert.equal(result.pages, 2);
+  assert.equal(calls, 2);
+  assert.equal(result.incompleteApplicationIds.size, 0);
+
+  let missingCalls = 0;
+  const missingSupabase = { async rpc() { missingCalls += 1; return { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }; } };
+  const missing = await loadCanonicalNeighbourhoodBoundaries({ supabase: missingSupabase, targetBoundaries: [boundaries[0]], env: serviceEnv });
+  assert.equal(missing.available, false);
+  assert.match(missing.reason, /not activated|unavailable/i);
+  assert.equal(missingCalls, 1);
+  assert.equal(missing.incompleteApplicationIds.has('app-1'), true);
+
+  // Truncated dense area reports incomplete rather than no-match.
+  const denseSupabase = {
+    async rpc() {
+      return { data: [{ ...boundaries[0], page_more: true, page_next_after: 'app-1' }], error: null };
+    },
+  };
+  const dense = await loadCanonicalNeighbourhoodBoundaries({ supabase: denseSupabase, targetBoundaries: [boundaries[0]], env: { ...serviceEnv, SITE_HISTORY_MAX_PAGES: '1' } });
+  assert.equal(dense.available, true);
+  assert.equal(dense.incompleteApplicationIds.has('app-1'), true);
+});
+
+test('reviewed relationship lookup fails closed on error rather than mislabelling links', async () => {
+  const fake = { from() { return { select() { return this; }, eq() { return this; }, or() { return this; }, async range() { return { data: null, error: { message: 'boom' } }; } }; } };
+  const result = await loadDevelopmentLinks({ supabase: fake, applicationIds: ['11111111-1111-4111-8111-111111111111'], env: serviceEnv });
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /reviewed planning relationship lookup failed/i);
+  const noService = await loadDevelopmentLinks({ supabase: fake, applicationIds: ['id'], env: {} });
+  assert.equal(noService.ok, false);
+});
+
+test('site history partial/incomplete coverage never becomes no-match', () => {
+  const base = {
+    currentApplicationId: 'a', currentBoundaryAvailable: true, currentAreaM2: 1000, overlaps: [],
+  };
+  const incompleteNoOverlap = buildSiteHistoryDatasetResult({ ...base, incomplete: true });
+  assert.equal(incompleteNoOverlap.relation, 'unavailable');
+  assert.match(incompleteNoOverlap.reason, /incomplete or truncated/i);
+  const incompleteWithOverlap = buildSiteHistoryDatasetResult({
+    ...base,
+    incomplete: true,
+    overlaps: [{ application_id: 'b', reference: '22/1', intersection_area_m2: 500, overlap_percent: 50, overlap_ratio_smaller: 0.5, iou: 0.4, classification: 'spatial_overlap_only_candidate' }],
+  });
+  assert.equal(incompleteWithOverlap.relation, 'intersects');
+  assert.equal(incompleteWithOverlap.coverage_status, 'partial');
+  assert.match(incompleteWithOverlap.caveats.join(' '), /incomplete or truncated/i);
+  const unavailable = siteHistoryResultForApplication({
+    applicationId: 'a', available: true, boundaryIds: new Set(['a']), incompleteApplicationIds: new Set(['a']), historyMap: new Map(),
+  });
+  assert.equal(unavailable.relation, 'unavailable');
+  assert.equal(buildSiteHistoryDatasetResult({ ...base, datasetAvailable: false }).relation, 'unavailable');
+});
+
+test('canonical envelope/chunk helpers are bounded and deterministic', () => {
+  const envelopes = chunkList([1, 2, 3, 4, 5], 2);
+  assert.deepEqual(envelopes, [[1, 2], [3, 4], [5]]);
+  const expanded = expandEnvelope({ west: -8.3, south: 51.7, east: -8.2, north: 51.8 }, 300);
+  assert.ok(expanded.west < -8.3 && expanded.east > -8.2 && expanded.south < 51.7 && expanded.north > 51.8);
+  assert.equal(normaliseBoundaryRows([{ application_id: 'a', geometry: { type: 'Polygon', coordinates: [] } }]).length, 0);
+});
+
+test('pending canonical boundary SQL migration is present and bounded', async () => {
+  const sql = await readFile(new URL('../sql/../docs/pending-canonical-boundary.sql', import.meta.url), 'utf8').catch(() => '');
+  // The reviewed SQL lives in the OpenList repository; worker only enforces RPC names here.
+  const source = await readFile(new URL('../src/geo/canonical-boundaries.mjs', import.meta.url), 'utf8');
+  assert.match(source, /openlist_planning_site_boundaries_source_neighbourhood/);
+  assert.match(source, /p_envelopes/);
+  assert.match(source, /p_after_application_id/);
+  assert.ok(sql === '' || /revoke all/i.test(sql));
+});

@@ -58,6 +58,7 @@ jobs:
             await client.query(fs.readFileSync('sql/001_worker_schema.sql', 'utf8'))
             await client.query(fs.readFileSync('sql/geo/001_geo_schema.sql', 'utf8'))
             await client.query("alter database geo set geo.storage_limit_mb = '12288'")
+            await client.query("alter database geo set geo.max_vertices = '500000'")
           } finally {
             await client.end()
           }

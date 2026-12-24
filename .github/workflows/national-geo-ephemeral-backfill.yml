@@ -21,8 +21,30 @@ on:
         description: "Publish compact enrichment rows to production Supabase (false = read-only preview default; true requires protected production approval on main)"
         type: boolean
         default: false
+      publication_mode:
+        description: "Publication mode: pilot (explicit bounded pilot_limit) or national (full national publication mode)"
+        type: choice
+        options: [pilot, national]
+        default: pilot
+      pilot_limit:
+        description: "REQUIRED for pilot publication: positive application limit (max 500). Leave empty to fail closed."
+        type: string
+        default: ""
+      cohort:
+        description: "Pilot target cohort: recent, authority, or applications"
+        type: choice
+        options: [recent, authority, applications]
+        default: recent
+      authority_code:
+        description: "Authority code for cohort=authority (e.g. CORKCOCO)"
+        type: string
+        default: ""
+      application_ids:
+        description: "Comma-separated planning application UUIDs for cohort=applications (bounded by pilot_limit)"
+        type: string
+        default: ""
       restart:
-        description: "Ignore the backfill checkpoint and start from the beginning (publish only)"
+        description: "Ignore the backfill checkpoint and start from the beginning (publish only; explicit restart required for completed/different manifest)"
         type: boolean
         default: false
       datasets:
@@ -101,6 +123,7 @@ jobs:
             await client.query(fs.readFileSync('sql/001_worker_schema.sql', 'utf8'))
             await client.query(fs.readFileSync('sql/geo/001_geo_schema.sql', 'utf8'))
             await client.query("alter database geo set geo.storage_limit_mb = '12288'")
+            await client.query("alter database geo set geo.max_vertices = '500000'")
           } finally {
             await client.end()
           }
@@ -191,6 +214,7 @@ jobs:
             await client.query(fs.readFileSync('sql/001_worker_schema.sql', 'utf8'))
             await client.query(fs.readFileSync('sql/geo/001_geo_schema.sql', 'utf8'))
             await client.query("alter database geo set geo.storage_limit_mb = '12288'")
+            await client.query("alter database geo set geo.max_vertices = '500000'")
           } finally {
             await client.end()
           }
@@ -204,11 +228,11 @@ jobs:
       - name: Fetch official national datasets into throwaway PostGIS
         env:
           WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
-          DATASETS: ${{ inputs.datasets }}
+          DATASETS: all
         run: |
           set -euo pipefail
           node src/geo/operator.mjs --command=ingest --mode=apply --limit=0 --restart --dataset="$DATASETS"
-      - name: Compute and publish national compact enrichment
+      - name: Compute and publish compact enrichment
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
           GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
@@ -217,13 +241,21 @@ jobs:
           BATCH_SIZE: ${{ inputs.batch_size }}
           PUBLISH: "true"
           RESTART: ${{ inputs.restart }}
+          PUBLICATION_MODE: ${{ inputs.publication_mode }}
+          PILOT_LIMIT: ${{ inputs.pilot_limit }}
+          COHORT: ${{ inputs.cohort }}
+          AUTHORITY_CODE: ${{ inputs.authority_code }}
+          APPLICATION_IDS: ${{ inputs.application_ids }}
         run: |
           set -euo pipefail
           if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
             echo "Geo enrichment publication is only allowed from main." >&2
             exit 1
           fi
-          args=(--mode=backfill --limit=0 --batch-size="$BATCH_SIZE" --publish)
+          args=(--mode=backfill --limit=0 --batch-size="$BATCH_SIZE" --publish --publication-mode="$PUBLICATION_MODE" --cohort="$COHORT")
+          if [ -n "$PILOT_LIMIT" ]; then args+=(--pilot-limit="$PILOT_LIMIT"); fi
+          if [ -n "$AUTHORITY_CODE" ]; then args+=(--authority-code="$AUTHORITY_CODE"); fi
+          if [ -n "$APPLICATION_IDS" ]; then args+=(--application-ids="$APPLICATION_IDS"); fi
           if [ "$RESTART" = "true" ]; then args+=(--restart); fi
           node src/geo/precompute.mjs "${args[@]}"
       - name: Verify published aggregate rows
@@ -231,3 +263,8 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node src/geo/precompute.mjs --mode=verify
+      - name: Record published source fingerprints after successful verification
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+        run: node src/geo/mark-published-source.mjs

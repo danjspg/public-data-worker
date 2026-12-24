@@ -67,6 +67,7 @@ export function buildSiteHistoryDatasetResult({
   currentAreaM2,
   overlaps = [],
   datasetAvailable = true,
+  incomplete = false,
   unavailableReason = null,
 } = {}) {
   const base = {
@@ -75,8 +76,9 @@ export function buildSiteHistoryDatasetResult({
     priority: 'P0',
     category_group: 'planning',
     coverage: 'partial',
-    coverage_notes: 'Depends on canonical OpenList planning site boundary coverage and currently loaded boundaries for this authority.',
+    coverage_notes: 'Depends on canonical OpenList planning site boundary coverage and bounded loaded neighbourhood boundaries for this run.',
     scope_note: 'Earlier or later planning applications whose canonical site boundary materially overlaps this site.',
+    method: 'boundary',
     match_count: 0,
     matches: [],
     caveats: [...SITE_HISTORY_CAVEATS],
@@ -85,6 +87,7 @@ export function buildSiteHistoryDatasetResult({
     return {
       ...base,
       relation: 'unavailable',
+      coverage_status: 'unavailable',
       reason: unavailableReason || 'Canonical planning site boundary history is not available for this run.',
     };
   }
@@ -92,6 +95,7 @@ export function buildSiteHistoryDatasetResult({
     return {
       ...base,
       relation: 'unavailable',
+      coverage_status: 'unavailable',
       reason: 'No canonical OpenList site boundary is available for this application; previous-application overlap was not screened.',
     };
   }
@@ -134,9 +138,19 @@ export function buildSiteHistoryDatasetResult({
   });
   const verified = matches.filter((match) => match.category === 'existing_relationship_spatial_support').length;
   const candidates = matches.filter((match) => match.category === 'spatial_overlap_only_candidate').length;
+  if (incomplete && !matches.length) {
+    return {
+      ...base,
+      relation: 'unavailable',
+      coverage_status: 'unavailable',
+      reason: 'Canonical neighbourhood boundary coverage was incomplete or truncated for this application; previous-application overlap could not be fully checked.',
+      caveats: [...base.caveats, 'Incomplete neighbourhood boundary coverage is reported as unavailable history rather than a no-match result.'],
+    };
+  }
   return {
     ...base,
     relation: matches.length ? 'intersects' : 'no_match',
+    coverage_status: incomplete ? 'partial' : 'complete',
     match_count: matches.length,
     nearest_distance_m: matches.length ? 0 : null,
     overlap_percent: currentAreaM2 && overlaps.length
@@ -147,6 +161,7 @@ export function buildSiteHistoryDatasetResult({
     spatial_overlap_candidate_count: candidates,
     caveats: [
       ...SITE_HISTORY_CAVEATS,
+      ...(incomplete ? ['Neighbourhood boundary coverage was incomplete or truncated; other overlapping applications may be missing.'] : []),
       ...(verified ? ['Existing reviewed planning relationships are labelled separately from spatial overlap candidates.'] : []),
     ],
   };
@@ -302,15 +317,24 @@ export async function computeSiteHistoryForTargets(client, {
   return results;
 }
 
-export function siteHistoryResultForApplication({ applicationId, available, boundaryIds = new Set(), historyMap = new Map(), unavailableReason = null }) {
-  const hasBoundary = boundaryIds.has(String(applicationId));
-  const entry = historyMap.get(String(applicationId));
+export function siteHistoryResultForApplication({
+  applicationId,
+  available,
+  boundaryIds = new Set(),
+  incompleteApplicationIds = new Set(),
+  historyMap = new Map(),
+  unavailableReason = null,
+}) {
+  const key = String(applicationId);
+  const hasBoundary = boundaryIds.has(key);
+  const entry = historyMap.get(key);
   return buildSiteHistoryDatasetResult({
     currentApplicationId: applicationId,
     currentBoundaryAvailable: hasBoundary,
     currentAreaM2: entry?.currentAreaM2 ?? null,
     overlaps: entry?.overlaps ?? [],
     datasetAvailable: available,
+    incomplete: Boolean(incompleteApplicationIds?.has(key)),
     unavailableReason,
   });
 }
