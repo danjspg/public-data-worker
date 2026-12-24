@@ -256,7 +256,7 @@ export const DATASETS = Object.freeze([
     priority: 'P1',
     categoryGroup: 'heritage',
     coverage: 'national',
-    coverageNotes: 'National SMR point records. SMR inclusion does not itself confer statutory protection; many monuments are also protected under the National Monuments Acts.',
+    coverageNotes: 'National SMR point records with usable coordinates. 10,879 of 151,308 source records (7.2%) have no usable location (placeholder null-island geometry with ITM_E/ITM_N = 0); those are quarantined and not staged at a false location. SMR inclusion does not itself confer statutory protection.',
     scopeNote: 'Records of known archaeological sites and monuments.',
     sourceType: 'arcgis',
     serviceUrl: 'https://services-eu1.arcgis.com/HyjXgkV6KGMSF3jt/arcgis/rest/services/SMROpenData/FeatureServer',

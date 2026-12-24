@@ -118,6 +118,19 @@ create table if not exists geo.runs (
 
 create index if not exists geo_runs_dataset_idx on geo.runs (dataset_id, started_at desc);
 
+-- Isolated worker-side precompute store for compact enrichment results. Rows
+-- here are candidates for a later, separately approved compact publication to
+-- OpenList; no production table is referenced.
+create table if not exists geo.enrichment_results (
+  target_type text not null,
+  target_id text not null,
+  method text not null default 'point',
+  results jsonb not null,
+  datasets jsonb not null default '[]'::jsonb,
+  computed_at timestamptz not null default now(),
+  primary key (target_type, target_id)
+);
+
 -- Insert one bounded page of normalised records into an isolated staging
 -- snapshot. Geometry is transformed to ITM (EPSG:2157), validated, repaired
 -- with ST_MakeValid where necessary and rejected/quarantined when unusable.
