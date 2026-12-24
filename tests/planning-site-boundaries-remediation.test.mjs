@@ -188,6 +188,23 @@ test("Cork City APAS adapter maps source fields, signatures and precedence", () 
   assert.notEqual(signature, boundaryAttributeSignature({ ...attrs, SHAPE__Area: 4002 }, CORKCITY_APAS_BOUNDARY_SOURCE))
 })
 
+test("preview and read-only modes never fall back to the service-role credential", async () => {
+  await assert.rejects(
+    () => runBoundarySync({
+      options: parseBoundarySyncArgs(["--preview"]),
+      env: { NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-must-not-be-used" },
+    }),
+    /Missing SUPABASE_PREVIEW_READ_KEY for read-only preview/,
+  )
+  await assert.rejects(
+    () => runBoundarySync({
+      options: parseBoundarySyncArgs(["--apply"]),
+      env: { NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co", SUPABASE_PREVIEW_READ_KEY: "read-key-only" },
+    }),
+    /Missing WORKER_DATABASE_URL for --apply checkpointing/,
+  )
+})
+
 test("Cork freshness combines count, latest received and latest edit without an ETL stamp", async () => {
   const fetchImpl = async (url, init) => {
     const params = requestParams(url, init)
@@ -322,6 +339,7 @@ function createArcGisFixture({
   pageRowsOverride = null,
   countAfterSweep = null,
   geometryFor = null,
+  omitFreshness = false,
 } = {}) {
   const metrics = { attributePages: 0, geometryRequests: 0, geometryRequestedIds: [] }
   const fetchImpl = async (url, init) => {
@@ -331,7 +349,7 @@ function createArcGisFixture({
       return {
         ok: true, status: 200,
         json: async () => ({
-          features: [{
+          features: omitFreshness ? [] : [{
             attributes: {
               PlanningAuthority: CARLOW_NAME, feature_count: rows.length,
               max_etl: Date.UTC(2026, 11, 22), min_etl: Date.UTC(2026, 11, 22),
@@ -368,11 +386,11 @@ function createArcGisFixture({
   return { fetchImpl, metrics, applications }
 }
 
-async function runSyncScenario({ rows, stored = [], rpcHandler, pageRowsOverride, missingGeometryIds, countAfterSweep, geometryFor, args = [], applications, cursor = null }) {
+async function runSyncScenario({ rows, stored = [], rpcHandler, pageRowsOverride, missingGeometryIds, countAfterSweep, geometryFor, args = [], applications, cursor = null, omitFreshness = false }) {
   const options = parseBoundarySyncArgs(["--apply", "--authority", "CARLOW", ...args])
   const supabase = createFakeSupabase({ applications: applications ?? { CARLOW: [{ id: CARLOW_APP_ID, local_authority_code: "CARLOW", reference: "24/0001" }] }, stored, rpcHandler })
   const worker = createFakeWorker(cursor)
-  const arcgis = createArcGisFixture({ rows, applications, pageRowsOverride, countAfterSweep, missingGeometryIds, geometryFor })
+  const arcgis = createArcGisFixture({ rows, applications, pageRowsOverride, countAfterSweep, missingGeometryIds, geometryFor, omitFreshness })
   const logs = []
   const result = await runBoundarySync({
     options,
@@ -391,6 +409,21 @@ const successRpc = async (name) => {
   if (name === "openlist_planning_site_boundaries_rematch") return { data: 0, error: null }
   return { data: {}, error: null }
 }
+
+test("E2E: missing freshness row marks authority incomplete and never reports completed", async () => {
+  const rows = [npadRow(1)]
+  const stored = [{ source: PLANNING_SITE_BOUNDARY_SOURCE, source_object_id: 1, source_signature: "old", is_active: true, match_status: "matched", matched_application_id: CARLOW_APP_ID, match_method: "exact_reference", application_number: "24/0001" }]
+  const scenario = await runSyncScenario({ rows, stored, rpcHandler: successRpc, omitFreshness: true })
+  assert.equal(scenario.result.status, "in_progress")
+  assert.equal(scenario.result.counters.incompleteAuthorities, 1)
+  assert.equal(scenario.result.counters.skippedAuthorities, 0)
+  assert.equal(scenario.worker.state.cursor.status, "in_progress")
+  assert.equal(scenario.worker.state.cursor.authorities.CARLOW.incomplete, true)
+  assert.equal(scenario.worker.state.cursor.authorities.CARLOW.incompleteReason, "missing_freshness")
+  assert.match(scenario.worker.state.cursor.authorities.CARLOW.incompleteIssues[0], /^missing_freshness:/)
+  assert.equal(scenario.rpcCalls.length, 0, "missing freshness never applies, refreshes status or deactivates rows")
+  assert.equal(scenario.worker.state.cursor.partial.stoppedReason, "incomplete_authority")
+})
 
 test("E2E: incomplete snapshot never deactivates stored rows and never marks the job completed", async () => {
   const rows = [npadRow(1), npadRow(2), npadRow(3)]

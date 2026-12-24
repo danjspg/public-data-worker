@@ -70,12 +70,10 @@ jobs:
       - run: npm install --no-audit --no-fund
       - name: Preview boundary sync (no production writes, no checkpoint writes)
         env:
-          # Preview receives no WORKER_DATABASE_URL and never calls write RPCs.
+          # Preview receives neither WORKER_DATABASE_URL nor SUPABASE_SERVICE_ROLE_KEY.
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          # A dedicated read-only key is preferred when configured; otherwise
-          # the service key is used in code-enforced read-only preview mode.
-          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          # Least-privilege read-only credential (publishable/anon or scoped read key).
+          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY }}
           SOURCE: ${{ inputs.source }}
           LIMIT: ${{ inputs.limit }}
           MAX_BATCHES: ${{ inputs.max_batches }}

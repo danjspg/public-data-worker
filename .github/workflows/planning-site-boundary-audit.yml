@@ -25,9 +25,8 @@ jobs:
       - name: Audit national planning site boundary coverage (read-only)
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          # Read-only audit: prefer a dedicated read-only key when configured.
-          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          # Read-only audit: least-privilege read key only (no service role).
+          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY }}
         run: node src/planning-site-boundaries-audit.mjs --out planning-site-boundary-coverage.json --markdown planning-site-boundary-coverage.md
       - name: Publish aggregate summary
         if: always()

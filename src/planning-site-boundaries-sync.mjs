@@ -249,14 +249,16 @@ async function applyBoundaryBatches({ supabase, rows, quarantines, options, coun
 
 function boundarySupabaseCredential(env, options) {
   const service = String(env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()
-  const readKey = String(env.SUPABASE_PREVIEW_READ_KEY ?? "").trim() || String(env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "").trim()
   if (options.apply) {
     if (!service) throw new Error("Missing SUPABASE_SERVICE_ROLE_KEY for --apply")
     return { key: service, readOnlyKey: false }
   }
-  if (readKey) return { key: readKey, readOnlyKey: true }
-  if (!service) throw new Error("Missing read credential (SUPABASE_PREVIEW_READ_KEY / SUPABASE_SERVICE_ROLE_KEY)")
-  return { key: service, readOnlyKey: false }
+  // Preview is strictly least-privilege: never fall back to the service-role key.
+  // Configure the dedicated read-only key (publishable/anon or scoped read key)
+  // as SUPABASE_PREVIEW_READ_KEY in the worker repository.
+  const readKey = String(env.SUPABASE_PREVIEW_READ_KEY ?? "").trim()
+  if (!readKey) throw new Error("Missing SUPABASE_PREVIEW_READ_KEY for read-only preview")
+  return { key: readKey, readOnlyKey: true }
 }
 
 /**
@@ -357,8 +359,12 @@ export async function runBoundarySync({
         continue
       }
       if (!freshness) {
-        logWarn(`[${code}] no freshness rows found for source ${source}; skipping`)
-        counters.skippedAuthorities += 1
+        // A missing freshness row for a selected authority is not "no work":
+        // it must surface as incomplete so the job cannot report success and
+        // the authority can be retried on the next run.
+        counters.incompleteAuthorities += 1
+        logWarn(`[${code}] no freshness rows found for source ${source}; marking incomplete`)
+        await markIncomplete(code, state, null, "missing_freshness", [{ code: "missing_freshness", detail: `Freshness response contained no row for ${code} (${source})` }])
         continue
       }
       counters.authorities += 1

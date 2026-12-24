@@ -15,10 +15,10 @@ Cork City is the only overlapping authority: its official APAS layer is fresher 
 
 Mapped only to job steps (never printed or committed):
 
-- `WORKER_DATABASE_URL` — worker checkpoint database (`worker_jobs`); only passed to `apply` and staging jobs, **not** to the read-only preview job.
+- `WORKER_DATABASE_URL` — worker checkpoint database (`worker_jobs`); passed **only** to the protected `apply` job for small per-authority checkpoint rows. Never passed to preview, staging or audit. Do not run geometry staging/backfill against this shared Neon database during the infrastructure recovery gate.
 - `NEXT_PUBLIC_SUPABASE_URL` — production Supabase URL.
-- `SUPABASE_PREVIEW_READ_KEY` — optional dedicated read-only credential used by preview/staging/audit when configured (falls back to the anon key if set, otherwise preview falls back to the service key in code-enforced read-only mode with no write RPC calls and no checkpoint access).
-- `SUPABASE_SERVICE_ROLE_KEY` — server-side key; passed only to the protected `apply` job and used read-only for preview/audit if no read key exists.
+- `SUPABASE_PREVIEW_READ_KEY` — **required** least-privilege read-only credential for preview, staging and coverage audit (Supabase publishable/anon key or scoped read key). Preview/staging/audit no longer fall back to the service-role key; if this secret is absent those jobs fail closed.
+- `SUPABASE_SERVICE_ROLE_KEY` — server-side key; passed **only** to the protected `apply` job. Never exposed to preview, staging or coverage audit.
 
 The `apply` job additionally requires all of:
 
@@ -28,7 +28,7 @@ The `apply` job additionally requires all of:
 4. repository variable `vars.PLANNING_BOUNDARY_APPLY_ENABLED == 'true'` (not set before approval);
 5. GitHub Environment `planning-site-boundaries-production` with required reviewers configured by the repository owner (not yet configured; job cannot run until it is).
 
-The workflow also re-checks `GITHUB_REF` inside the apply step. The preview job never receives `WORKER_DATABASE_URL` and never calls write RPCs.
+The workflow also re-checks `GITHUB_REF` inside the apply step. The preview job receives neither `WORKER_DATABASE_URL` nor `SUPABASE_SERVICE_ROLE_KEY`; it runs with `SUPABASE_PREVIEW_READ_KEY` only, does not read service-role-only stored boundary state (it reports all source rows as new on preview), and never calls write RPCs.
 
 ## Files
 
@@ -94,26 +94,26 @@ gh workflow run planning-site-boundaries.yml --repo danjspg/public-data-worker -
 
 `.github/workflows/planning-site-boundaries-staging.yml` (manual dispatch only; no production Supabase writes, no production boundary tables touched)
 
-- Runs a read-only app-reference lookup against production Supabase (prefers `SUPABASE_PREVIEW_READ_KEY`, falls back to anon/service key) and writes validated geometry only to isolated worker Postgres tables `public.boundary_staging_runs`, `public.boundary_staging_rows`, `public.boundary_staging_quarantine` (JSONB payloads, last 3 runs retained).
-- Storage target: tries `WORKER_DATABASE_URL` first (retrying transient connection errors such as `could not fork new process ... Cannot allocate memory` / `server_login_retry` five times with backoff). Each staging job also starts an isolated `postgres:17-alpine` service container on the GitHub-hosted runner (`STAGING_FALLBACK_DATABASE_URL`); if the shared worker database is unavailable, the run automatically uses this ephemeral runner database and records `storageTarget: "ephemeral_runner_postgres"` in the report. Either way no production Supabase tables are written and no production boundary tables are touched.
-- Jobs run sequentially (`staging-npad` then `staging-corkcity`) because the worker Postgres instance has a small connection limit. Trigger manually with `gh workflow run planning-site-boundaries-staging.yml --repo danjspg/public-data-worker --ref main -f target=all` (no push or schedule trigger).
+- Runs a read-only app-reference lookup against production Supabase using `SUPABASE_PREVIEW_READ_KEY` only (no service-role key) and writes validated geometry only to the isolated ephemeral `postgres:17-alpine` service container tables `public.boundary_staging_runs`, `public.boundary_staging_rows`, `public.boundary_staging_quarantine` (JSONB payloads, last 3 runs retained). The workflow never receives `WORKER_DATABASE_URL` and never touches the shared worker Neon database.
+- Storage target is always the isolated `STAGING_DATABASE_URL` runner Postgres container (`storageTarget: "ephemeral_runner_postgres"`); no production Supabase tables are written and no production boundary tables are touched.
+- Jobs run sequentially (`staging-npad` then `staging-corkcity`) to keep runner memory bounded. Trigger manually with `gh workflow run planning-site-boundaries-staging.yml --repo danjspg/public-data-worker --ref main -f target=all` (no push or schedule trigger).
 - Defaults: NPAD authorities `LEITRIM,CARLOW,KILDARE`, all rows (`limit=0`); Cork City APAS `CORKCITY`; chunk size 200, concurrency 4.
 - The uploaded aggregate JSON artifacts (`staging-npad-report.json`, `staging-corkcity-report.json`) report: rows processed/valid/quarantined/matched/unmatched/ambiguous/duplicate; geometry requests and average features per request; authoritative/display JSON byte distributions (mean/p50/p95/p99/max); area quantiles; snapshot/application-index/geometry/validation/storage-insert timings; rows/s and requests/s throughput; staging relation sizes; and linear national projections (source rows, duration, authoritative/display JSON GB) using the full national source totals (515,569 NPAD; 29,911 Cork City). Staging JSONB sizes exclude PostGIS/toast/GiST overhead; projections are order-of-magnitude planning inputs, not production measurements.
 - Results from the 24 Dec 2026 staging run are recorded in OpenList `docs/planning-site-boundaries/remediation-report.md` and `architecture.md`.
 
 ## Coverage audit
 
-`.github/workflows/planning-site-boundary-audit.yml` runs `src/planning-site-boundaries-audit.mjs` read-only (SELECT only) and publishes aggregate JSON/Markdown (no references, IDs or addresses). Output: OpenList applications vs reliably matched applications by authority and registration year, source polygons matched/unmatched/ambiguous, multi-part counts, freshness/ETL dates. The workflow prefers `SUPABASE_PREVIEW_READ_KEY` when present.
+`.github/workflows/planning-site-boundary-audit.yml` runs `src/planning-site-boundaries-audit.mjs` read-only (SELECT only) with `SUPABASE_PREVIEW_READ_KEY` only (no service role) and publishes aggregate JSON/Markdown (no references, IDs or addresses). Output: OpenList applications vs reliably matched applications by authority and registration year, source polygons matched/unmatched/ambiguous, multi-part counts, freshness/ETL dates.
 
 ## Overlap evidence audit (Phase 6)
 
 `src/planning-site-boundaries-overlap-audit.mjs` calls `openlist_planning_site_overlap_candidates_compute` per authority (read-only) and writes aggregate counts/quantiles only. It classifies pairs as `existing_relationship_spatial_support` (existing `planning_development_links` row) or `spatial_overlap_only_candidate`, and never writes relationships. Uses preferred source per application. Requires the boundary migration; not yet run against production.
 
-## Staging schema (worker Postgres or ephemeral runner Postgres)
+## Staging schema (ephemeral runner Postgres only)
 
-Created idempotently by the staging script (in the shared worker database when reachable, otherwise in the isolated `postgres:17-alpine` service container on the GitHub-hosted runner). Measured 24 Dec 2026 runs: NPAD LEITRIM/CARLOW/KILDARE 23,154 rows → 22,985 valid / 169 quarantine, 22,983 matched, 117 geometry requests, 148 s total (133.5 s app index); Cork City APAS 29,911 rows → 29,841 valid / 70 quarantine, 10,967 matched, 150 geometry requests, 148 s total. Full aggregate reports are in the OpenList repository at `docs/planning-site-boundaries/evidence/staging-*-2026-12-24.json`.
+Created idempotently by the staging script in the isolated `postgres:17-alpine` service container on the GitHub-hosted runner. It never uses the shared worker Neon database. Measured 24 Dec 2026 runs (before worker Neon incident, using runner fallback): NPAD LEITRIM/CARLOW/KILDARE 23,154 rows → 22,985 valid / 169 quarantine, 22,983 matched, 117 geometry requests, 148 s total (133.5 s app index); Cork City APAS 29,911 rows → 29,841 valid / 70 quarantine, 10,967 matched, 150 geometry requests, 148 s total. Full aggregate reports are in the OpenList repository at `docs/planning-site-boundaries/evidence/staging-*-2026-12-24.json`.
 
-Created idempotently by the staging script in the worker database only:
+Created idempotently by the staging script in the isolated runner database only:
 
 - `public.boundary_staging_runs (id, started_at, finished_at, source, authorities, chunk_size, concurrency, stats jsonb)`
 - `public.boundary_staging_rows (run_id, source, source_object_id, authority_code, application_number, reference_key, match_status, match_method, validation_status, area_m2, source_area_value, source_bytes, display_bytes, source_geometry jsonb, display_geometry jsonb)`
@@ -122,10 +122,10 @@ Created idempotently by the staging script in the worker database only:
 ## Tests
 
 ```bash
-npm test        # full offline suite (237 tests after rebasing on current main; includes 28 boundary tests in tests/planning-site-boundaries.test.mjs and tests/planning-site-boundaries-remediation.test.mjs)
+npm test        # full offline suite (239 tests on current main; includes 30 boundary tests in tests/planning-site-boundaries.test.mjs and tests/planning-site-boundaries-remediation.test.mjs)
 npm run test:syntax
 ```
 
-The remediation tests cover snapshot completeness failures (count drift, page/offset/size mismatch, truncation, duplicate/invalid OBJECTIDs, authority mismatch, empty snapshot), source adapters/Cork freshness, chunked geometry concurrency and split-on-size, rolling geometry verification, end-to-end mocked sync (incomplete snapshot leaves rows active and checkpoint unadvanced; database rejection is quarantined, retired and does not advance; worker quarantine retires published rows; missing geometry; hard `--max-batches`; successful completion; source-specific job keys), and staging helpers.
+The remediation tests cover snapshot completeness failures (count drift, page/offset/size mismatch, truncation, duplicate/invalid OBJECTIDs, authority mismatch, empty snapshot), missing authority freshness marked incomplete, preview refusing service-role fallback, source adapters/Cork freshness, chunked geometry concurrency and split-on-size, rolling geometry verification, end-to-end mocked sync (incomplete snapshot leaves rows active and checkpoint unadvanced; database rejection is quarantined, retired and does not advance; worker quarantine retires published rows; missing geometry; hard `--max-batches`; successful completion; source-specific job keys), and staging helpers.
 
 The shared module parity pin (LF-normalised SHA-256 `54add7cfddb420f4baca0ee08263c57864f43e7dc7982d344dbd91a683d1913d`) is asserted in both repositories; changing `src/planning-site-boundary.mjs` requires updating the OpenList copy and both pins.

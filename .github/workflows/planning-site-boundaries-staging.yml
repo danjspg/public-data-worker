@@ -1,10 +1,12 @@
 name: "[PUBLIC] Planning site boundary staging ingestion"
 
-# Representative staging ingestion using existing worker infrastructure:
-# ArcGIS public source -> deterministic processing -> isolated staging tables
-# in the worker Postgres database (boundary_staging_*). Production Supabase is
-# read-only (application references for matching) and receives no writes.
-# Aggregate metrics only are published.
+# Representative staging ingestion on GitHub-hosted runners:
+# ArcGIS public source -> deterministic processing -> isolated ephemeral
+# Postgres service container on the runner (boundary_staging_*). It never
+# connects to the shared worker Neon database and production Supabase is
+# read-only (application references for matching) via a least-privilege read
+# key; no production writes and no service-role credential exposure. Aggregate
+# metrics only are published.
 on:
   workflow_dispatch:
     inputs:
@@ -42,8 +44,8 @@ jobs:
     if: ${{ inputs.target == 'all' || inputs.target == 'npad' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # Isolated fallback staging database on the GitHub Actions runner (used only
-    # when the shared worker Postgres login is unavailable); no production data.
+    # Isolated staging database in a service container on the runner; never touches
+    # the shared worker Neon database or production boundary tables.
     services:
       staging-postgres:
         image: postgres:17-alpine
@@ -67,11 +69,9 @@ jobs:
       - run: npm install --no-audit --no-fund
       - name: Staging ingestion (NPAD representative authorities)
         env:
-          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
-          STAGING_FALLBACK_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+          STAGING_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY }}
           STAGING_AUTHORITY: ${{ inputs.authority }}
           STAGING_LIMIT: ${{ inputs.limit }}
           STAGING_CHUNK_SIZE: ${{ inputs.chunk_size }}
@@ -103,10 +103,10 @@ jobs:
   staging-corkcity:
     if: ${{ !cancelled() && (inputs.target == 'all' || inputs.target == 'corkcity') }}
     needs: staging-npad
-    # Run sequentially: the worker Postgres instance has a small connection
-    # limit and two simultaneous staging jobs can exhaust backend memory.
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # Isolated staging database in a service container on the runner; sequential
+    # execution keeps memory use bounded and never touches the shared worker DB.
     services:
       staging-postgres:
         image: postgres:17-alpine
@@ -130,11 +130,9 @@ jobs:
       - run: npm install --no-audit --no-fund
       - name: Staging ingestion (Cork City official APAS layer)
         env:
-          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
-          STAGING_FALLBACK_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+          STAGING_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY || secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY }}
           STAGING_LIMIT: ${{ inputs.limit }}
           STAGING_CHUNK_SIZE: ${{ inputs.chunk_size }}
           STAGING_CONCURRENCY: ${{ inputs.concurrency }}

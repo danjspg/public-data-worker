@@ -234,10 +234,12 @@ async function insertStagingQuarantine(worker, runId, records) {
 }
 
 function supabaseReadCredential(env) {
-  const key = [env.SUPABASE_PREVIEW_READ_KEY, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, env.SUPABASE_SERVICE_ROLE_KEY]
+  // Staging is read-only against production Supabase and must never receive
+  // the service-role credential.
+  const key = [env.SUPABASE_PREVIEW_READ_KEY, env.NEXT_PUBLIC_SUPABASE_ANON_KEY]
     .map((value) => String(value ?? "").trim())
     .find(Boolean)
-  if (!key) throw new Error("Missing read credential (SUPABASE_PREVIEW_READ_KEY / NEXT_PUBLIC_SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY)")
+  if (!key) throw new Error("Missing read credential (SUPABASE_PREVIEW_READ_KEY / NEXT_PUBLIC_SUPABASE_ANON_KEY)")
   return key
 }
 
@@ -247,10 +249,11 @@ async function main() {
     console.log("Usage: node src/planning-site-boundaries-staging.mjs [--source npad|corkcity] [--authority CODE[,CODE]] [--limit N] [--chunk-size N] [--concurrency N] [--out report.json]")
     return
   }
-  const workerUrl = String(process.env.WORKER_DATABASE_URL ?? "").trim()
-  const fallbackWorkerUrl = String(process.env.STAGING_FALLBACK_DATABASE_URL ?? "").trim()
+  // Staging only ever uses isolated ephemeral Postgres on the runner. It must
+  // never connect to the shared worker Neon database.
+  const stagingUrl = String(process.env.STAGING_DATABASE_URL ?? "").trim()
   const supabaseUrl = String(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim()
-  if ((!workerUrl && !fallbackWorkerUrl) || !supabaseUrl) throw new Error("Missing WORKER_DATABASE_URL (or STAGING_FALLBACK_DATABASE_URL) or NEXT_PUBLIC_SUPABASE_URL")
+  if (!stagingUrl || !supabaseUrl) throw new Error("Missing STAGING_DATABASE_URL or NEXT_PUBLIC_SUPABASE_URL")
   const supabase = await createProductionSupabase({ supabaseUrl, serviceKey: supabaseReadCredential(process.env) })
   async function connectStagingDatabase(url, label, maxAttempts = 5) {
     let lastError = null
@@ -272,27 +275,14 @@ async function main() {
     throw lastError ?? new Error(`Could not connect to ${label}`)
   }
   let worker = null
-  let storageTarget = "worker_postgres"
+  const storageTarget = "ephemeral_runner_postgres"
   let connectError = null
-  if (workerUrl) {
-    try {
-      // When an isolated fallback is available, do not wait through a long
-      // retry cycle on an unavailable shared worker database.
-      worker = await connectStagingDatabase(workerUrl, "Worker database", fallbackWorkerUrl ? 2 : 5)
-    } catch (error) {
-      connectError = error
-    }
+  try {
+    worker = await connectStagingDatabase(stagingUrl, "Isolated staging database")
+  } catch (error) {
+    connectError = error
   }
-  if (!worker && fallbackWorkerUrl) {
-    if (connectError) console.warn("Primary worker database unavailable; using isolated fallback staging database on the Actions runner")
-    try {
-      worker = await connectStagingDatabase(fallbackWorkerUrl, "Fallback staging database")
-      storageTarget = "ephemeral_runner_postgres"
-    } catch (error) {
-      connectError = error
-    }
-  }
-  if (!worker) throw connectError ?? new Error("Could not connect to worker database")
+  if (!worker) throw connectError ?? new Error("Could not connect to isolated staging database")
   const startedAll = Date.now()
   try {
     await ensureStagingTables(worker)
