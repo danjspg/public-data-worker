@@ -3,13 +3,6 @@ name: "[PUBLIC] Planning site boundary coverage audit"
 # Read-only national audit of the NPAD Planning Application Sites polygon feed
 # against the production OpenList planning corpus. Aggregate counts only.
 on:
-  push:
-    branches: [feat/planning-site-boundaries]
-    paths:
-      - "src/planning-site-boundaries-audit.mjs"
-      - "src/planning-site-boundaries-source.mjs"
-      - "src/planning-site-boundary.mjs"
-      - ".github/workflows/planning-site-boundary-audit.yml"
   workflow_dispatch:
 
 permissions:

@@ -4,14 +4,6 @@ name: "[PUBLIC] Planning site boundary ingestion"
 # Sites polygon layer. Preview is read-only and the default. Apply requires an
 # explicit manual dispatch from main and the pending boundary migration applied.
 on:
-  push:
-    branches: [feat/planning-site-boundaries]
-    paths:
-      - "src/planning-site-boundaries-sync.mjs"
-      - "src/planning-site-boundaries-lib.mjs"
-      - "src/planning-site-boundaries-source.mjs"
-      - "src/planning-site-boundary.mjs"
-      - ".github/workflows/planning-site-boundaries.yml"
   workflow_dispatch:
     inputs:
       mode:

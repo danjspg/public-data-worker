@@ -26,6 +26,9 @@
     "work:prune-history": "node src/prune-worker-history.mjs",
     "work:planning-development-links-backfill": "node src/planning-development-links-backfill.mjs",
     "work:planning-development-links-reconcile": "node src/planning-development-links-reconcile.mjs",
+    "work:planning-site-boundaries": "node src/planning-site-boundaries-sync.mjs",
+    "audit:planning-site-boundaries": "node src/planning-site-boundaries-audit.mjs",
+    "audit:planning-site-boundary-overlaps": "node src/planning-site-boundaries-overlap-audit.mjs",
     "work:commercial-classifier": "node src/commercial-classifier.mjs"
   },
   "dependencies": {

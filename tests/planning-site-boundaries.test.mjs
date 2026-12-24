@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import test from "node:test"
 
 import {
@@ -54,6 +56,14 @@ const attributes = (overrides = {}) => ({
   Decision: "",
   LinkAppDetails: "",
   ...overrides,
+})
+
+test("shared boundary module stays byte-identical with the OpenList copy", () => {
+  const text = readFileSync(new URL("../src/planning-site-boundary.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n")
+  assert.equal(
+    createHash("sha256").update(text).digest("hex"),
+    "e4f4c550c0ea959612d79275f1573e08396869c2983c87cd242bb30fe0467b12"
+  )
 })
 
 test("shared boundary lib parity: authority mapping, reference keys and validation", () => {
