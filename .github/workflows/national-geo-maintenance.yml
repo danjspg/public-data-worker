@@ -1,0 +1,41 @@
+name: "[PUBLIC] National geo maintenance"
+
+# Manual-only maintenance for the isolated worker geo schema: status,
+# cleanup of failed/staging snapshots and stale display artefacts, schema
+# migration, or a full geo-schema reset for storage recovery. Never touches
+# existing worker/public tables outside `geo`. Uses only WORKER_DATABASE_URL.
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "status | cleanup | migrate | reset-geo"
+        type: choice
+        options: [status, cleanup, migrate, reset-geo]
+        default: status
+
+permissions:
+  contents: read
+
+concurrency:
+  group: national-geo
+  cancel-in-progress: false
+
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Run national geo maintenance
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          COMMAND: ${{ inputs.command }}
+        run: |
+          set -euo pipefail
+          node src/geo/operator.mjs --command="$COMMAND"
