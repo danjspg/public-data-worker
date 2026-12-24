@@ -38,8 +38,10 @@ function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
 function createProductionClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) throw new Error('NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required');
+  // Preview runs use the least-privilege publishable/read-only key. Publication
+  // and verification still require the service-role key and are refused below.
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_PREVIEW_READ_KEY;
+  if (!url || !key) throw new Error('NEXT_PUBLIC_SUPABASE_URL and SUPABASE_PREVIEW_READ_KEY (preview) or SUPABASE_SERVICE_ROLE_KEY (publish/verify) are required');
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
@@ -387,6 +389,9 @@ export async function runPrecompute({
   log = console.log,
 } = {}) {
   const startedMs = Date.now();
+  if ((publish || mode === 'verify') && !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error('service_role_required_for_publication_or_verify');
+  }
   const supabase = createProductionClient();
   if (mode === 'count') {
     const { count, error } = await supabase
@@ -424,8 +429,13 @@ export async function runPrecompute({
   const geometryUrl = process.env.GEO_GEOMETRY_DATABASE_URL || process.env.WORKER_DATABASE_URL;
   const geometryClient = createWorkerClient(geometryUrl);
   await geometryClient.connect();
-  const checkpointClient = geometryUrl === process.env.WORKER_DATABASE_URL ? geometryClient : createWorkerClient();
-  if (checkpointClient !== geometryClient) await checkpointClient.connect();
+  // Preview (publish=false) never reads or writes worker checkpoints and never
+  // needs WORKER_DATABASE_URL; only an approved publication advances the
+  // resumable backfill checkpoint.
+  const checkpointClient = publish
+    ? (geometryUrl === process.env.WORKER_DATABASE_URL ? geometryClient : createWorkerClient())
+    : null;
+  if (checkpointClient && checkpointClient !== geometryClient) await checkpointClient.connect();
   try {
     const datasets = await loadEnrichmentDatasets(geometryClient);
     if (!datasets.active.length) throw new Error('no_active_geo_datasets');
@@ -460,7 +470,7 @@ export async function runPrecompute({
 
     if (mode !== 'backfill') throw new Error(`unknown_mode: ${mode}`);
     const jobKey = 'geo:precompute:backfill';
-    const checkpoint = restart ? null : await readJobCursor(checkpointClient, jobKey);
+    const checkpoint = !publish || restart ? null : await readJobCursor(checkpointClient, jobKey);
     let lastId = checkpoint?.cursor?.last_id || null;
     let processedFetched = Number(checkpoint?.cursor?.processed_fetched || 0);
     const overallLimit = Number(limit) > 0 ? Number(limit) : 0;
@@ -485,20 +495,24 @@ export async function runPrecompute({
       await processBatch({ workerClient: geometryClient, supabase, datasetInfo: datasets, targets, batchSize: fetchLimit, publish, evaluatedAt, log, totals });
       lastId = targets[targets.length - 1].id;
       processedFetched += targets.length;
+      if (publish) {
+        await writeJobCursor(checkpointClient, jobKey, {
+          last_id: lastId,
+          processed_fetched: processedFetched,
+          publish: true,
+          updated_at: new Date().toISOString(),
+        }, 'in_progress');
+      }
+      if (targets.length < fetchLimit) break;
+    }
+    if (publish) {
       await writeJobCursor(checkpointClient, jobKey, {
         last_id: lastId,
         processed_fetched: processedFetched,
-        publish: Boolean(publish),
-        updated_at: new Date().toISOString(),
-      }, 'in_progress');
-      if (targets.length < fetchLimit) break;
+        publish: true,
+        completed_at: new Date().toISOString(),
+      }, 'completed', null, true);
     }
-    await writeJobCursor(checkpointClient, jobKey, {
-      last_id: lastId,
-      processed_fetched: processedFetched,
-      publish: Boolean(publish),
-      completed_at: new Date().toISOString(),
-    }, 'completed', null, true);
     if (publish) {
       const { count, error: countError } = await supabase
         .from('planning_application_geo_enrichment')
@@ -510,7 +524,7 @@ export async function runPrecompute({
     return summary;
   } finally {
     await geometryClient.end().catch(() => {});
-    if (checkpointClient !== geometryClient) await checkpointClient.end().catch(() => {});
+    if (checkpointClient && checkpointClient !== geometryClient) await checkpointClient.end().catch(() => {});
   }
 }
 
