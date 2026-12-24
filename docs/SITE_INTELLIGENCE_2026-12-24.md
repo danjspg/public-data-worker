@@ -65,7 +65,7 @@ flood mapping is ingested.
 | P0 | OPW Flood Maps | Office of Public Works | CC BY-NC-ND 4.0 | floodinfo.ie / data.gov.ie | n/a | n/a | n/a | **Rejected — licence does not permit commercial reuse**; no ingestion |
 | P0 | Records of Protected Structures | 31 planning authorities | Mixed | Per-authority registers | mixed | n/a | n/a | **Deferred — fragmented / licence clarity** |
 | P0 | Architectural Conservation Areas | 31 planning authorities | Mixed | Per-authority designations | mixed | n/a | n/a | **Deferred — fragmented / licence clarity** |
-| P1 | Special Areas of Conservation (`npws_sac`) | NPWS / DHLGH | CC BY 4.0 | `services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/.../NPWSDesignatedAreas/FeatureServer/3` | EPSG:2157 polygon | 433 | Six-monthly | **Ingested** (425 accepted; 8 quarantined/limited; offshore/marine managed separately) |
+| P1 | Special Areas of Conservation (`npws_sac`) | NPWS / DHLGH | CC BY 4.0 | `services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/.../NPWSDesignatedAreas/FeatureServer/3` | EPSG:2157 polygon | 433 | Six-monthly | **Ingested** (433 accepted; 0 rejected with configurable ephemeral vertex guard; remediation run 51678028513) |
 | P1 | Special Protection Areas (`npws_spa`) | NPWS / DHLGH | CC BY 4.0 | `.../NPWSDesignatedAreas/FeatureServer/0` | EPSG:2157 polygon | 202 | Six-monthly | **Ingested** |
 | P1 | Natural Heritage Areas (`npws_nha`) | NPWS / DHLGH | CC BY 4.0 | `.../NPWSDesignatedAreas/FeatureServer/2` | EPSG:2157 polygon | 171 | Six-monthly | **Ingested** |
 | P1 | Proposed Natural Heritage Areas (`npws_pnha`) | NPWS / DHLGH | CC BY 4.0 | `.../NPWSDesignatedAreas/FeatureServer/1` | EPSG:2157 polygon | 1,180 | Six-monthly | **Ingested** |
@@ -207,48 +207,63 @@ absence claims occurred. Evidence:
 
 ## 5. Real staging results, validation and benchmark evidence
 
-All results below are preview (`publish=false`) runs on public GitHub-hosted
-runners with throwaway PostGIS; no production Supabase or worker Neon geometry
-writes. Runs were split per dataset/cohort to keep each ephemeral job bounded.
-Full structured summary:
-`docs/evidence/2026-12-24-site-intelligence/staging-results-2026-12-24.json`.
+All results below are the reconciled remediation staging run `51678028513`
+(`national-geo-precompute-benchmark.yml`, preview/read-only, public
+GitHub-hosted runner with throwaway PostGIS, `geo.max_vertices=500000`, no
+production Supabase or worker Neon geometry writes). Structured evidence:
+`docs/evidence/2026-12-24-site-intelligence/staging-remediation-51678028513.json`.
+The earlier split runs are retained as the 50k-guard baseline in
+`staging-results-2026-12-24.json`.
 
-| Dataset | Run | Source | Accepted | Rejected | Repaired | Duplicates | Logical storage | Runtime |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| RZLT Final Map 2026 | 51667917638 | 296,293 | 295,841 | 0 | 89 | 452 | 200.2 MB (DB 315 MB) | 689.6 s (11.5 m) |
-| GZT current zoning | 51669864049 | 86,686 | 86,684 | 2 | 304 | 0 | 145.6 MB (DB 196 MB) | 413.1 s (6.9 m) |
-| SMR notification zones | 51669867308 | 81,409 | 81,156 | 1 | 456 | 252 | 129.0 MB (DB 178 MB) | 353.7 s (5.9 m) |
-| NPWS SAC | 51669870420 | 433 | 415 | 18 | 3 | 0 | 21.5 MB | 216.2 s |
-| NPWS SPA | 51669870420 | 202 | 199 | 3 | 1 | 0 | 16.8 MB | 101.7 s |
-| NPWS NHA | 51669870420 | 171 | 171 | 0 | 1 | 0 | 2.4 MB | 13.3 s |
-| NPWS pNHA | 51669870420 | 1,180 | 1,177 | 3 | 0 | 0 | 24.8 MB | 145.4 s |
-| NIAH buildings | 51669873589 | 48,327 | 48,327 | 0 | 0 | 0 | 18.5 MB | 12.5 s |
-| SMR sites | 51669873589 | 151,308 | 140,429 | 10,879 | 0 | 0 | 47.5 MB | 59.2 s |
-| EPA radon risk | 51669877174 | 68,007 | 67,997 | 10 | 391 | 0 | 93.5 MB (DB 135 MB) | 727.8 s (12.1 m) |
+| Dataset | Source | Accepted | Rejected | Repaired | Duplicates | Logical storage | Runtime |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RZLT Final Map 2026 | 296,293 | 295,841 | 0 | 89 | 452 | 200.2 MB | 328.5 s (5.5 m) |
+| GZT current zoning | 86,686 | 86,686 | 0 | 305 | 0 | 147.5 MB | 359.3 s (6.0 m) |
+| NPWS SAC | 433 | 433 | 0 | 3 | 0 | 61.9 MB | 261.3 s |
+| NPWS SPA | 202 | 202 | 0 | 1 | 0 | 19.2 MB | 69.8 s |
+| NPWS NHA | 171 | 171 | 0 | 1 | 0 | 2.4 MB | 8.3 s |
+| NPWS pNHA | 1,180 | 1,180 | 0 | 0 | 0 | 28.1 MB | 97.0 s |
+| NIAH buildings | 48,327 | 48,327 | 0 | 0 | 0 | 18.5 MB | 15.3 s |
+| SMR sites | 151,308 | 140,429 | 10,879 | 0 | 0 | 47.5 MB | 51.3 s |
+| SMR notification zones | 81,409 | 81,156 | 1 | 456 | 252 | 129.0 MB | 319.0 s |
+| EPA radon risk | 68,007 | 68,007 | 0 | 401 | 0 | 110.4 MB | 943.2 s (15.7 m) |
 
-**Totals:** 734,016 source features processed; 722,396 accepted; 10,916
-quarantined/rejected; 1,245 repaired; 704 duplicates. Sequential measured
-runtime across the split runs ~45.5 minutes; actual parallel wall time ~15
-minutes. All runs were preview-only and disposable.
+**Totals:** 734,016 source features processed; **722,432 accepted**; **10,880
+quarantined/rejected**; **1,256 repaired**; **704 duplicates** (722,432 +
+10,880 + 704 = 734,016). Sequential measured staging runtime **40.9 minutes**;
+all runs preview-only and disposable.
 
-- NPWS/SMR zone/GZT vertex-guard quarantines (`geometry_exceeds_worker_validation_limit`)
-  and SMR unlocated placeholders are explicit coverage gaps recorded in
-  quarantine/status; they are never treated as absence of a designation.
-  Revisit specialised repair/clipping for extreme polygons (18 SAC, 3 SPA,
-  3 pNHA, 2 GZT features) after activation review.
-- SMR notification zones (1 `projected_coordinate_out_of_range`) and RZLT
-  duplicates are recorded in quarantine/duplicate accounting.
-- Spatial frame/status evidence for RZLT, GZT, NPWS, SMR, NIAH is retained in
-  the run logs/evidence JSON; source versions recorded in the status output.
+- Configurable ephemeral vertex guard (`geo.max_vertices=500000`) accepted
+  previously quarantined NPWS/GZT/radon polygons without simplifying
+  authoritative geometry: SAC 415→433 accepted (18→0 rejected), SPA 199→202
+  (3→0), pNHA 1,177→1,180 (3→0), GZT 86,684→86,686 (2→0), radon 67,997→68,007
+  (10→0). Remaining rejections are the genuine SMR unlocated placeholder
+  records (10,879) and one SMR zone projected coordinate out of range; both are
+  surfaced as explicit coverage gaps/quarantine counts and never treated as
+  absence of a designation.
+- RZLT and SMR notification zone duplicates are recorded in duplicate
+  accounting; spatial frame/status evidence and source versions remain in the
+  run logs/evidence JSON.
 
 ## 6. Runtime and cost estimates
 
-- **GitHub Actions:** all processing on standard public-repo `ubuntu-latest`
-  runners and throwaway `postgis/postgis:16-3.4` service containers; no paid
-  runners, no artifacts uploaded. Observed split-run wall times: RZLT 11.5 m,
-  GZT 6.9 m, SMR zones 5.9 m, NPWS four layers 7.9 m total, NIAH+SMR sites
-  1.2 m, radon 12.1 m; sequential full national staging **~45.5 min**, parallel
-  split staging **~15 min wall time**. No paid infrastructure upgrade.
+- **Staging throughput:** 40.9 min sequential for all 10 enabled datasets with
+  the 500k ephemeral vertex guard (RZLT 5.5 m, GZT 6.0 m, SMR zones 5.3 m,
+  NPWS four layers 7.3 m total, NIAH+SMR sites 1.1 m, radon 15.7 m); earlier
+  split-runs with the 50k guard totalled ~45.5 min. No paid infrastructure
+  upgrade.
+- **Precompute benchmark (run 51678028513, 250 real coordinates, all datasets
+  staged, synthetic 30 m site boundary):** 138.6 s compute = **1.8 rows/s**
+  (0.554 s/row local PostGIS compute; on-demand incremental refresh measured
+  5.1 s/app including official-source queries). National projection for
+  518,252 rows: **~79.8 runner-hours** single-runner (~10 bounded parallel
+  ephemeral jobs ≈ 8.0 h each plus ~41 min staging). Payload average 10,536 B
+  (p95 14,415, max 17,670); overlay +1,175 B/row (+12.55% payload), storage
+  **+18.06%** with overlays. Projected national table+index+TOAST storage
+  **3.11 GB** (without overlays 2.63 GB; index 0.068 GB; heap 0.051 GB; TOAST
+  2.989 GB); raw payload 5.46 GB; write volume 3.11 GB; conservative full
+  refresh read estimate 10.92 GB. Full JSON:
+  `docs/evidence/2026-12-24-site-intelligence/precompute-benchmark-51678028513.json`.
 - **Ongoing refresh:** one shared config-driven fingerprint check costs ~1.8 s
   for all 10 sources when unchanged (zero geometry download); a full ephemeral
   refresh runs only when a source fingerprint changes or on manual force.
@@ -258,10 +273,12 @@ minutes. All runs were preview-only and disposable.
   (source fingerprints and publication resumable cursor). No paid Neon upgrade.
 - **Production Supabase:** no geographic layers copied; only compact per-site
   enrichment rows on approved publication. Existing 6,241 point-based rows are
-  preserved; measured payload in the RZLT-only pilot averaged 3,525 bytes
-  (max 3,846) before the compact overlay size cap; full-national publication
-  must audit row size/compression and monitor quota before activation. No
-  paid infrastructure upgrade introduced.
+  preserved. Measured full-national projection is 3.11 GB total storage
+  (including overlays and TOAST compression; 2.63 GB without overlays) and
+  3.11 GB publication write volume. Ongoing incremental refresh for 25
+  new/amended applications was 232 KB payload total (~9.3 KB/app compact). The
+  owner must confirm current plan database headroom before activation; no paid
+  infrastructure upgrade introduced and this is not a paid-plan purchase.
 - **R2:** existing infrastructure would add ~$0.01/month storage for compressed
   snapshots but requires new scoped credentials; deferred (see section 3).
 
