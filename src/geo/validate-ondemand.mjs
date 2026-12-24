@@ -117,15 +117,25 @@ async function screenDatasetForTarget(client, { dataset, targetPolygonGeometry, 
       await client.query(`
         insert into ondemand_features (feature_key, name, category, attributes, geom)
         select feature_key, name, category, coalesce(attributes, '{}'::jsonb),
-               st_transform(st_setsrid(st_geomfromgeojson(geom_json), 4326), 2157)
-        from jsonb_to_recordset($1::jsonb) as r(
-          feature_key text, name text, category text, attributes jsonb, geom_json text
-        )
+               case when st_isvalid(g) then g else st_makevalid(g) end
+        from (
+          select feature_key, name, category, attributes,
+                 st_transform(st_setsrid(st_geomfromgeojson(geom_json), 4326), 2157) as g
+          from jsonb_to_recordset($1::jsonb) as r(
+            feature_key text, name text, category text, attributes jsonb, geom_json text
+          )
+        ) parsed
       `, [JSON.stringify(records)]);
     }
   }
   const targetQuery = buildTargetQuery(casePoint);
-  const { rows: targetRows } = await client.query(targetQuery.sql, targetQuery.params(targetPolygonGeometry));
+  const { rows: targetRows } = await client.query(`
+    with raw as (select * from (${targetQuery.sql.replace(/^select /, 'select ')}) q)
+    select raw.raw_polygon,
+           case when st_isvalid(raw.polygon) then raw.polygon else st_makevalid(raw.polygon) end as polygon,
+           case when st_isvalid(raw.polygon) then raw.point else st_transform(st_pointonsurface(st_setsrid(st_geomfromgeojson($1), 4326)), 2157) end as point
+    from raw
+  `, targetQuery.params(targetPolygonGeometry));
   const target = targetRows[0];
   const targetAreaRes = await client.query('select st_area($1::geometry) as area', [target.polygon]);
   const targetArea = Number(targetAreaRes.rows[0]?.area || 0);
