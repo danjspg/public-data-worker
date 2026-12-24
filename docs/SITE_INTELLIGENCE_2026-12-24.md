@@ -107,7 +107,7 @@ in `docs/evidence/2026-12-24-site-intelligence/benchmark-51671191165.json`).
 | SMR sites | 151,308 | 138.9 | 1,395 | 0.2373 | 0.2322 | 211.1 | 50.1 | 49.0 |
 | SMR notification zones | 81,409 | 118.7 | 5,578 | 0.2763 | 0.2660 | 454.1 | 125.5 | 120.8 |
 | EPA radon risk | 68,007 | 130.7 | 1,842 | 0.2603 | 0.2576 | 125.3 | 32.6 | 32.3 |
-| **Total** | **652,816** | — | — | — | — | **~2,095** | **~591** | **~581** |
+| **Total** | **734,016** | — | — | — | — | **~2,095.2** | **~591.2** | **~581.5** |
 
 Full staged-snapshot export benchmark (run `51669873589`, minimal NDJSON +
 gzip): NIAH 48,327 features → 19.68 MB raw / 3.98 MB gzip in 601 ms

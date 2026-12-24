@@ -278,6 +278,28 @@ test('canonical envelope/chunk helpers are bounded and deterministic', () => {
   assert.equal(normaliseBoundaryRows([{ application_id: 'a', geometry: { type: 'Polygon', coordinates: [] } }]).length, 0);
 });
 
+test('workflows enforce protected read-only canonical validation, preview defaults and bounded incremental publication', async () => {
+  const validationWorkflow = await readFile(new URL('../.github/workflows/national-geo-canonical-validation.yml', import.meta.url), 'utf8');
+  assert.match(validationWorkflow, /environment: planning-geo-enrichment-production/);
+  assert.match(validationWorkflow, /if: \$\{\{ github\.ref == 'refs\/heads\/main' \}\}/);
+  assert.match(validationWorkflow, /validate-canonical-production\.mjs/);
+  assert.doesNotMatch(validationWorkflow, /CANONICAL_BOUNDARIES_FILE|SITE_HISTORY_BOUNDARIES_FILE/);
+  const validationScript = await readFile(new URL('../src/geo/validate-canonical-production.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(validationScript, /\.insert\(|\.update\(|\.upsert\(|\.delete\(/);
+  assert.match(validationScript, /refuses_non_ephemeral_geometry_database/);
+  assert.match(validationScript, /blocked_rpc_unavailable/);
+  const incrementalWorkflow = await readFile(new URL('../.github/workflows/national-geo-incremental.yml', import.meta.url), 'utf8');
+  assert.match(incrementalWorkflow, /publish:\s*\n\s*description:[^\n]*\n\s*type: boolean\s*\n\s*default: false/);
+  const previewJob = incrementalWorkflow.slice(incrementalWorkflow.indexOf('\n  preview:\n'), incrementalWorkflow.indexOf('\n  publish:\n'));
+  assert.doesNotMatch(previewJob, /SUPABASE_SERVICE_ROLE_KEY|WORKER_DATABASE_URL|--publish/);
+  assert.match(incrementalWorkflow, /environment: planning-geo-enrichment-production/);
+  assert.match(incrementalWorkflow, /if: \$\{\{ inputs\.publish && github\.ref == 'refs\/heads\/main' \}\}/);
+  const benchmarkWorkflow = await readFile(new URL('../.github/workflows/national-geo-precompute-benchmark.yml', import.meta.url), 'utf8');
+  assert.doesNotMatch(benchmarkWorkflow, /SUPABASE_SERVICE_ROLE_KEY|WORKER_DATABASE_URL|--publish/);
+  assert.match(benchmarkWorkflow, /SUPABASE_PREVIEW_READ_KEY/);
+  assert.match(benchmarkWorkflow, /benchmark-precompute\.mjs/);
+});
+
 test('pending canonical boundary SQL migration is present and bounded', async () => {
   const sql = await readFile(new URL('../sql/../docs/pending-canonical-boundary.sql', import.meta.url), 'utf8').catch(() => '');
   // The reviewed SQL lives in the OpenList repository; worker only enforces RPC names here.
