@@ -1,0 +1,61 @@
+name: "[PUBLIC] National geographic refresh"
+
+# One shared low-maintenance orchestrator for all staged national geographic
+# datasets. Dataset-specific cadences live in src/geo/config.mjs; a weekly
+# metadata check only downloads a dataset when its source fingerprint changed
+# (or when forced manually). Each dataset runs independently so one failed
+# source cannot block the others, and failed refreshes never replace an active
+# snapshot. Completely independent of daily planning/ACPP/PPR ingestion and alerts.
+on:
+  schedule:
+    # Weekly metadata/cadence check (Monday 05:17 UTC). Most weeks this is a
+    # no-op because each dataset's next_check_at is gated by its own cadence.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      dataset:
+        description: "Dataset id, comma-separated ids, or all"
+        type: string
+        default: all
+      force:
+        description: "Force source check/download even when not yet due"
+        type: boolean
+        default: false
+      status:
+        description: "Report dataset freshness/storage instead of refreshing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: national-geo
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Report national geographic status
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.status }}
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+        run: node src/geo/operator.mjs --command=status --dataset=all
+      - name: Refresh due national geographic datasets
+        if: ${{ github.event_name == 'schedule' || !inputs.status }}
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          DATASET: ${{ github.event_name == 'workflow_dispatch' && inputs.dataset || 'all' }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || 'false' }}
+        run: |
+          set -euo pipefail
+          node src/geo/operator.mjs --command=refresh --dataset="$DATASET" --force="$FORCE"
