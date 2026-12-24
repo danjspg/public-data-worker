@@ -12,7 +12,12 @@ const SQL_DIR = fileURLToPath(new URL('../../sql/geo/', import.meta.url));
 
 export function createWorkerClient(connectionString = process.env.WORKER_DATABASE_URL) {
   if (!connectionString) throw new Error('WORKER_DATABASE_URL is required');
-  return new Client({ connectionString, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15_000 });
+  const local = /^postgres(?:ql)?:\/\/[^\s]*@(?:localhost|127\.0\.0\.1)(?::|\/)/i.test(connectionString) || /[?&]sslmode=disable(?:&|$)/i.test(connectionString);
+  return new Client({
+    connectionString,
+    ...(local ? {} : { ssl: { rejectUnauthorized: false } }),
+    connectionTimeoutMillis: 15_000,
+  });
 }
 
 export function redactError(error) {
