@@ -304,7 +304,46 @@ Verified facts:
   storage-blocked layers requires separate approval and a Neon plan/price
   check before activation.
 
-## 8. Validation, tests and operational checks
+## 8. Staging results (verified runs)
+
+All runs below are public GitHub Actions runs in `danjspg/public-data-worker`
+(standard `ubuntu-latest` runners, secret `WORKER_DATABASE_URL` only, no
+artifacts). Workflow logs contain aggregate counts only.
+
+| Dataset | Source features | Accepted | Quarantined | Repaired | Logical storage (MB) | Runtime | Workflow run |
+|---|---:|---:|---:|---:|---:|---:|---|
+| NPWS SAC | 433 | 424 | 9 | 3 | 37.2 | 3m 24s | [51612453321](https://github.com/danjspg/public-data-worker/actions/runs/51612453321) |
+| NPWS SPA | 202 | 202 | 0 | 1 | 24.8 | 1m 34s | [51613523768](https://github.com/danjspg/public-data-worker/actions/runs/51613523768) |
+| NPWS NHA | 171 | 171 | 0 | 1 | 3.0 | 21s | [51613523768](https://github.com/danjspg/public-data-worker/actions/runs/51613523768) |
+| NPWS pNHA | 1,180 | 1,180 | 0 | 0 | 34.7 | 2m 47s | [51613523768](https://github.com/danjspg/public-data-worker/actions/runs/51613523768) |
+| NIAH Buildings | 48,327 | 48,327 | 0 | 0 | 29.4 | 57s | [51614514806](https://github.com/danjspg/public-data-worker/actions/runs/51614514806) |
+| SMR Sites | 151,308 | 140,429 | 10,879 | 0 | 76.7 | 2m 43s | [51614514806](https://github.com/danjspg/public-data-worker/actions/runs/51614514806) |
+| EPA Radon Risk (lean re-ingest) | 68,007 | 68,004 | 3 | 398 | 98.6 | 15m 51s | [51618185932](https://github.com/danjspg/public-data-worker/actions/runs/51618185932) |
+| **Total** | **269,628** | **258,737** | **10,891** | **403** | | | |
+
+Notes:
+
+- The SAC/NIAH/SMR counts are from the first full ingest sequence. Storage
+  pressure from keeping full `geom_simple` copies, long attributes and full
+  hashes caused the worker project to reach its 1024 MB limit during the
+  first radon attempt (`51615223585`). The `geo` schema was then reset (only
+  `geo.*` rows; no existing worker table touched) and the lean configuration
+  was re-ingested: radon completed successfully at 98.6 MB logical storage
+  (`51618185932`). A combined lean re-ingest of the other layers was started;
+  it encountered a worker compute memory incident (Postgres login
+  `could not fork new process ... Cannot allocate memory`) after an extreme
+  SAC geometry hung in GEOS, and was cancelled. A 50,000-vertex guard was
+  added to `geo.ingest_page()` to prevent recurrence, and the schema/status
+  recovery commands remain available. See "Outstanding risks" for the final
+  compute recovery status.
+- The SAC quarantine (9) and SMR quarantine (10,879 unlocated placeholder
+  records) are intentionally excluded from spatial enrichment; they are
+  reported in `geo.quarantine` with reasons.
+- The full `geo` schema storage after the first sequence was 288 MB total for
+  190,733 staged features at 941 MB database size (existing worker baseline
+  ≈649 MB).
+
+## 9. Validation, tests and operational checks
 
 - Offline regression tests: `tests/national-geo-framework.test.mjs` covers the
   config registry, geometry conversion (multi-ring holes/island nesting),
@@ -321,7 +360,7 @@ Verified facts:
   summary semantics, component rendering and HTML escaping; TypeScript
   typecheck passes.
 
-## 9. Production rollout plan (requires explicit approval)
+## 10. Production rollout plan (requires explicit approval)
 
 1. Review and merge the public-data-worker PR; let the scheduled refresh run
    (or dispatch `national-geo-refresh.yml` with `force=true`) to confirm
@@ -351,7 +390,7 @@ Verified facts:
 7. Only then update `/data-sources` attribution and consider R2/tile overlays
    or site-boundary enrichment once the boundary workstream is merged.
 
-## 10. Known risks and limitations
+## 11. Known risks and limitations
 
 - **Coverage gaps:** RZLT and GZT omit Donegal; both are clearly marked
   partial. Statutory RPS, ACA and zoning layers are not staged (licence/
