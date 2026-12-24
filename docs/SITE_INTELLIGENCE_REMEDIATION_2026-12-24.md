@@ -150,13 +150,21 @@ new/amended applications lacked independent refresh.
     failures closed; publishes only after all datasets succeed for the batch;
   - explicit bounded publication limit required (max 500), prot protected
     environment/main-only; preview default; never modifies planning links.
-- Measured preview run `51678028476`: 25 new/amended applications processed in
-  **154.5 s** (~6.2 s/app), mean payload 10,555 bytes before display-attribute
-  compaction (optimization then reduced payload fields and added bounded
-  concurrency/outfield allowlists; final measurement recorded below).
+- Measured preview run `51678028476` (pre-compaction baseline): 25 targets in
+  **154.5 s**, mean payload 10,555 bytes. Final preview run `51681312099`:
+  **25 unique** new/amended applications across 3 batches in **126.5 s**
+  (~5.1 s/app), mean compact payload **9,285 bytes** (max 10,280), total
+  232,133 bytes; canonical RPC unavailable so method is explicitly point-only,
+  15 datasets results per application. Evidence:
+  `docs/evidence/2026-12-24-site-intelligence/incremental-preview-51681312099.json`.
+  Fixes found during validation: preview cursor advances between batches
+  (no repeated pages), split index-friendly keyset queries avoid a PostgREST
+  OR statement timeout, and on-demand ArcGIS queries use full outFields to
+  handle service-specific OID fields (OBJECTID vs OBJECTID_1) while published
+  attributes remain compacted.
 - Tests: observed vs published state, pending publication, checkpoint manifest
-  mismatch/restart, incremental limit/checkpoint guards, incremental preview
-  workflow smoke evidence.
+  mismatch/restart, incremental limit/checkpoint guards, cursor advance/page
+  combination, and incremental preview workflow smoke evidence.
 
 ## 5. Production efficiency and measured storage
 

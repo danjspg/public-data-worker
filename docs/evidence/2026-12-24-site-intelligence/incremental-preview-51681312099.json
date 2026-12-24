@@ -1,0 +1,39 @@
+{
+  "run_id": 51681312099,
+  "workflow": ".github/workflows/national-geo-incremental.yml",
+  "mode": "preview",
+  "publish": false,
+  "started_at": "2026-12-24T22:50:13Z",
+  "completed_at": "2026-12-24T22:52:54Z",
+  "summary": {
+    "mode": "incremental",
+    "publish": false,
+    "limit": 25,
+    "processed": 25,
+    "unique_application_ids": 25,
+    "preserved_richer_rows": 0,
+    "batches": 3,
+    "payload_bytes": 232133,
+    "average_payload_bytes": 9285,
+    "max_payload_bytes": 10280,
+    "boundary_method_rows": 0,
+    "source_manifest_hash": "4e4df2b5b8318aa0fd6bb614e97b1adf7af2890a3965518b1014cff77db8745e",
+    "source_count": 10,
+    "runtime_ms": 126481,
+    "processing_runtime_ms": 116975
+  },
+  "method_note": "Point-only preview: pending canonical boundary source RPC is not applied in production; publication requires the canonical path and fails closed when unavailable. 15 compact dataset results per application (10 enabled + unavailable P0/P1 notices).",
+  "reliability_fixes_verified": [
+    "Observed/written incremental cursor advances between batches even in preview; 25 unique application ids across 3 batches (no duplicate pages).",
+    "Split index-friendly keyset pagination avoids PostgREST OR statement timeouts observed in failed run 51680976537.",
+    "ArcGIS on-demand query uses full outFields for service-specific OID differences (rzlt OBJECTID, niah OBJECTID_1); failed runs 51679774233/51680064964 caught overly narrow outFields.",
+    "No production writes, no geometry staging in Neon, no planning_development_links writes."
+  ],
+  "prior_preview_baseline": {
+    "run_id": 51678028476,
+    "processed": 25,
+    "average_payload_bytes": 10555,
+    "runtime_seconds": 154.5,
+    "note": "Pre-compaction/pre-pagination-fix run; same first page was reprocessed across batches."
+  }
+}
