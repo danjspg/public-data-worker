@@ -8,10 +8,27 @@
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
+import { ENABLED_DATASETS } from './config.mjs';
 import { assertPublicationEnvironment } from './precompute-guard.mjs';
+import {
+  buildActiveDatasetManifest,
+  compactDatasetVersions,
+  normalizeEnrichmentDatasetRows,
+} from './enrichment-coverage.mjs';
+import {
+  assertPilotProcessedWithinLimit,
+  assertPublicationDatasetCompleteness,
+  normalizePublicationPlan,
+} from './publication-guard.mjs';
+import { mergeEnrichmentPreservingRicher, stripInternalMergeMeta } from './publication-merge.mjs';
+import {
+  buildPublicationCheckpointCursor,
+  resolvePublicationCheckpoint,
+} from './publication-checkpoint.mjs';
 import {
   loadBoundaryFixtureFile,
   loadCanonicalBoundaries,
+  loadCanonicalNeighbourhoodBoundaries,
   loadDevelopmentLinks,
 } from './canonical-boundaries.mjs';
 import {
@@ -75,43 +92,19 @@ export async function loadEnrichmentDatasets(client) {
   const { rows } = await client.query(`
     select d.dataset_id, d.title, d.priority, d.category_group, d.coverage, d.coverage_notes, d.geometry_kind,
            d.enabled, d.status, d.acceptance_reason,
-           s.snapshot_id, s.source_version, s.completed_at, s.accepted_count, s.status as snapshot_status
+           s.snapshot_id, s.source_version, s.source_fingerprint, s.completed_at,
+           s.source_feature_count, s.accepted_count, s.rejected_count, s.repaired_count, s.duplicate_count,
+           s.status as snapshot_status
     from geo.datasets d
     left join geo.snapshots s on s.snapshot_id = d.current_snapshot_id
-    where (d.enabled and d.status = 'active' and s.status = 'active')
-       or (not d.enabled and d.priority in ('P0', 'P1'))
+    where d.enabled or d.priority in ('P0', 'P1')
     order by d.refresh_priority asc, d.dataset_id asc
   `);
-  const now = Date.now();
-  const active = [];
-  const unavailable = [];
-  for (const row of rows) {
-    if (row.enabled && row.status === 'active' && row.snapshot_id) {
-      active.push({
-        dataset_id: row.dataset_id,
-        title: row.title,
-        priority: row.priority,
-        category_group: row.category_group,
-        coverage: row.coverage,
-        coverage_notes: row.coverage_notes,
-        geometry_kind: row.geometry_kind,
-        snapshot_id: row.snapshot_id,
-        source_version: row.source_version,
-        accepted_count: row.accepted_count,
-        completed_at: row.completed_at ? new Date(row.completed_at).toISOString() : null,
-        freshness_days: row.completed_at ? Math.max(0, Math.floor((now - new Date(row.completed_at).getTime()) / 86_400_000)) : null,
-      });
-    } else {
-      unavailable.push({
-        dataset_id: row.dataset_id,
-        title: row.title,
-        priority: row.priority,
-        category_group: row.category_group,
-        reason: UNAVAILABLE_REASONS[row.dataset_id] || (row.enabled ? 'No active snapshot' : 'Dataset not staged'),
-      });
-    }
+  const normalized = normalizeEnrichmentDatasetRows(rows);
+  for (const item of normalized.unavailable) {
+    if (!item.enabled && UNAVAILABLE_REASONS[item.dataset_id]) item.reason = UNAVAILABLE_REASONS[item.dataset_id];
   }
-  return { active, unavailable };
+  return normalized;
 }
 
 export async function ensureBatchTempTable(client) {
@@ -125,7 +118,7 @@ export async function ensureBatchTempTable(client) {
   `);
 }
 
-function compactAttributes(datasetId, attributes) {
+export function compactAttributes(datasetId, attributes) {
   if (!attributes || typeof attributes !== 'object') return undefined;
   const allow = DISPLAY_ATTRIBUTES[datasetId];
   if (!allow) return undefined;
@@ -175,10 +168,12 @@ function baseDatasetResult(dataset) {
     priority: dataset.priority,
     category_group: dataset.category_group,
     coverage: dataset.coverage,
+    coverage_status: dataset.coverage === 'national' ? 'complete' : 'partial',
     relation: 'no_match',
     match_count: 0,
   };
   if (dataset.coverage === 'partial' && dataset.coverage_notes) result.coverage_notes = dataset.coverage_notes;
+  if (Number(dataset.rejected_count || 0) > 0) result.quarantined_count = Number(dataset.rejected_count);
   return result;
 }
 
@@ -191,8 +186,15 @@ function snapshotMeta(dataset) {
 }
 
 function applyCaveats(result, dataset) {
-  const caveats = DATASET_CAVEATS[dataset.dataset_id];
-  if (caveats?.length) result.caveats = [...caveats];
+  const caveats = [...(DATASET_CAVEATS[dataset.dataset_id] || [])];
+  const quarantined = Number(dataset.rejected_count || 0);
+  if (quarantined > 0) {
+    caveats.push(`${quarantined.toLocaleString('en-IE')} source feature${quarantined === 1 ? '' : 's'} were quarantined during ingestion and are not represented in this snapshot; coverage is incomplete for those features.`);
+  }
+  if (dataset.coverage === 'partial') {
+    caveats.push('Coverage is partial; no mapped feature in ingested coverage is not evidence that no constraint applies.');
+  }
+  if (caveats.length) result.caveats = [...new Set(caveats)];
 }
 
 function groupByApp(rows) {
@@ -502,6 +504,7 @@ export async function computeBatch(client, targets, datasets, {
         priority: item.priority,
         category_group: item.category_group,
         relation: 'unavailable',
+        coverage_status: 'unavailable',
         reason: item.reason,
         match_count: 0,
         matches: [],
@@ -515,6 +518,7 @@ export async function computeBatch(client, targets, datasets, {
           applicationId: appId,
           available: siteHistory.available,
           boundaryIds: siteHistory.boundaryIds || new Set(),
+          incompleteApplicationIds: siteHistory.incompleteApplicationIds || new Set(),
           historyMap: siteHistory.historyMap || new Map(),
           unavailableReason: siteHistory.unavailableReason || null,
         });
@@ -563,20 +567,24 @@ export async function buildSiteHistoryProvider({ supabase, env = process.env } =
   if (!boundaryFile) {
     return {
       enabled: Boolean(env.ENABLE_SITE_HISTORY !== 'false'),
+      mode: 'rpc',
       available: false,
-      reason: 'OpenList canonical planning site boundary history was not loaded for this run; previous-application overlap was not screened.',
+      reason: null,
       boundaries: [],
       links: [],
     };
   }
   const boundaries = await loadBoundaryFixtureFile(boundaryFile);
-  const links = await loadDevelopmentLinks({ supabase, applicationIds: boundaries.map((b) => b.application_id), env });
+  const linksResult = await loadDevelopmentLinks({ supabase, applicationIds: boundaries.map((b) => b.application_id), env });
   return {
     enabled: true,
+    mode: 'fixture',
     available: true,
     reason: null,
     boundaries: boundaries || [],
-    links,
+    links: linksResult.ok ? linksResult.links : [],
+    links_ok: linksResult.ok,
+    links_reason: linksResult.reason,
   };
 }
 
@@ -597,9 +605,153 @@ async function loadBatchBoundaries({ supabase, targets, fixtureBoundaries, env }
   });
 }
 
+export async function loadExistingPublishedRows(supabase, applicationIds) {
+  const ids = [...new Set((applicationIds || []).map(String))];
+  const map = new Map();
+  for (let offset = 0; offset < ids.length; offset += 40) {
+    const chunk = ids.slice(offset, offset + 40);
+    const { data, error } = await supabase
+      .from('planning_application_geo_enrichment')
+      .select('planning_application_id,enrichment,method,computed_at')
+      .in('planning_application_id', chunk);
+    if (error) {
+      if (/42P01|does not exist|schema cache|PGRST205/i.test(`${error.code || ''} ${error.message || ''}`)) return map;
+      throw new Error(`existing_enrichment_read_failed: ${String(error.message || error).slice(0, 200)}`);
+    }
+    for (const row of data || []) map.set(String(row.planning_application_id), row);
+  }
+  return map;
+}
+
+export async function resolveSiteHistoryForChunk({
+  supabase, workerClient, canonical, targets, siteHistoryProvider, fixtureBoundaries, env, log,
+}) {
+  if (!siteHistoryProvider?.enabled) return null;
+  const chunkTargetIds = targets.map((target) => String(target.id));
+  if (siteHistoryProvider.mode === 'fixture') {
+    if (!siteHistoryProvider.available) {
+      return {
+        enabled: true,
+        available: false,
+        boundaryIds: new Set(),
+        incompleteApplicationIds: new Set(),
+        historyMap: new Map(),
+        unavailableReason: siteHistoryProvider.reason || 'Canonical boundary history fixture is unavailable.',
+      };
+    }
+    if (siteHistoryProvider.links_ok === false) {
+      return {
+        enabled: true,
+        available: false,
+        boundaryIds: new Set(),
+        incompleteApplicationIds: new Set(),
+        historyMap: new Map(),
+        unavailableReason: siteHistoryProvider.links_reason || 'Reviewed planning relationship lookup unavailable; same-site history not checked.',
+      };
+    }
+    try {
+      const historyMap = await computeSiteHistoryForTargets(workerClient, {
+        targetApplicationIds: chunkTargetIds,
+        boundaries: siteHistoryProvider.boundaries,
+        links: siteHistoryProvider.links,
+      });
+      return {
+        enabled: true,
+        available: true,
+        boundaryIds: new Set(siteHistoryProvider.boundaries.map((boundary) => String(boundary.application_id))),
+        incompleteApplicationIds: new Set(),
+        historyMap,
+        unavailableReason: null,
+      };
+    } catch (error) {
+      log(`site history fixture computation unavailable: ${redactError(error)}`);
+      return {
+        enabled: true,
+        available: false,
+        boundaryIds: new Set(),
+        incompleteApplicationIds: new Set(chunkTargetIds),
+        historyMap: new Map(),
+        unavailableReason: 'Site-history computation failed; previous-application overlap was not checked.',
+      };
+    }
+  }
+  if (!canonical?.available || !canonical.boundaries?.length) {
+    return {
+      enabled: true,
+      available: false,
+      boundaryIds: new Set(),
+      incompleteApplicationIds: new Set(chunkTargetIds),
+      historyMap: new Map(),
+      unavailableReason: canonical?.reason || 'No canonical OpenList site boundary available for this batch; previous-application overlap was not screened.',
+    };
+  }
+  const neighbourhood = await loadCanonicalNeighbourhoodBoundaries({
+    supabase,
+    targetBoundaries: canonical.boundaries,
+    env,
+    log,
+  });
+  if (!neighbourhood.available) {
+    return {
+      enabled: true,
+      available: false,
+      boundaryIds: new Set(canonical.boundaries.map((boundary) => String(boundary.application_id))),
+      incompleteApplicationIds: new Set(chunkTargetIds),
+      historyMap: new Map(),
+      unavailableReason: neighbourhood.reason || 'Canonical neighbourhood boundary read unavailable; previous-application overlap was not screened.',
+    };
+  }
+  const combinedBoundaries = new Map();
+  for (const boundary of neighbourhood.boundaries || []) combinedBoundaries.set(String(boundary.application_id), boundary);
+  for (const boundary of canonical.boundaries || []) {
+    if (!combinedBoundaries.has(String(boundary.application_id))) combinedBoundaries.set(String(boundary.application_id), boundary);
+  }
+  const linkResult = await loadDevelopmentLinks({
+    supabase,
+    applicationIds: [...combinedBoundaries.keys()],
+    env,
+  });
+  if (!linkResult.ok) {
+    return {
+      enabled: true,
+      available: false,
+      boundaryIds: new Set(combinedBoundaries.keys()),
+      incompleteApplicationIds: new Set(chunkTargetIds),
+      historyMap: new Map(),
+      unavailableReason: linkResult.reason || 'Reviewed planning relationship lookup unavailable; same-site history not checked.',
+    };
+  }
+  try {
+    const historyMap = await computeSiteHistoryForTargets(workerClient, {
+      targetApplicationIds: chunkTargetIds,
+      boundaries: [...combinedBoundaries.values()],
+      links: linkResult.links,
+    });
+    return {
+      enabled: true,
+      available: true,
+      boundaryIds: new Set(combinedBoundaries.keys()),
+      incompleteApplicationIds: new Set(neighbourhood.incompleteApplicationIds || []),
+      historyMap,
+      unavailableReason: neighbourhood.reason || null,
+    };
+  } catch (error) {
+    log(`live site history computation unavailable: ${redactError(error)}`);
+    return {
+      enabled: true,
+      available: false,
+      boundaryIds: new Set(combinedBoundaries.keys()),
+      incompleteApplicationIds: new Set(chunkTargetIds),
+      historyMap: new Map(),
+      unavailableReason: 'Site-history computation failed; previous-application overlap was not checked.',
+    };
+  }
+}
+
 async function processBatch({
   workerClient, supabase, datasetInfo, targets, batchSize, publish, evaluatedAt, log, totals,
   fixtureBoundaries = null, siteHistoryProvider = null, env = process.env,
+  datasetVersions = null,
 }) {
   let published = 0;
   let payloadBytes = 0;
@@ -608,62 +760,48 @@ async function processBatch({
   for (let offset = 0; offset < targets.length; offset += batchSize) {
     const chunk = targets.slice(offset, offset + batchSize);
     const canonical = await loadBatchBoundaries({ supabase, targets: chunk, fixtureBoundaries, env });
-    const boundaryIds = new Set((canonical.boundaries || []).map((b) => String(b.application_id)));
-    let historyMap = new Map();
-    let siteHistory = null;
-    if (siteHistoryProvider?.enabled) {
-      if (siteHistoryProvider.available) {
-        try {
-          historyMap = await computeSiteHistoryForTargets(workerClient, {
-            targetApplicationIds: chunk.map((t) => String(t.id)),
-            boundaries: siteHistoryProvider.boundaries,
-            links: siteHistoryProvider.links,
-          });
-        } catch (error) {
-          log(`site history computation unavailable: ${redactError(error)}`);
-        }
-        siteHistory = {
-          enabled: true,
-          available: true,
-          boundaryIds: new Set(siteHistoryProvider.boundaries.map((b) => String(b.application_id))),
-          historyMap,
-          unavailableReason: null,
-        };
-      } else {
-        siteHistory = {
-          enabled: true,
-          available: false,
-          boundaryIds: new Set(),
-          historyMap: new Map(),
-          unavailableReason: siteHistoryProvider.reason,
-        };
-      }
+    if (publish && !canonical.available) {
+      throw new Error(`publication_canonical_boundary_path_unavailable:${canonical.reason || 'unavailable'}`);
     }
+    const boundaryIds = new Set((canonical.boundaries || []).map((b) => String(b.application_id)));
+    const siteHistory = await resolveSiteHistoryForChunk({
+      supabase, workerClient, canonical, targets: chunk, siteHistoryProvider, fixtureBoundaries, env, log,
+    });
     const { perApp, stats } = await computeBatch(workerClient, chunk, datasetInfo, {
       evaluatedAt, log, canonicalBoundaries: canonical, siteHistory,
     });
     mergeStats(totals, stats);
     boundaryTargets += boundaryIds.size;
+    const existingRows = publish && chunk.length ? await loadExistingPublishedRows(supabase, chunk.map((target) => target.id)) : new Map();
     const rows = [];
+    let preservedRowsInBatch = 0;
     for (const target of chunk) {
       const appId = target.id;
-      const enrichment = perApp.get(appId);
-      if (!enrichment) continue;
-      const bytes = Buffer.byteLength(JSON.stringify(enrichment));
+      const computed = perApp.get(appId);
+      if (!computed) continue;
+      const existing = existingRows.get(String(appId));
+      const mergedCandidate = existing
+        ? mergeEnrichmentPreservingRicher(existing.enrichment, computed)
+        : null;
+      if (mergedCandidate?._merge?.preserved_existing_results > 0) preservedRowsInBatch += 1;
+      const merged = mergedCandidate ? stripInternalMergeMeta(mergedCandidate) : computed;
+      const bytes = Buffer.byteLength(JSON.stringify(merged));
       payloadBytes += bytes;
       if (bytes > payloadMax) payloadMax = bytes;
       rows.push({
         planning_application_id: appId,
-        enrichment,
-        method: enrichment.method === 'boundary' ? 'boundary' : 'point',
+        enrichment: merged,
+        method: merged.method === 'boundary' ? 'boundary' : 'point',
         computed_at: evaluatedAt,
         updated_at: evaluatedAt,
         source_worker_run: process.env.GITHUB_RUN_ID ? `github-actions:${process.env.GITHUB_RUN_ID}` : null,
+        ...(datasetVersions ? { dataset_versions: datasetVersions } : {}),
       });
       published += 1;
     }
     if (publish && rows.length) await upsertPublishedRows(supabase, rows, log);
-    log(`  batch ${offset + chunk.length}/${targets.length}: valid=${stats.valid} boundary=${boundaryIds.size} published=${publish ? rows.length : 0}`);
+    totals.preserved_richer_rows = (totals.preserved_richer_rows || 0) + preservedRowsInBatch;
+    log(`  batch ${offset + chunk.length}/${targets.length}: valid=${stats.valid} boundary=${boundaryIds.size} preserved_richer=${preservedRowsInBatch} published=${publish ? rows.length : 0}`);
   }
   if (published) totals.average_payload_bytes = Math.round(payloadBytes / published);
   totals.boundary_method_rows = (totals.boundary_method_rows || 0) + boundaryTargets;
@@ -672,16 +810,90 @@ async function processBatch({
   return published;
 }
 
+async function fetchPublicationTargetsPage({ supabase, plan, cursor, fetchLimit }) {
+  const baseQuery = () => supabase
+    .from('planning_applications')
+    .select('id,grid_easting,grid_northing,registration_date,updated_at')
+    .not('grid_easting', 'is', null)
+    .not('grid_northing', 'is', null);
+  if (plan.cohort === 'national') {
+    let query = baseQuery().order('id', { ascending: true }).limit(fetchLimit);
+    if (cursor.lastId) query = query.gt('id', cursor.lastId);
+    const { data, error } = await query;
+    if (error) throw new Error(`publication_cohort_read_failed: ${String(error.message || error).slice(0, 200)}`);
+    return data || [];
+  }
+  if (plan.cohort === 'authority') {
+    let query = baseQuery().eq('local_authority_code', plan.authorityCode).order('id', { ascending: true }).limit(fetchLimit);
+    if (cursor.lastId) query = query.gt('id', cursor.lastId);
+    const { data, error } = await query;
+    if (error) throw new Error(`publication_cohort_read_failed: ${String(error.message || error).slice(0, 200)}`);
+    return data || [];
+  }
+  if (plan.cohort === 'applications') {
+    const ids = [...plan.applicationIds].sort();
+    const remaining = cursor.lastId ? ids.filter((id) => id > cursor.lastId) : ids;
+    const pageIds = remaining.slice(0, Math.max(1, Math.min(40, fetchLimit)));
+    if (!pageIds.length) return [];
+    const { data, error } = await baseQuery()
+      .in('id', pageIds)
+      .order('id', { ascending: true })
+      .limit(pageIds.length);
+    if (error) throw new Error(`publication_cohort_read_failed: ${String(error.message || error).slice(0, 200)}`);
+    return data || [];
+  }
+  // recent cohort: newest registration_date first, deterministic id tiebreak
+  const dateCursor = cursor.lastRegistrationDate ? String(cursor.lastRegistrationDate) : null;
+  if (dateCursor && !/^\d{4}-\d{2}-\d{2}/.test(dateCursor)) throw new Error('invalid_checkpoint_registration_date');
+  if (cursor.lastId && !dateCursor) throw new Error('invalid_checkpoint_recent_cursor');
+  let query = baseQuery()
+    .not('registration_date', 'is', null)
+    .order('registration_date', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(fetchLimit);
+  if (dateCursor && cursor.lastId) {
+    const date = dateCursor.slice(0, 10);
+    query = query.or(`registration_date.lt.${date},and(registration_date.eq.${date},id.lt.${cursor.lastId})`);
+  }
+  const { data, error } = await query;
+  if (error) throw new Error(`publication_cohort_read_failed: ${String(error.message || error).slice(0, 200)}`);
+  return data || [];
+}
+
+function cursorFromTargets(plan, targets, previous = {}) {
+  const last = targets[targets.length - 1];
+  return {
+    lastId: last?.id || previous.lastId || null,
+    lastRegistrationDate: plan.cohort === 'recent' && last?.registration_date
+      ? String(last.registration_date).slice(0, 10)
+      : (previous.lastRegistrationDate || null),
+  };
+}
+
 export async function runPrecompute({
   mode = 'pilot',
   limit = 0,
   batchSize = 500,
   publish = false,
   restart = false,
+  publicationMode = null,
+  pilotLimit = null,
+  cohort = null,
+  authorityCode = null,
+  applicationIds = '',
   log = console.log,
 } = {}) {
   const startedMs = Date.now();
-  assertPublicationEnvironment({ publish, mode, env: process.env });
+  const publicationPlan = normalizePublicationPlan({
+    publish,
+    mode,
+    publicationMode,
+    pilotLimit,
+    cohort,
+    authorityCode,
+    applicationIds,
+    env: process.env,
+  });
   const supabase = createProductionClient();
   if (mode === 'count') {
     const { count, error } = await supabase
@@ -719,9 +931,6 @@ export async function runPrecompute({
   const geometryUrl = process.env.GEO_GEOMETRY_DATABASE_URL || process.env.WORKER_DATABASE_URL;
   const geometryClient = createWorkerClient(geometryUrl);
   await geometryClient.connect();
-  // Preview (publish=false) never reads or writes worker checkpoints and never
-  // needs WORKER_DATABASE_URL; only an approved publication advances the
-  // resumable backfill checkpoint.
   const checkpointClient = publish
     ? (geometryUrl === process.env.WORKER_DATABASE_URL ? geometryClient : createWorkerClient())
     : null;
@@ -737,8 +946,91 @@ export async function runPrecompute({
     const siteHistoryProvider = await buildSiteHistoryProvider({ supabase, env: process.env });
     const totals = {
       ...emptyStats(), published_or_computed_rows: 0, boundary_method_rows: 0, batches: 0,
-      average_payload_bytes: 0, max_payload_bytes: 0,
+      average_payload_bytes: 0, max_payload_bytes: 0, preserved_richer_rows: 0,
     };
+
+    if (publish) {
+      if (publicationPlan.publicationMode === 'national') {
+        assertPublicationDatasetCompleteness(datasets.active, ENABLED_DATASETS.map((dataset) => dataset.id));
+      } else {
+        assertPublicationDatasetCompleteness(datasets.active, ENABLED_DATASETS.map((dataset) => dataset.id));
+      }
+      const manifestInfo = buildActiveDatasetManifest(datasets.active);
+      const activeById = new Map(datasets.active.map((dataset) => [dataset.dataset_id, dataset]));
+      const datasetVersions = compactDatasetVersions(manifestInfo, activeById);
+      const jobKey = `geo:precompute:${publicationPlan.publicationMode}`;
+      const existingCheckpoint = restart ? null : await readJobCursor(checkpointClient, jobKey);
+      const resolved = resolvePublicationCheckpoint(existingCheckpoint, {
+        plan: publicationPlan,
+        manifestHash: manifestInfo.manifest_hash,
+        restart,
+      });
+      let cursor = { lastId: resolved.lastId, lastRegistrationDate: resolved.lastRegistrationDate };
+      let processedFetched = resolved.processedFetched;
+      let fetchedTotal = 0;
+      while (true) {
+        if (publicationPlan.publicationMode === 'pilot' && processedFetched >= publicationPlan.pilotLimit) break;
+        const remaining = publicationPlan.publicationMode === 'pilot'
+          ? publicationPlan.pilotLimit - processedFetched
+          : 0;
+        const fetchLimit = publicationPlan.publicationMode === 'pilot'
+          ? Math.min(batchSize, remaining)
+          : batchSize;
+        const targets = await fetchPublicationTargetsPage({ supabase, plan: publicationPlan, cursor, fetchLimit });
+        if (!targets.length) break;
+        if (targets.length > fetchLimit) throw new Error('publication_cohort_page_exceeded_limit');
+        fetchedTotal += targets.length;
+        totals.batches += 1;
+        await processBatch({
+          workerClient: geometryClient, supabase, datasetInfo: datasets, targets,
+          batchSize: Math.min(batchSize, Math.max(1, targets.length)), publish: true, evaluatedAt, log, totals,
+          fixtureBoundaries, siteHistoryProvider, datasetVersions,
+        });
+        processedFetched += targets.length;
+        assertPilotProcessedWithinLimit(publicationPlan, processedFetched);
+        const nextCursor = cursorFromTargets(publicationPlan, targets, cursor);
+        cursor = nextCursor;
+        await writeJobCursor(checkpointClient, jobKey, buildPublicationCheckpointCursor({
+          plan: publicationPlan,
+          manifestInfo,
+          planSignature: resolved.planSignature,
+          lastId: cursor.lastId,
+          lastRegistrationDate: cursor.lastRegistrationDate,
+          processedFetched,
+          now: new Date().toISOString(),
+        }), 'in_progress');
+        if (publicationPlan.cohort !== 'applications' && targets.length < fetchLimit) break;
+      }
+      await writeJobCursor(checkpointClient, jobKey, buildPublicationCheckpointCursor({
+        plan: publicationPlan,
+        manifestInfo,
+        planSignature: resolved.planSignature,
+        lastId: cursor.lastId,
+        lastRegistrationDate: cursor.lastRegistrationDate,
+        processedFetched,
+        completed: true,
+        now: new Date().toISOString(),
+      }), 'completed', null, true);
+      const { count, error: countError } = await supabase
+        .from('planning_application_geo_enrichment')
+        .select('planning_application_id', { count: 'exact', head: true });
+      if (!countError) totals.published_table_rows = count;
+      const summary = {
+        ...totals,
+        mode,
+        publish: true,
+        publication_mode: publicationPlan.publicationMode,
+        cohort: publicationPlan.cohort,
+        pilot_limit: publicationPlan.pilotLimit,
+        manifest_hash: manifestInfo.manifest_hash,
+        dataset_count: manifestInfo.manifest.length,
+        fetched_rows: fetchedTotal,
+        processed_fetched: processedFetched,
+        runtime_ms: Date.now() - startedMs,
+      };
+      log(JSON.stringify(summary));
+      return summary;
+    }
 
     if (mode === 'pilot') {
       const pilotLimit = Number(limit) > 0 ? Number(limit) : PILOT_DEFAULT_LIMIT;
@@ -754,76 +1046,41 @@ export async function runPrecompute({
       totals.batches = 1;
       await processBatch({
         workerClient: geometryClient, supabase, datasetInfo: datasets, targets,
-        batchSize: Math.min(batchSize, pilotLimit || batchSize), publish, evaluatedAt, log, totals,
+        batchSize: Math.min(batchSize, pilotLimit || batchSize), publish: false, evaluatedAt, log, totals,
         fixtureBoundaries, siteHistoryProvider,
       });
-      if (publish) {
-        const { count, error: countError } = await supabase
-          .from('planning_application_geo_enrichment')
-          .select('planning_application_id', { count: 'exact', head: true });
-        if (!countError) totals.published_table_rows = count;
-      }
-      const summary = { ...totals, mode, pilot_limit: pilotLimit, publish, runtime_ms: Date.now() - startedMs };
+      const summary = { ...totals, mode, pilot_limit: pilotLimit, publish: false, runtime_ms: Date.now() - startedMs };
       log(JSON.stringify(summary));
       return summary;
     }
 
     if (mode !== 'backfill') throw new Error(`unknown_mode: ${mode}`);
-    const jobKey = 'geo:precompute:backfill';
-    const checkpoint = !publish || restart ? null : await readJobCursor(checkpointClient, jobKey);
-    let lastId = checkpoint?.cursor?.last_id || null;
-    let processedFetched = Number(checkpoint?.cursor?.processed_fetched || 0);
     const overallLimit = Number(limit) > 0 ? Number(limit) : 0;
+    let lastId = null;
+    let processedFetched = 0;
     let fetchedTotal = 0;
     while (true) {
       if (overallLimit && processedFetched >= overallLimit) break;
       const fetchLimit = overallLimit ? Math.min(batchSize, overallLimit - processedFetched) : batchSize;
-      let query = supabase
-        .from('planning_applications')
-        .select('id,grid_easting,grid_northing')
-        .not('grid_easting', 'is', null)
-        .not('grid_northing', 'is', null)
-        .order('id', { ascending: true })
-        .limit(fetchLimit);
-      if (lastId) query = query.gt('id', lastId);
-      const { data, error } = await query;
-      if (error) throw new Error(`backfill_read_failed: ${String(error.message || '').slice(0, 200)}`);
-      const targets = data || [];
+      const targets = await fetchPublicationTargetsPage({
+        supabase,
+        plan: { cohort: 'national', applicationIds: [], authorityCode: null },
+        cursor: { lastId, lastRegistrationDate: null },
+        fetchLimit,
+      });
       if (!targets.length) break;
       fetchedTotal += targets.length;
       totals.batches += 1;
       await processBatch({
         workerClient: geometryClient, supabase, datasetInfo: datasets, targets,
-        batchSize: fetchLimit, publish, evaluatedAt, log, totals,
+        batchSize: fetchLimit, publish: false, evaluatedAt, log, totals,
         fixtureBoundaries, siteHistoryProvider,
       });
       lastId = targets[targets.length - 1].id;
       processedFetched += targets.length;
-      if (publish) {
-        await writeJobCursor(checkpointClient, jobKey, {
-          last_id: lastId,
-          processed_fetched: processedFetched,
-          publish: true,
-          updated_at: new Date().toISOString(),
-        }, 'in_progress');
-      }
       if (targets.length < fetchLimit) break;
     }
-    if (publish) {
-      await writeJobCursor(checkpointClient, jobKey, {
-        last_id: lastId,
-        processed_fetched: processedFetched,
-        publish: true,
-        completed_at: new Date().toISOString(),
-      }, 'completed', null, true);
-    }
-    if (publish) {
-      const { count, error: countError } = await supabase
-        .from('planning_application_geo_enrichment')
-        .select('planning_application_id', { count: 'exact', head: true });
-      if (!countError) totals.published_table_rows = count;
-    }
-    const summary = { ...totals, mode, publish, fetched_rows: fetchedTotal, runtime_ms: Date.now() - startedMs };
+    const summary = { ...totals, mode, publish: false, fetched_rows: fetchedTotal, runtime_ms: Date.now() - startedMs };
     log(JSON.stringify(summary));
     return summary;
   } finally {
@@ -840,12 +1097,18 @@ export function parsePrecomputeArgs(argv = process.argv.slice(2)) {
     if (eq === -1) args[token.slice(2)] = true;
     else args[token.slice(2, eq)] = token.slice(eq + 1);
   }
+  const rawPilotLimit = args['pilot-limit'];
   return {
     mode: args.mode || 'pilot',
     limit: Number(args.limit || 0) || 0,
     batchSize: Math.max(50, Math.min(2000, Number(args['batch-size'] || 500) || 500)),
     publish: args.publish === true || args.publish === 'true',
     restart: args.restart === true || args.restart === 'true',
+    publicationMode: args['publication-mode'] !== undefined ? String(args['publication-mode']) : null,
+    pilotLimit: rawPilotLimit === undefined || rawPilotLimit === '' ? null : Number(rawPilotLimit),
+    cohort: args.cohort !== undefined ? String(args.cohort) : null,
+    authorityCode: args['authority-code'] !== undefined ? String(args['authority-code']) : null,
+    applicationIds: args['application-ids'] !== undefined ? String(args['application-ids']) : '',
   };
 }
 
@@ -853,9 +1116,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const options = parsePrecomputeArgs();
   runPrecompute(options).then((summary) => {
     if (process.env.GITHUB_STEP_SUMMARY) {
-      const lines = ['### National geo precompute', '', `Mode: **${options.mode}** | Publish: **${options.publish}**`, ''];
-      lines.push(`Rows computed: ${summary.published_or_computed_rows ?? summary.total_with_coordinates ?? 0}; valid: ${summary.valid ?? ''}; boundary-method rows: ${summary.boundary_method_rows ?? 0}; invalid coords: ${summary.skipped_invalid_coords ?? ''}; batches: ${summary.batches ?? ''}; runtime: ${Math.round((summary.runtime_ms || 0) / 1000)}s`);
+      const lines = ['### National geo precompute', '', `Mode: **${options.mode}** | Publish: **${options.publish}**${summary.publication_mode ? ` | Publication: **${summary.publication_mode}** (${summary.cohort || 'national'})` : ''}`, ''];
+      lines.push(`Rows computed: ${summary.published_or_computed_rows ?? summary.total_with_coordinates ?? 0}; valid: ${summary.valid ?? ''}; boundary-method rows: ${summary.boundary_method_rows ?? 0}; preserved richer rows: ${summary.preserved_richer_rows ?? 0}; invalid coords: ${summary.skipped_invalid_coords ?? ''}; batches: ${summary.batches ?? ''}; runtime: ${Math.round((summary.runtime_ms || 0) / 1000)}s`);
       if (summary.average_payload_bytes) lines.push(``, `Average payload: ${summary.average_payload_bytes} bytes; max: ${summary.max_payload_bytes} bytes.`);
+      if (summary.manifest_hash) lines.push(``, `Dataset manifest: ${summary.manifest_hash} (${summary.dataset_count} active dataset snapshots).`);
       if (summary.datasets) {
         lines.push('', '| Dataset | Intersects | Nearby | No match |', '|---|---:|---:|---:|');
         for (const [id, counts] of Object.entries(summary.datasets)) lines.push(`| ${id} | ${counts.intersects} | ${counts.nearby} | ${counts.no_match} |`);
@@ -868,3 +1132,4 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(1);
   });
 }
+

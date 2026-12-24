@@ -28,6 +28,7 @@ test('heavy geographic layers are enabled only for throwaway ephemeral PostGIS',
 test('geo schema storage admission defaults to the verified Neon limit and supports ephemeral GUC override', async () => {
   const sql = await readFile(new URL('../sql/geo/001_geo_schema.sql', import.meta.url), 'utf8');
   assert.match(sql, /current_setting\('geo\.storage_limit_mb', true\)/);
+  assert.match(sql, /current_setting\('geo\.max_vertices', true\)/);
   assert.match(sql, /1024/);
   assert.doesNotMatch(sql, /v_admission_ceiling bigint := 1024::bigint \* 1024 \* 1024 - 128::bigint \* 1024 \* 1024;/);
 });

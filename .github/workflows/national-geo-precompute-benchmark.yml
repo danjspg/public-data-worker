@@ -1,0 +1,92 @@
+name: "[PUBLIC] National geo end-to-end precompute benchmark"
+
+# Stages all enabled official datasets in throwaway PostGIS and measures real
+# end-to-end boundary-method precompute throughput, payload sizes, overlay
+# overhead and PostgreSQL storage/index overhead using real production
+# application coordinates. Preview-only and read-only against production; no
+# customer or enrichment writes and no artifacts.
+on:
+  workflow_dispatch:
+    inputs:
+      samples:
+        description: "Number of production application coordinates to benchmark"
+        type: string
+        default: "250"
+      batch_size:
+        description: "Rows per compute batch"
+        type: string
+        default: "50"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: national-geo-${{ format('precompute-benchmark-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      TZ: UTC
+      LOCAL_GEO_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_EPHEMERAL_WORKSPACE: "1"
+      WORKER_STORAGE_LIMIT_MB: "12288"
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: geo
+        ports:
+          - 5432:5432
+        options: >-
+          --shm-size=1g
+          --health-cmd "pg_isready -U postgres -d geo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Initialise throwaway local PostGIS workspace schema
+        env:
+          NODE_NO_WARNINGS: "1"
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import pg from 'pg'
+          const client = new pg.Client({ connectionString: process.env.LOCAL_GEO_DATABASE_URL })
+          await client.connect()
+          try {
+            await client.query(fs.readFileSync('sql/001_worker_schema.sql', 'utf8'))
+            await client.query(fs.readFileSync('sql/geo/001_geo_schema.sql', 'utf8'))
+            await client.query("alter database geo set geo.storage_limit_mb = '12288'")
+            await client.query("alter database geo set geo.max_vertices = '500000'")
+          } finally {
+            await client.end()
+          }
+          NODE
+      - name: Stage official national datasets into throwaway PostGIS
+        env:
+          WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+        run: |
+          set -euo pipefail
+          node src/geo/operator.mjs --command=migrate --dataset=all
+          node src/geo/operator.mjs --command=ingest --mode=apply --limit=0 --restart --dataset=all
+      - name: Benchmark end-to-end boundary-method precompute and storage
+        env:
+          GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY }}
+          SAMPLES: ${{ inputs.samples }}
+          BATCH_SIZE: ${{ inputs.batch_size }}
+        run: |
+          set -euo pipefail
+          args=(--samples="${SAMPLES:-250}" --batch-size="${BATCH_SIZE:-50}")
+          node src/geo/benchmark-precompute.mjs "${args[@]}"
