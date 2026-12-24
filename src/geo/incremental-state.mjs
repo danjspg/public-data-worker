@@ -3,7 +3,7 @@
 import { assertPublicationEnvironment } from './precompute-guard.mjs';
 
 export const INCREMENTAL_MAX_LIMIT = 500;
-export const INCREMENTAL_PREVIEW_DEFAULT_LIMIT = 25;
+export const INCREMENTAL_PREVIEW_DEFAULT_LIMIT = 5;
 
 function isoOrThrow(value, field) {
   if (!value) return null;

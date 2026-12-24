@@ -118,7 +118,7 @@ export async function ensureBatchTempTable(client) {
   `);
 }
 
-function compactAttributes(datasetId, attributes) {
+export function compactAttributes(datasetId, attributes) {
   if (!attributes || typeof attributes !== 'object') return undefined;
   const allow = DISPLAY_ATTRIBUTES[datasetId];
   if (!allow) return undefined;

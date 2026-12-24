@@ -12,6 +12,7 @@ import { classifyPlanningGrid, sha256Hex, stableStringify } from './geometry.mjs
 import { loadCanonicalBoundaries } from './canonical-boundaries.mjs';
 import {
   buildSiteHistoryProvider,
+  compactAttributes,
   loadExistingPublishedRows,
   resolveSiteHistoryForChunk,
 } from './precompute.mjs';
@@ -65,6 +66,21 @@ function createProductionClient(env = process.env) {
 }
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+async function mapWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  async function run() {
+    while (true) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, run));
+  return results;
+}
 
 async function upsertRows(supabase, rows, log = () => {}) {
   for (let offset = 0; offset < rows.length; offset += PUBLISH_CHUNK_SIZE) {
@@ -156,13 +172,21 @@ function buildDatasetResult(dataset, meta, method, screen, now) {
     coverage: dataset.coverage,
     coverage_status: dataset.coverage === 'national' ? 'complete' : 'partial',
     ...(dataset.coverage === 'partial' && dataset.coverageNotes ? { coverage_notes: dataset.coverageNotes } : {}),
-    ...(dataset.scopeNote ? { scope_note: dataset.scopeNote } : {}),
     method,
     relation: screen.relation,
     match_count: screen.match_count,
     nearest_distance_m: screen.nearest_distance_m,
     overlap_percent: screen.overlap_percent,
-    matches: screen.matches,
+    matches: screen.matches.map((match) => {
+      const compact = { key: match.key, name: match.name, category: match.category };
+      if (match.distance_m !== undefined && match.distance_m !== null) compact.distance_m = match.distance_m;
+      if (match.intersection_area_m2 !== undefined && match.intersection_area_m2 !== null) compact.intersection_area_m2 = match.intersection_area_m2;
+      if (match.overlap_percent !== undefined && match.overlap_percent !== null) compact.overlap_percent = match.overlap_percent;
+      const attributes = compactAttributes(dataset.id, match.attributes);
+      if (attributes) compact.attributes = attributes;
+      if (match.overlay) compact.overlay = match.overlay;
+      return compact;
+    }),
     snapshot: {
       source_version: meta.sourceVersion,
       completed_at: now,
@@ -278,9 +302,11 @@ export async function runIncremental({
           ? geometryBBox(boundary.geometry)
           : { west: lonLat.longitude, south: lonLat.latitude, east: lonLat.longitude, north: lonLat.latitude };
         const results = [];
-        for (const dataset of ENABLED_DATASETS) {
+        const queryResults = await mapWithConcurrency(ENABLED_DATASETS, 4, (dataset) => queryOfficialDataset(dataset, bbox, ON_DEMAND_RADIUS_M));
+        for (let datasetIndex = 0; datasetIndex < ENABLED_DATASETS.length; datasetIndex += 1) {
+          const dataset = ENABLED_DATASETS[datasetIndex];
           const meta = metadata.info.get(dataset.id);
-          const query = await queryOfficialDataset(dataset, bbox, ON_DEMAND_RADIUS_M);
+          const query = queryResults[datasetIndex];
           if (!query.ok) throw new Error(`incremental_source_query_failed:${dataset.id}:${query.error}`);
           if (query.truncated) throw new Error(`incremental_source_query_truncated:${dataset.id}:possible_dense_area`);
           await loadOnDemandFeatures(geometryClient, dataset, query.features);

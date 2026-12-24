@@ -1,0 +1,43 @@
+{
+  "verified_at": "2026-12-24T22:10:00.000Z",
+  "repository": "danjspg/public-data-worker",
+  "environment": "planning-geo-enrichment-production",
+  "api_evidence": {
+    "can_admins_bypass": true,
+    "deployment_branch_policy": {
+      "custom_branch_policies": true,
+      "protected_branches": false
+    },
+    "protection_rules": [
+      {
+        "id": 78098579,
+        "type": "required_reviewers",
+        "prevent_self_review": false,
+        "reviewers": ["danjspg"]
+      },
+      {
+        "id": 78098580,
+        "type": "branch_policy"
+      }
+    ],
+    "deployment_branch_policies": [
+      {
+        "id": 72512442,
+        "name": "main",
+        "type": "branch"
+      }
+    ]
+  },
+  "verified_conclusion": {
+    "required_reviewer_configured": true,
+    "branch_policy_main_only": true,
+    "workflows_reference_protected_environment": [
+      ".github/workflows/national-geo-ephemeral-backfill.yml",
+      ".github/workflows/national-geo-incremental.yml",
+      ".github/workflows/national-geo-canonical-validation.yml"
+    ],
+    "main_ref_guard": true,
+    "default_preview": true,
+    "admin_bypass_note": "GitHub environment administrators can bypass environment protection by design; publication workflow still enforces main ref, explicit publication mode/limit and protected environment job attachment. Repository admin access should remain limited to the owner."
+  }
+}

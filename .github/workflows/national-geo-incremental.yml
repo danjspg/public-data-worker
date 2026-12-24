@@ -28,8 +28,6 @@ on:
         description: "Ignore incremental checkpoint and start from since/lookback (publish only)"
         type: boolean
         default: false
-  push:
-    branches: [fix/site-intelligence-remediation]
 
 permissions:
   contents: read

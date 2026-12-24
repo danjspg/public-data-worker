@@ -16,8 +16,6 @@ on:
         description: "Rows per compute batch"
         type: string
         default: "50"
-  push:
-    branches: [fix/site-intelligence-remediation]
 
 permissions:
   contents: read

@@ -37,6 +37,20 @@ export function expandBBox(bbox, radiusM = ON_DEMAND_RADIUS_M) {
   };
 }
 
+export function datasetOutFields(dataset) {
+  const fields = new Set(['OBJECTID', 'FID']);
+  for (const field of [
+    ...(dataset.keyFields || []),
+    ...(dataset.nameFields || []),
+    ...(dataset.attributeFields || []),
+    ...(dataset.dateFields || []),
+    ...(dataset.categoryField ? [dataset.categoryField] : []),
+  ]) {
+    if (field && !/^(OBJECTID|FID)$/i.test(field)) fields.add(String(field));
+  }
+  return [...fields].filter((field) => /^[A-Za-z0-9_]+$/.test(field)).join(',') || '*';
+}
+
 export function buildDatasetQueryUrl(dataset, bbox, radiusM = ON_DEMAND_RADIUS_M) {
   const service = String(dataset.serviceUrl || '').replace(/\/$/, '');
   if (!service || dataset.sourceType !== 'arcgis') return null;
@@ -48,7 +62,7 @@ export function buildDatasetQueryUrl(dataset, bbox, radiusM = ON_DEMAND_RADIUS_M
   url.searchParams.set('geometryType', 'esriGeometryEnvelope');
   url.searchParams.set('inSR', '4326');
   url.searchParams.set('spatialRel', 'esriSpatialRelIntersects');
-  url.searchParams.set('outFields', '*');
+  url.searchParams.set('outFields', datasetOutFields(dataset));
   url.searchParams.set('returnGeometry', 'true');
   url.searchParams.set('outSR', '4326');
   url.searchParams.set('resultRecordCount', '1000');
