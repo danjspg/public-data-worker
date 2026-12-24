@@ -404,7 +404,7 @@ async function main() {
     const sampleRows = Number(runRows.rows[0]?.row_count) || 0
     const sampleRawBytes = Number(runRows.rows[0]?.raw_bytes) || 0
     const sampleDisplayBytes = Number(runRows.rows[0]?.display_bytes) || 0
-    const projectTotal = options.projectTotal || fullSnapshotTotal || SOURCE_NATIONAL_TOTALS[options.source] || 0
+    const projectTotal = options.projectTotal || SOURCE_NATIONAL_TOTALS[options.source] || fullSnapshotTotal || 0
     const scale = sampleRows > 0 ? projectTotal / sampleRows : 0
     const validRate = counters.sourceRows > 0 ? sampleRows / counters.sourceRows : 0
 
