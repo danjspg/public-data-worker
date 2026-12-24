@@ -148,7 +148,17 @@ security invoker
 as $$
 declare
   v_result jsonb;
+  v_db_bytes bigint;
+  v_admission_ceiling bigint := 1024::bigint * 1024 * 1024 - 128::bigint * 1024 * 1024;
 begin
+  -- Hard storage admission control for protected worker Neon infrastructure.
+  -- The verified project limit is 1024 MB; keep a 128 MB operational reserve.
+  -- Mirrored by src/worker-storage-admission.mjs for application-level callers.
+  v_db_bytes := pg_database_size(current_database());
+  if v_db_bytes > v_admission_ceiling then
+    raise exception 'worker_storage_admission_exceeded: geo.ingest_page blocked at % bytes (ceiling % bytes)', v_db_bytes, v_admission_ceiling
+      using errcode = '53400';
+  end if;
   with raw as (
     select *
     from jsonb_to_recordset(coalesce(p_records, '[]'::jsonb)) as x(
@@ -256,6 +266,12 @@ begin
     'rejected', (select count(*) from final where not accepted),
     'duplicates', greatest(0, (select count(*) from final where accepted) - (select count(*) from inserted))
   ) into v_result;
+
+  v_db_bytes := pg_database_size(current_database());
+  if v_db_bytes > v_admission_ceiling then
+    raise exception 'worker_storage_admission_exceeded: geo.ingest_page rolled back at % bytes (ceiling % bytes)', v_db_bytes, v_admission_ceiling
+      using errcode = '53400';
+  end if;
 
   return v_result;
 end;

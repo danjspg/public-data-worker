@@ -48,6 +48,7 @@ import {
   saveWorkerCursor,
   withBoundedRetry,
 } from "./planning-development-links-lib.mjs"
+import { assertWorkerStorageAdmission } from "./worker-storage-admission.mjs"
 
 const APPLICATION_PAGE_SIZE = 1000
 const STORED_PAGE_SIZE = 1000
@@ -301,6 +302,12 @@ export async function runBoundarySync({
 
   try {
     if (workerClient) {
+      // Bound boundary checkpoint writes by worker storage admission so sync
+      // can never contribute to exhausting protected Neon infrastructure.
+      await assertWorkerStorageAdmission(workerClient, {
+        operation: `planning_site_boundaries_checkpoint:${source}`,
+        estimatedBytes: 64 * 1024,
+      })
       const loaded = await loadWorkerCursor(workerClient, jobKey).catch(() => null)
       if (loaded && typeof loaded === "object" && loaded.authorities && typeof loaded.authorities === "object") cursor = loaded
     }

@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import pg from 'pg';
 import { refreshDueAt } from './config.mjs';
+import { assertWorkerStorageAdmission } from '../worker-storage-admission.mjs';
+import { assertNoCanonicalPlanningGeometryDuplication } from '../planning-site-geometry-contract.mjs';
 
 const { Client } = pg;
 const SQL_DIR = fileURLToPath(new URL('../../sql/geo/', import.meta.url));
@@ -45,6 +47,7 @@ function sourceUrlFor(dataset) {
 }
 
 export async function upsertDataset(client, dataset) {
+  assertNoCanonicalPlanningGeometryDuplication(dataset);
   const params = [
     dataset.id,
     dataset.title,
@@ -171,6 +174,11 @@ export async function getSnapshot(client, snapshotId) {
 const GEOMETRY_PROCESSING_ERROR = /GEOS|TopologyException|ptarray|bad_alloc|out of memory|GeoJSON|geometry|transform|parse error|invalid input syntax/i;
 
 export async function ingestPage(client, { snapshotId, datasetId, sourceCrs, geometryKind, simplifyToleranceM, records, log = () => {} }) {
+  // Enforce worker storage admission before any page write. Estimated bytes
+  // include a 2x allowance for indexes/TOAST overhead.
+  const recordJson = JSON.stringify(records);
+  const estimatedBytes = Buffer.byteLength(recordJson, 'utf8') * 2;
+  await assertWorkerStorageAdmission(client, { operation: `geo.ingest_page:${datasetId}`, estimatedBytes });
   const updateCounters = async (totals) => {
     await client.query(`
       update geo.snapshots set
@@ -186,7 +194,7 @@ export async function ingestPage(client, { snapshotId, datasetId, sourceCrs, geo
   try {
     const { rows } = await client.query(
       'select geo.ingest_page($1,$2,$3,$4,$5,$6::jsonb) as result',
-      [snapshotId, datasetId, Number(sourceCrs), geometryKind, simplifyToleranceM ?? null, JSON.stringify(records)],
+      [snapshotId, datasetId, Number(sourceCrs), geometryKind, simplifyToleranceM ?? null, recordJson],
     );
     const result = rows[0].result || {};
     await updateCounters(result);

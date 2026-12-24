@@ -1,5 +1,6 @@
 import { normaliseArcgisFeature, normaliseGeoJsonFeature, shortHash } from './geometry.mjs';
 import { createSource } from './sources.mjs';
+import { assertNoCanonicalPlanningGeometryDuplication } from '../planning-site-geometry-contract.mjs';
 import {
   createSnapshot,
   createWorkerClient,
@@ -75,6 +76,7 @@ function previewSummary(version, dataset, preview) {
 }
 
 export async function previewDataset(dataset, { limit = 5, source = null, log = silentLog } = {}) {
+  assertNoCanonicalPlanningGeometryDuplication(dataset);
   const datasetSource = source || createSource(dataset);
   const version = await datasetSource.version();
   const fetchCount = Math.max(1, Math.min(Number(limit) || 5, dataset.pageSize || 1000, version.count || 1));
@@ -191,6 +193,7 @@ export async function applyDataset({
   source = null,
   sourceType = dataset.sourceType,
 }) {
+  assertNoCanonicalPlanningGeometryDuplication(dataset);
   const startedMs = Date.now();
   await upsertDataset(client, dataset);
   const datasetRow = await getDataset(client, dataset.id);

@@ -397,6 +397,13 @@ Notes:
 7. Only then update `/data-sources` attribution and consider R2/tile overlays
    or site-boundary enrichment once the boundary workstream is merged.
 
+## Canonical planning site geometry and worker DB isolation (24 December 2026)
+
+- **Single source of truth:** production Supabase `public.planning_site_boundaries` (`geom_source` authoritative, `geom_display` simplified, `openlist_planning_site_boundaries_for_application`/`_map` RPCs) owns all NPAD and official Cork City APAS site boundaries. This `geo` staging schema must **never** re-ingest or duplicate planning application site boundary layers. `src/planning-site-geometry-contract.mjs` rejects planning-boundary dataset ids/URLs at registry upsert and ingest/preview; geo enrichment consumes canonical geometry from OpenList.
+- **Protected worker Neon:** treat the worker database as production checkpoint/queue infrastructure, not bulk geometry storage or an experimental PostGIS sandbox. Expensive spatial processing and large staging belong in ephemeral PostGIS on public GitHub Actions runners or production Supabase PostGIS RPCs.
+- **Enforceable storage admission:** `src/worker-storage-admission.mjs` + the `geo.ingest_page` SQL guard enforce a 1024 MB project limit with a 128 MB operational reserve before writes; measured worker DB is 836 MB (geo features 187 MB, ~188 MB free before the reserve). Large/deferred layers remain disabled; do not add heavy geometry storage to Neon. Existing `geo` data is staging-only and not customer-facing.
+- **Production boundary rollout coordination:** boundary staging runs only in an ephemeral runner Postgres container and boundary ingestion stores geometry in production Supabase; worker Neon only holds small per-authority boundary sync checkpoints in `worker_jobs`.
+
 ## 11. Known risks and limitations
 
 - **Coverage gaps:** RZLT and GZT omit Donegal; both are clearly marked

@@ -274,6 +274,9 @@ function createFakeWorker(initialCursor = null) {
     async connect() {},
     async end() {},
     async query(sql, params = []) {
+      if (/pg_database_size\(current_database\(\)\)/i.test(sql)) {
+        return { rows: [{ used_bytes: String(800 * 1024 * 1024) }] }
+      }
       if (/^\s*select cursor from worker_jobs/i.test(sql)) {
         return { rows: state.cursor ? [{ cursor: state.cursor }] : [] }
       }

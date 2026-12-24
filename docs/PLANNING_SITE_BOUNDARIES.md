@@ -119,10 +119,18 @@ Created idempotently by the staging script in the isolated runner database only:
 - `public.boundary_staging_rows (run_id, source, source_object_id, authority_code, application_number, reference_key, match_status, match_method, validation_status, area_m2, source_area_value, source_bytes, display_bytes, source_geometry jsonb, display_geometry jsonb)`
 - `public.boundary_staging_quarantine (run_id, source, source_object_id, authority_code, application_number, reason_code, source_bytes, raw_geometry jsonb)`
 
+## Storage admission and canonical geometry contract
+
+Neon worker Postgres is protected operational infrastructure, not bulk geometry storage or experimental staging:
+
+- **Hard storage admission control:** `src/worker-storage-admission.mjs` reads `pg_database_size(current_database())` and refuses writes above `WORKER_STORAGE_LIMIT_MB` (default `1024`) minus `WORKER_STORAGE_RESERVE_MB` (default `128`). It is enforced before boundary sync checkpoint writes and before every `geo.ingest_page` page (2× JSON-size estimate for indexes/TOAST); `sql/geo/001_geo_schema.sql` mirrors the 1024 MB − 128 MB ceiling inside the database function (applies on the next `geo` migration). Current measured worker DB size: **836 MB / 1024 MB** (geo features 187 MB), leaving ~188 MB free before the reserve; large experiments must not target Neon.
+- **Expensive spatial processing:** runs on ephemeral PostGIS in public GitHub Actions runners or production Supabase PostGIS RPCs, not in worker Neon. Boundary staging uses only an isolated `postgres:17-alpine` service container on the runner (`STAGING_DATABASE_URL`, `storageTarget: ephemeral_runner_postgres`); boundary apply writes only small checkpoint rows in `worker_jobs` and stores boundary geometry in production Supabase.
+- **Canonical planning site geometry:** production Supabase `public.planning_site_boundaries` (`geom_source`, `geom_display`, RPCs `openlist_planning_site_boundaries_for_application` / `openlist_planning_site_boundaries_map`) is the single canonical store for NPAD and official Cork City APAS application site boundaries. Geo enrichment consumes canonical geometry supplied from production OpenList; `src/planning-site-geometry-contract.mjs` blocks importing/staging planning-boundary datasets (`npad`, `planning_site_boundaries`, `PlanningPolygonAPAS`, `IrishPlanningApplications/FeatureServer/1`) into the worker `geo` schema, and the registry/ingest paths enforce the check. Do not create duplicate boundary ingestion, storage or processing in the worker database.
+
 ## Tests
 
 ```bash
-npm test        # full offline suite (239 tests on current main; includes 30 boundary tests in tests/planning-site-boundaries.test.mjs and tests/planning-site-boundaries-remediation.test.mjs)
+npm test        # full offline suite (243 tests on current main; includes 30 boundary tests in tests/planning-site-boundaries*.test.mjs and storage-admission/contract tests)
 npm run test:syntax
 ```
 
