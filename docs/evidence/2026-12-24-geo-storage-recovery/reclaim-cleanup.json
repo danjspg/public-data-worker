@@ -1,0 +1,777 @@
+﻿{
+  "command": "reclaim",
+  "started_at": "2026-12-24T20:12:13.180Z",
+  "worker_commit_sha": "fbd4f5e61feb20a51c228407168a6bd596493cdd",
+  "workflow_run_id": "51659250256",
+  "confirmation": "verified",
+  "decision": {
+    "allowed": true,
+    "reason": null,
+    "drop_geo": true,
+    "drop_postgis": false,
+    "postgis_retained_reason": "postgis_external_dependents_present"
+  },
+  "before": {
+    "database": {
+      "database_name": "worker",
+      "server_version": "17.12 (48557119)",
+      "database_size": "1044 MB",
+      "database_bytes": "1095221248"
+    },
+    "dependencies": {
+      "geo_schema_exists": true,
+      "geo_schema_objects": [
+        {
+          "relkind": "S",
+          "count": 2
+        },
+        {
+          "relkind": "i",
+          "count": 10
+        },
+        {
+          "relkind": "r",
+          "count": 6
+        },
+        {
+          "relkind": "v",
+          "count": 1
+        }
+      ],
+      "geo_external_dependents": [],
+      "postgis_present": true,
+      "postgis_version": "3.5.7",
+      "postgis_external_dependents": [
+        {
+          "object_class": "pg_class",
+          "object_description": "relation pg_temp_12.geo_target_batch"
+        },
+        {
+          "object_class": "pg_class",
+          "object_description": "relation public.geometry_dump"
+        },
+        {
+          "object_class": "pg_class",
+          "object_description": "relation public.valid_detail"
+        }
+      ],
+      "geo_worker_job_rows": 8,
+      "geo_worker_job_keys": [
+        "geo:ingest:epa_radon_risk",
+        "geo:ingest:niah_buildings",
+        "geo:ingest:npws_nha",
+        "geo:ingest:npws_pnha",
+        "geo:ingest:npws_sac",
+        "geo:ingest:npws_spa",
+        "geo:ingest:smr_sites",
+        "geo:precompute:backfill"
+      ]
+    },
+    "schemas": [
+      {
+        "schema_name": "public",
+        "total_size": "640 MB",
+        "total_bytes": "670720000",
+        "table_count": 23
+      },
+      {
+        "schema_name": "geo",
+        "total_size": "395 MB",
+        "total_bytes": "414564352",
+        "table_count": 6
+      },
+      {
+        "schema_name": "pg_temp_12",
+        "total_size": "112 kB",
+        "total_bytes": "114688",
+        "table_count": 1
+      }
+    ],
+    "top_relations": [
+      {
+        "schema_name": "geo",
+        "relation_name": "features",
+        "relkind": "r",
+        "table_size": "230 MB",
+        "index_size": "43 MB",
+        "total_size": "392 MB",
+        "total_bytes": "411451392",
+        "estimated_rows": "258735",
+        "estimated_dead_rows": "0",
+        "last_vacuum": "2026-12-24T20:08:15.780Z",
+        "last_autovacuum": "2026-12-24T19:50:53.796Z"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "work_items",
+        "relkind": "r",
+        "table_size": "244 MB",
+        "index_size": "96 MB",
+        "total_size": "386 MB",
+        "total_bytes": "404373504",
+        "estimated_rows": "118634",
+        "estimated_dead_rows": "23234",
+        "last_vacuum": null,
+        "last_autovacuum": "2026-12-24T18:20:56.078Z"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "planning_professional_canonical_evidence",
+        "relkind": "r",
+        "table_size": "66 MB",
+        "index_size": "35 MB",
+        "total_size": "101 MB",
+        "total_bytes": "106201088",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "planning_professional_evidence",
+        "relkind": "r",
+        "table_size": "39 MB",
+        "index_size": "19 MB",
+        "total_size": "58 MB",
+        "total_bytes": "61079552",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "source_sync_state",
+        "relkind": "r",
+        "table_size": "20 MB",
+        "index_size": "10 MB",
+        "total_size": "30 MB",
+        "total_bytes": "31424512",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "source_state",
+        "relkind": "r",
+        "table_size": "19 MB",
+        "index_size": "7088 kB",
+        "total_size": "26 MB",
+        "total_bytes": "27066368",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "319",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "ppr_applied_hashes",
+        "relkind": "r",
+        "table_size": "7120 kB",
+        "index_size": "7328 kB",
+        "total_size": "14 MB",
+        "total_bytes": "14835712",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "change_events",
+        "relkind": "r",
+        "table_size": "9520 kB",
+        "index_size": "1032 kB",
+        "total_size": "10 MB",
+        "total_bytes": "10846208",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "spatial_ref_sys",
+        "relkind": "r",
+        "table_size": "6896 kB",
+        "index_size": "208 kB",
+        "total_size": "7144 kB",
+        "total_bytes": "7315456",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "geo",
+        "relation_name": "quarantine",
+        "relkind": "r",
+        "table_size": "2368 kB",
+        "index_size": "360 kB",
+        "total_size": "2768 kB",
+        "total_bytes": "2834432",
+        "estimated_rows": "10893",
+        "estimated_dead_rows": "71",
+        "last_vacuum": null,
+        "last_autovacuum": "2026-12-24T19:36:51.643Z"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "commercial_application_entities",
+        "relkind": "r",
+        "table_size": "1104 kB",
+        "index_size": "848 kB",
+        "total_size": "1992 kB",
+        "total_bytes": "2039808",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "ppr_sale_deltas",
+        "relkind": "r",
+        "table_size": "0 bytes",
+        "index_size": "1064 kB",
+        "total_size": "1088 kB",
+        "total_bytes": "1114112",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "operator_intelligence_fingerprints",
+        "relkind": "r",
+        "table_size": "808 kB",
+        "index_size": "72 kB",
+        "total_size": "912 kB",
+        "total_bytes": "933888",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "commercial_entities",
+        "relkind": "r",
+        "table_size": "440 kB",
+        "index_size": "256 kB",
+        "total_size": "736 kB",
+        "total_bytes": "753664",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "commercial_entity_aliases",
+        "relkind": "r",
+        "table_size": "344 kB",
+        "index_size": "272 kB",
+        "total_size": "656 kB",
+        "total_bytes": "671744",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      }
+    ],
+    "protected": {
+      "relation_count": 25,
+      "table_count": 23,
+      "total_bytes": 663535616,
+      "digest": "5a639c60d4e9c8c570366e4ea1d87ab5c4ff0c3c7c55d9e0c22096afaa01f801"
+    }
+  },
+  "manifest_snapshot": {
+    "generated_at": "2026-12-24T20:12:12.727Z",
+    "dataset_count": 17,
+    "snapshot_count": 7,
+    "run_count": 10,
+    "quarantine_reason_groups": 4,
+    "enrichment_results_rows": 0,
+    "worker_job_keys": [
+      "geo:ingest:epa_radon_risk",
+      "geo:ingest:niah_buildings",
+      "geo:ingest:npws_nha",
+      "geo:ingest:npws_pnha",
+      "geo:ingest:npws_sac",
+      "geo:ingest:npws_spa",
+      "geo:ingest:smr_sites",
+      "geo:precompute:backfill"
+    ],
+    "active_snapshots": [
+      {
+        "dataset_id": "rzlt_final_map",
+        "snapshot_id": null,
+        "source_version": null,
+        "source_fingerprint": null,
+        "content_hash": null,
+        "accepted_count": null,
+        "rejected_count": null,
+        "repaired_count": null,
+        "duplicate_count": null
+      },
+      {
+        "dataset_id": "gzt_current_zoning",
+        "snapshot_id": null,
+        "source_version": null,
+        "source_fingerprint": null,
+        "content_hash": null,
+        "accepted_count": null,
+        "rejected_count": null,
+        "repaired_count": null,
+        "duplicate_count": null
+      },
+      {
+        "dataset_id": "npws_sac",
+        "snapshot_id": "847603d2-88f2-4c70-b3ed-878bb16da7e6",
+        "source_version": "Special Area of Conservation @ 2026-07-30T09:47:30.661Z",
+        "source_fingerprint": "f7b641a0ebd1fbe8ac5b0dd8662aa4f573c0b6ac286b04a82c36b8a089ef538b",
+        "content_hash": "330273872c5588da0d02e325736afea5",
+        "accepted_count": 425,
+        "rejected_count": 8,
+        "repaired_count": 3,
+        "duplicate_count": 0
+      },
+      {
+        "dataset_id": "npws_spa",
+        "snapshot_id": "24f45992-893c-475b-a5ba-7c8b61577146",
+        "source_version": "Special Protection Areas @ 2026-04-01T08:31:02.502Z",
+        "source_fingerprint": "48640c7e22da5c14c97e710946f1e35939239ca92cf80267e6aa5a55b3ea62bc",
+        "content_hash": "ff508ff5bb6f347873587b487a19a876",
+        "accepted_count": 202,
+        "rejected_count": 0,
+        "repaired_count": 1,
+        "duplicate_count": 0
+      },
+      {
+        "dataset_id": "npws_nha",
+        "snapshot_id": "3eaa24ff-3f75-4cda-9a82-85dbb28bf17d",
+        "source_version": "Natural Heritage Areas @ 2026-04-01T08:31:02.365Z",
+        "source_fingerprint": "d8406045b635646299c430c68166af002b22a365c01b21a52f1b74c7062a188f",
+        "content_hash": "6bc019e62546edfb4ae84571a7511fa7",
+        "accepted_count": 171,
+        "rejected_count": 0,
+        "repaired_count": 1,
+        "duplicate_count": 0
+      },
+      {
+        "dataset_id": "npws_pnha",
+        "snapshot_id": "90d5660e-a95e-489d-b8be-db5ff5f09285",
+        "source_version": "Proposed Natural Heritage Areas @ 2026-04-01T08:31:02.637Z",
+        "source_fingerprint": "b18b1a26201723ebd9bfdcc5244f542641e68658d107381672d5efba62327984",
+        "content_hash": "13d837c541a7a2df991544e18bb6deb5",
+        "accepted_count": 1177,
+        "rejected_count": 3,
+        "repaired_count": 0,
+        "duplicate_count": 0
+      },
+      {
+        "dataset_id": "niah_buildings",
+        "snapshot_id": "65218cd8-2faf-4a22-9141-b8b02ac0d472",
+        "source_version": "NIAHBuildings @ 2025-04-03T15:41:03.591Z",
+        "source_fingerprint": "d89a2f0bd0b5e6d6fbffdfd9f28f0b13cba0cb66f49e0e66a3753f3c46eabf06",
+        "content_hash": "236c6aa48be6d9b8807a9b93958bb438",
+        "accepted_count": 48327,
+        "rejected_count": 0,
+        "repaired_count": 0,
+        "duplicate_count": 0
+      },
+      {
+        "dataset_id": "smr_sites",
+        "snapshot_id": "6322e19e-ad64-4c1e-bcdb-73c57b3c64ed",
+        "source_version": "SMROpenData @ 2026-06-04T14:54:42.333Z",
+        "source_fingerprint": "55d817f8f86187bfee56d15de02a55bcaa6f2d3cb74d1ec7c5317aaef3356865",
+        "content_hash": "1a11634d192cc03cf5b6258161ebc596",
+        "accepted_count": 140429,
+        "rejected_count": 10879,
+        "repaired_count": 0,
+        "duplicate_count": 0
+      },
+      {
+        "dataset_id": "smr_zones",
+        "snapshot_id": null,
+        "source_version": null,
+        "source_fingerprint": null,
+        "content_hash": null,
+        "accepted_count": null,
+        "rejected_count": null,
+        "repaired_count": null,
+        "duplicate_count": null
+      },
+      {
+        "dataset_id": "epa_radon_risk",
+        "snapshot_id": "18ba6579-6023-40bc-87bb-3213bcebb1b5",
+        "source_version": "Radon Risk Map of Ireland @ 2023-11-03T16:10:41.084Z",
+        "source_fingerprint": "c45a592d91d5d4e5c289ae088f1123c7c9a90bc9450d09775cc5be431f7245c1",
+        "content_hash": "770207cfcbe5ea601ec1098eb9324cae",
+        "accepted_count": 68004,
+        "rejected_count": 3,
+        "repaired_count": 398,
+        "duplicate_count": 0
+      },
+      {
+        "dataset_id": "gsi_landslide_susceptibility",
+        "snapshot_id": null,
+        "source_version": null,
+        "source_fingerprint": null,
+        "content_hash": null,
+        "accepted_count": null,
+        "rejected_count": null,
+        "repaired_count": null,
+        "duplicate_count": null
+      },
+      {
+        "dataset_id": "aca_local_authority",
+        "snapshot_id": null,
+        "source_version": null,
+        "source_fingerprint": null,
+        "content_hash": null,
+        "accepted_count": null,
+        "rejected_count": null,
+        "repaired_count": null,
+        "duplicate_count": null
+      },
+      {
+        "dataset_id": "council_development_plan_zoning",
+        "snapshot_id": null,
+        "source_version": null,
+        "source_fingerprint": null,
+        "content_hash": null,
+        "accepted_count": null,
+        "rejected_count": null,
+        "repaired_count": null,
+        "duplicate_count": null
+      },
+      {
+        "dataset_id": "derelict_sites_registers",
+        "snapshot_id": null,
+        "source_version": null,
+        "source_fingerprint": null,
+        "content_hash": null,
+        "accepted_count": null,
+        "rejected_count": null,
+        "repaired_count": null,
+        "duplicate_count": null
+      },
+      {
+        "dataset_id": "opw_flood_maps",
+        "snapshot_id": null,
+        "source_version": null,
+        "source_fingerprint": null,
+        "content_hash": null,
+        "accepted_count": null,
+        "rejected_count": null,
+        "repaired_count": null,
+        "duplicate_count": null
+      },
+      {
+        "dataset_id": "public_development_land",
+        "snapshot_id": null,
+        "source_version": null,
+        "source_fingerprint": null,
+        "content_hash": null,
+        "accepted_count": null,
+        "rejected_count": null,
+        "repaired_count": null,
+        "duplicate_count": null
+      },
+      {
+        "dataset_id": "rps_local_authority",
+        "snapshot_id": null,
+        "source_version": null,
+        "source_fingerprint": null,
+        "content_hash": null,
+        "accepted_count": null,
+        "rejected_count": null,
+        "repaired_count": null,
+        "duplicate_count": null
+      }
+    ]
+  },
+  "actions": [
+    {
+      "name": "drop_geo_schema_cascade",
+      "rows": null
+    },
+    {
+      "name": "retain_postgis_extension",
+      "reason": "postgis_external_dependents_present"
+    },
+    {
+      "name": "delete_geo_worker_job_checkpoints",
+      "rows": 8
+    }
+  ],
+  "finished_at": "2026-12-24T20:12:14.031Z",
+  "after": {
+    "database": {
+      "database_name": "worker",
+      "server_version": "17.12 (48557119)",
+      "database_size": "649 MB",
+      "database_bytes": "680648704"
+    },
+    "dependencies": {
+      "geo_schema_exists": false,
+      "geo_schema_objects": [],
+      "geo_external_dependents": [],
+      "postgis_present": true,
+      "postgis_version": "3.5.7",
+      "postgis_external_dependents": [
+        {
+          "object_class": "pg_class",
+          "object_description": "relation pg_temp_12.geo_target_batch"
+        },
+        {
+          "object_class": "pg_class",
+          "object_description": "relation public.geometry_dump"
+        },
+        {
+          "object_class": "pg_class",
+          "object_description": "relation public.valid_detail"
+        }
+      ],
+      "geo_worker_job_rows": 0,
+      "geo_worker_job_keys": []
+    },
+    "schemas": [
+      {
+        "schema_name": "public",
+        "total_size": "640 MB",
+        "total_bytes": "670728192",
+        "table_count": 23
+      },
+      {
+        "schema_name": "pg_temp_12",
+        "total_size": "112 kB",
+        "total_bytes": "114688",
+        "table_count": 1
+      }
+    ],
+    "top_relations": [
+      {
+        "schema_name": "public",
+        "relation_name": "work_items",
+        "relkind": "r",
+        "table_size": "244 MB",
+        "index_size": "96 MB",
+        "total_size": "386 MB",
+        "total_bytes": "404373504",
+        "estimated_rows": "118627",
+        "estimated_dead_rows": "28741",
+        "last_vacuum": null,
+        "last_autovacuum": "2026-12-24T18:20:56.078Z"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "planning_professional_canonical_evidence",
+        "relkind": "r",
+        "table_size": "66 MB",
+        "index_size": "35 MB",
+        "total_size": "101 MB",
+        "total_bytes": "106201088",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "planning_professional_evidence",
+        "relkind": "r",
+        "table_size": "39 MB",
+        "index_size": "19 MB",
+        "total_size": "58 MB",
+        "total_bytes": "61079552",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "source_sync_state",
+        "relkind": "r",
+        "table_size": "20 MB",
+        "index_size": "10 MB",
+        "total_size": "30 MB",
+        "total_bytes": "31424512",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "source_state",
+        "relkind": "r",
+        "table_size": "19 MB",
+        "index_size": "7088 kB",
+        "total_size": "26 MB",
+        "total_bytes": "27066368",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "319",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "ppr_applied_hashes",
+        "relkind": "r",
+        "table_size": "7120 kB",
+        "index_size": "7328 kB",
+        "total_size": "14 MB",
+        "total_bytes": "14835712",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "change_events",
+        "relkind": "r",
+        "table_size": "9520 kB",
+        "index_size": "1032 kB",
+        "total_size": "10 MB",
+        "total_bytes": "10846208",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "spatial_ref_sys",
+        "relkind": "r",
+        "table_size": "6896 kB",
+        "index_size": "208 kB",
+        "total_size": "7144 kB",
+        "total_bytes": "7315456",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "commercial_application_entities",
+        "relkind": "r",
+        "table_size": "1104 kB",
+        "index_size": "848 kB",
+        "total_size": "1992 kB",
+        "total_bytes": "2039808",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "ppr_sale_deltas",
+        "relkind": "r",
+        "table_size": "0 bytes",
+        "index_size": "1064 kB",
+        "total_size": "1088 kB",
+        "total_bytes": "1114112",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "operator_intelligence_fingerprints",
+        "relkind": "r",
+        "table_size": "808 kB",
+        "index_size": "72 kB",
+        "total_size": "912 kB",
+        "total_bytes": "933888",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "commercial_entities",
+        "relkind": "r",
+        "table_size": "440 kB",
+        "index_size": "256 kB",
+        "total_size": "736 kB",
+        "total_bytes": "753664",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "commercial_entity_aliases",
+        "relkind": "r",
+        "table_size": "344 kB",
+        "index_size": "272 kB",
+        "total_size": "656 kB",
+        "total_bytes": "671744",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "operator_multisignal_evaluation_v2",
+        "relkind": "r",
+        "table_size": "336 kB",
+        "index_size": "136 kB",
+        "total_size": "512 kB",
+        "total_bytes": "524288",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "operator_fingerprint_evidence",
+        "relkind": "r",
+        "table_size": "304 kB",
+        "index_size": "72 kB",
+        "total_size": "416 kB",
+        "total_bytes": "425984",
+        "estimated_rows": "0",
+        "estimated_dead_rows": "0",
+        "last_vacuum": null,
+        "last_autovacuum": null
+      }
+    ],
+    "protected": {
+      "relation_count": 25,
+      "table_count": 23,
+      "total_bytes": 663543808,
+      "digest": "5a639c60d4e9c8c570366e4ea1d87ab5c4ff0c3c7c55d9e0c22096afaa01f801"
+    }
+  },
+  "verification": {
+    "protected_objects_preserved": true,
+    "protected_digest_before": "5a639c60d4e9c8c570366e4ea1d87ab5c4ff0c3c7c55d9e0c22096afaa01f801",
+    "protected_digest_after": "5a639c60d4e9c8c570366e4ea1d87ab5c4ff0c3c7c55d9e0c22096afaa01f801",
+    "database_bytes_before": 1095221248,
+    "database_bytes_after": 680648704,
+    "database_bytes_reclaimed": 414572544,
+    "database_size_before": "1044 MB",
+    "database_size_after": "649 MB",
+    "geo_schema_present_after": false,
+    "postgis_present_after": true,
+    "geo_worker_job_rows_after": 0
+  }
+}

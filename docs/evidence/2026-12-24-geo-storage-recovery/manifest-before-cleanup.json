@@ -1,0 +1,1950 @@
+﻿{
+    "command":  "manifest",
+    "generated_at":  "2026-12-24T20:10:32.679Z",
+    "worker_commit_sha":  "8e64fa52cb662f3ac46a5022cb56ae7c23f662d0",
+    "workflow_run_id":  "51659019170",
+    "database":  {
+                     "database_name":  "worker",
+                     "server_version":  "17.12 (48557119)",
+                     "database_size":  "1044 MB",
+                     "database_bytes":  "1095221248"
+                 },
+    "extensions":  [
+                       {
+                           "extname":  "plpgsql",
+                           "extversion":  "1.0",
+                           "schema_name":  "pg_catalog"
+                       },
+                       {
+                           "extname":  "postgis",
+                           "extversion":  "3.5.7",
+                           "schema_name":  "public"
+                       }
+                   ],
+    "dependencies":  {
+                         "geo_schema_exists":  true,
+                         "geo_schema_objects":  [
+                                                    {
+                                                        "relkind":  "S",
+                                                        "count":  2
+                                                    },
+                                                    {
+                                                        "relkind":  "i",
+                                                        "count":  10
+                                                    },
+                                                    {
+                                                        "relkind":  "r",
+                                                        "count":  6
+                                                    },
+                                                    {
+                                                        "relkind":  "v",
+                                                        "count":  1
+                                                    }
+                                                ],
+                         "geo_external_dependents":  [
+
+                                                     ],
+                         "postgis_present":  true,
+                         "postgis_version":  "3.5.7",
+                         "postgis_external_dependents":  [
+                                                             {
+                                                                 "object_class":  "pg_class",
+                                                                 "object_description":  "relation pg_temp_12.geo_target_batch"
+                                                             },
+                                                             {
+                                                                 "object_class":  "pg_class",
+                                                                 "object_description":  "relation public.geometry_dump"
+                                                             },
+                                                             {
+                                                                 "object_class":  "pg_class",
+                                                                 "object_description":  "relation public.valid_detail"
+                                                             }
+                                                         ],
+                         "geo_worker_job_rows":  8,
+                         "geo_worker_job_keys":  [
+                                                     "geo:ingest:epa_radon_risk",
+                                                     "geo:ingest:niah_buildings",
+                                                     "geo:ingest:npws_nha",
+                                                     "geo:ingest:npws_pnha",
+                                                     "geo:ingest:npws_sac",
+                                                     "geo:ingest:npws_spa",
+                                                     "geo:ingest:smr_sites",
+                                                     "geo:precompute:backfill"
+                                                 ]
+                     },
+    "initialised":  true,
+    "datasets":  [
+                     {
+                         "dataset_id":  "rzlt_final_map",
+                         "title":  "Residential Zoned Land Tax - Final Map",
+                         "publisher":  "Department of Housing, Local Government and Heritage",
+                         "licence":  "CC BY 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by/4.0/",
+                         "licence_status":  "blocked",
+                         "attribution":  "Source: Residential Zoned Land Tax Final Map, Department of Housing, Local Government and Heritage (CC BY 4.0).",
+                         "homepage_url":  "https://data.gov.ie/dataset/residential-zoned-land-tax-final-map-for-20261",
+                         "priority":  "P0",
+                         "category_group":  "planning",
+                         "coverage":  "partial",
+                         "coverage_notes":  "Final Map for 2026 covers 30 of 31 local authorities (Donegal not included in the published national layer). Not a statement that land outside the mapped authorities is not liable.",
+                         "scope_note":  "Statutory annual final map of land in scope for Residential Zoned Land Tax. Publication-driven, normally updated once a year.",
+                         "caveat":  "Geographic screening only, not a formal planning, environmental, flood-risk or legal determination.",
+                         "source_type":  "arcgis",
+                         "source_url":  "https://services.arcgis.com/NzlPQPKn5QF9v2US/arcgis/rest/services/Residential_Zoned_Land_Tax_Final_Map2026_view/FeatureServer/0",
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  false,
+                         "status":  "blocked",
+                         "refresh_cadence_days":  30,
+                         "refresh_policy":  "publication",
+                         "refresh_priority":  1,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  "Validated source but deferred: verified worker Neon project size limit (1024 MB) cannot stage 296k parcel geometries alongside existing worker data. Licence is approved (CC BY 4.0); revisit after approved storage expansion or snapshot archive.",
+                         "current_snapshot_id":  null,
+                         "last_checked_at":  null,
+                         "last_check_status":  null,
+                         "last_changed_at":  null,
+                         "last_success_at":  null,
+                         "last_source_fingerprint":  null,
+                         "next_check_at":  null,
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  1000,
+                                          "keyFields":  [
+                                                            "PARCEL_ID"
+                                                        ],
+                                          "dateFields":  [
+                                                             "DATE_ADDED"
+                                                         ],
+                                          "nameFields":  [
+                                                             "LOCAL_AUTHORITY_NAME"
+                                                         ],
+                                          "categoryField":  "ZONE_GZT",
+                                          "attributeFields":  [
+                                                                  "PARCEL_ID",
+                                                                  "LOCAL_AUTHORITY_NAME",
+                                                                  "DATE_ADDED",
+                                                                  "ZONE_GZT",
+                                                                  "SITE_AREA",
+                                                                  "LIVE_SITE"
+                                                              ],
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  null,
+                         "active_source_version":  null,
+                         "active_source_fingerprint":  null,
+                         "active_content_hash":  null,
+                         "active_accepted_count":  null,
+                         "active_rejected_count":  null,
+                         "active_repaired_count":  null,
+                         "active_duplicate_count":  null,
+                         "active_storage_bytes":  null,
+                         "active_completed_at":  null,
+                         "active_snapshot_metadata":  null
+                     },
+                     {
+                         "dataset_id":  "gzt_current_zoning",
+                         "title":  "Generalised Zoning Types - Current Development and Local Area Plans",
+                         "publisher":  "Department of Housing, Local Government and Heritage (MyPlan.ie)",
+                         "licence":  "CC BY 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by/4.0/",
+                         "licence_status":  "blocked",
+                         "attribution":  "Source: Generalised Zoning Types, Department of Housing, Local Government and Heritage / MyPlan.ie (CC BY 4.0).",
+                         "homepage_url":  "https://data.gov.ie/dataset/generalised-zoning-types",
+                         "priority":  "P0",
+                         "category_group":  "planning",
+                         "coverage":  "partial",
+                         "coverage_notes":  "Harmonised generalised zoning across 30 local-authority codes; Donegal is not present in the current-plan layer. This complements, and does not replace, statutory development plan zoning maps.",
+                         "scope_note":  "National harmonised zoning scheme (GZT) derived from current statutory development and local area plans. Not the statutory map itself.",
+                         "caveat":  "Geographic screening only, not a formal planning, environmental, flood-risk or legal determination.",
+                         "source_type":  "arcgis",
+                         "source_url":  "https://services.arcgis.com/NzlPQPKn5QF9v2US/arcgis/rest/services/GZT_Current_Plan/FeatureServer/0",
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  false,
+                         "status":  "blocked",
+                         "refresh_cadence_days":  30,
+                         "refresh_policy":  "publication",
+                         "refresh_priority":  2,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  "Validated source but deferred: large polygon layer (86,686 features) does not fit the verified 1024 MB worker Neon project limit alongside existing worker data. Licence is approved (CC BY 4.0); revisit after approved storage expansion or snapshot archive.",
+                         "current_snapshot_id":  null,
+                         "last_checked_at":  null,
+                         "last_check_status":  null,
+                         "last_changed_at":  null,
+                         "last_success_at":  null,
+                         "last_source_fingerprint":  null,
+                         "next_check_at":  null,
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  250,
+                                          "keyFields":  [
+                                                            "OBJECTID"
+                                                        ],
+                                          "dateFields":  [
+                                                             "PLAN_FROM",
+                                                             "PLAN_TO",
+                                                             "UPLOAD_DATE"
+                                                         ],
+                                          "nameFields":  [
+                                                             "PLAN_NAME"
+                                                         ],
+                                          "categoryField":  "ZONE_GZT",
+                                          "attributeFields":  [
+                                                                  "LA_CODE",
+                                                                  "LA_NAME",
+                                                                  "ZONE_GZT",
+                                                                  "ZONE_ORIG",
+                                                                  "PLAN_NAME",
+                                                                  "PLAN_LEVEL",
+                                                                  "PLAN_ID",
+                                                                  "PLAN_FROM",
+                                                                  "PLAN_TO",
+                                                                  "UPLOAD_DATE",
+                                                                  "CURRENT_PLAN"
+                                                              ],
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  null,
+                         "active_source_version":  null,
+                         "active_source_fingerprint":  null,
+                         "active_content_hash":  null,
+                         "active_accepted_count":  null,
+                         "active_rejected_count":  null,
+                         "active_repaired_count":  null,
+                         "active_duplicate_count":  null,
+                         "active_storage_bytes":  null,
+                         "active_completed_at":  null,
+                         "active_snapshot_metadata":  null
+                     },
+                     {
+                         "dataset_id":  "npws_sac",
+                         "title":  "Special Areas of Conservation (SAC)",
+                         "publisher":  "National Parks and Wildlife Service, Department of Housing, Local Government and Heritage",
+                         "licence":  "CC BY 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by/4.0/",
+                         "licence_status":  "approved",
+                         "attribution":  "Source: NPWS designated areas, Department of Housing, Local Government and Heritage (CC BY 4.0).",
+                         "homepage_url":  "https://www.npws.ie/maps-and-data/designated-site-data/download-boundary-data",
+                         "priority":  "P1",
+                         "category_group":  "environment",
+                         "coverage":  "national",
+                         "coverage_notes":  "National designated-site boundary layer for the State. Offshore/marine SAC designations are managed separately by the Marine Institute.",
+                         "scope_note":  "Natura 2000 sites designated under the Habitats Directive.",
+                         "caveat":  "Geographic screening only, not a formal planning, environmental, flood-risk or legal determination.",
+                         "source_type":  "arcgis",
+                         "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer/3",
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  true,
+                         "status":  "active",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  3,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  null,
+                         "current_snapshot_id":  "847603d2-88f2-4c70-b3ed-878bb16da7e6",
+                         "last_checked_at":  "2026-12-24T16:10:17.999Z",
+                         "last_check_status":  "changed",
+                         "last_changed_at":  "2026-12-24T16:10:17.999Z",
+                         "last_success_at":  "2026-12-24T16:10:17.999Z",
+                         "last_source_fingerprint":  "f7b641a0ebd1fbe8ac5b0dd8662aa4f573c0b6ac286b04a82c36b8a089ef538b",
+                         "next_check_at":  "2027-06-22T16:10:18.058Z",
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  5,
+                                          "keyFields":  [
+                                                            "SITECODE",
+                                                            "OBJECTID"
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+                                                             "SITE_NAME"
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  [
+                                                                  "SITECODE",
+                                                                  "SITE_NAME",
+                                                                  "COUNTY",
+                                                                  "VERSION",
+                                                                  "HA",
+                                                                  "Source_CRS",
+                                                                  "SourcScale",
+                                                                  "URL"
+                                                              ],
+                                          "constantCategory":  "SAC"
+                                      },
+                         "active_snapshot_id":  "847603d2-88f2-4c70-b3ed-878bb16da7e6",
+                         "active_source_version":  "Special Area of Conservation @ 2026-07-30T09:47:30.661Z",
+                         "active_source_fingerprint":  "f7b641a0ebd1fbe8ac5b0dd8662aa4f573c0b6ac286b04a82c36b8a089ef538b",
+                         "active_content_hash":  "330273872c5588da0d02e325736afea5",
+                         "active_accepted_count":  425,
+                         "active_rejected_count":  8,
+                         "active_repaired_count":  3,
+                         "active_duplicate_count":  0,
+                         "active_storage_bytes":  "32415187",
+                         "active_completed_at":  "2026-12-24T16:10:17.980Z",
+                         "active_snapshot_metadata":  {
+                                                          "diff":  {
+                                                                       "added":  425,
+                                                                       "changed":  0,
+                                                                       "removed":  0
+                                                                   },
+                                                          "limit":  0,
+                                                          "layer_id":  3,
+                                                          "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer",
+                                                          "source_type":  "arcgis",
+                                                          "source_count":  433,
+                                                          "total_source_count":  433,
+                                                          "previous_snapshot_id":  null
+                                                      }
+                     },
+                     {
+                         "dataset_id":  "npws_spa",
+                         "title":  "Special Protection Areas (SPA)",
+                         "publisher":  "National Parks and Wildlife Service, Department of Housing, Local Government and Heritage",
+                         "licence":  "CC BY 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by/4.0/",
+                         "licence_status":  "approved",
+                         "attribution":  "Source: NPWS designated areas, Department of Housing, Local Government and Heritage (CC BY 4.0).",
+                         "homepage_url":  "https://www.npws.ie/maps-and-data/designated-site-data/download-boundary-data",
+                         "priority":  "P1",
+                         "category_group":  "environment",
+                         "coverage":  "national",
+                         "coverage_notes":  "National designated-site boundary layer for the State. Offshore/marine SPA designations are managed separately by the Marine Institute.",
+                         "scope_note":  "Natura 2000 sites designated under the Birds Directive.",
+                         "caveat":  "Geographic screening only, not a formal planning, environmental, flood-risk or legal determination.",
+                         "source_type":  "arcgis",
+                         "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer/0",
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  true,
+                         "status":  "active",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  4,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  null,
+                         "current_snapshot_id":  "24f45992-893c-475b-a5ba-7c8b61577146",
+                         "last_checked_at":  "2026-12-24T16:12:21.426Z",
+                         "last_check_status":  "changed",
+                         "last_changed_at":  "2026-12-24T16:12:21.426Z",
+                         "last_success_at":  "2026-12-24T16:12:21.426Z",
+                         "last_source_fingerprint":  "48640c7e22da5c14c97e710946f1e35939239ca92cf80267e6aa5a55b3ea62bc",
+                         "next_check_at":  "2027-06-22T16:12:21.485Z",
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  10,
+                                          "keyFields":  [
+                                                            "SITECODE",
+                                                            "OBJECTID"
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+                                                             "SITE_NAME"
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  [
+                                                                  "SITECODE",
+                                                                  "SITE_NAME",
+                                                                  "COUNTY",
+                                                                  "VERSION",
+                                                                  "HA",
+                                                                  "Source_CRS",
+                                                                  "SourcScale",
+                                                                  "URL"
+                                                              ],
+                                          "constantCategory":  "SPA"
+                                      },
+                         "active_snapshot_id":  "24f45992-893c-475b-a5ba-7c8b61577146",
+                         "active_source_version":  "Special Protection Areas @ 2026-04-01T08:31:02.502Z",
+                         "active_source_fingerprint":  "48640c7e22da5c14c97e710946f1e35939239ca92cf80267e6aa5a55b3ea62bc",
+                         "active_content_hash":  "ff508ff5bb6f347873587b487a19a876",
+                         "active_accepted_count":  202,
+                         "active_rejected_count":  0,
+                         "active_repaired_count":  1,
+                         "active_duplicate_count":  0,
+                         "active_storage_bytes":  "19208332",
+                         "active_completed_at":  "2026-12-24T16:12:21.409Z",
+                         "active_snapshot_metadata":  {
+                                                          "diff":  {
+                                                                       "added":  202,
+                                                                       "changed":  0,
+                                                                       "removed":  0
+                                                                   },
+                                                          "limit":  0,
+                                                          "layer_id":  0,
+                                                          "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer",
+                                                          "source_type":  "arcgis",
+                                                          "source_count":  202,
+                                                          "total_source_count":  202,
+                                                          "previous_snapshot_id":  null
+                                                      }
+                     },
+                     {
+                         "dataset_id":  "npws_nha",
+                         "title":  "Natural Heritage Areas (NHA)",
+                         "publisher":  "National Parks and Wildlife Service, Department of Housing, Local Government and Heritage",
+                         "licence":  "CC BY 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by/4.0/",
+                         "licence_status":  "approved",
+                         "attribution":  "Source: NPWS designated areas, Department of Housing, Local Government and Heritage (CC BY 4.0).",
+                         "homepage_url":  "https://www.npws.ie/maps-and-data/designated-site-data/download-boundary-data",
+                         "priority":  "P1",
+                         "category_group":  "environment",
+                         "coverage":  "national",
+                         "coverage_notes":  "Nationally designated NHAs published by NPWS. Some sites remain proposed (pNHA) and are held separately.",
+                         "scope_note":  "Sites designated for nature conservation under Irish law.",
+                         "caveat":  "Geographic screening only, not a formal planning, environmental, flood-risk or legal determination.",
+                         "source_type":  "arcgis",
+                         "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer/2",
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  true,
+                         "status":  "active",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  5,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  null,
+                         "current_snapshot_id":  "3eaa24ff-3f75-4cda-9a82-85dbb28bf17d",
+                         "last_checked_at":  "2026-12-24T16:12:44.267Z",
+                         "last_check_status":  "changed",
+                         "last_changed_at":  "2026-12-24T16:12:44.267Z",
+                         "last_success_at":  "2026-12-24T16:12:44.267Z",
+                         "last_source_fingerprint":  "d8406045b635646299c430c68166af002b22a365c01b21a52f1b74c7062a188f",
+                         "next_check_at":  "2027-06-22T16:12:44.325Z",
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  10,
+                                          "keyFields":  [
+                                                            "SITECODE",
+                                                            "OBJECTID"
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+                                                             "SITE_NAME"
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  [
+                                                                  "SITECODE",
+                                                                  "SITE_NAME",
+                                                                  "COUNTY",
+                                                                  "VERSION",
+                                                                  "HA",
+                                                                  "Source_CRS",
+                                                                  "SourcScale",
+                                                                  "URL"
+                                                              ],
+                                          "constantCategory":  "NHA"
+                                      },
+                         "active_snapshot_id":  "3eaa24ff-3f75-4cda-9a82-85dbb28bf17d",
+                         "active_source_version":  "Natural Heritage Areas @ 2026-04-01T08:31:02.365Z",
+                         "active_source_fingerprint":  "d8406045b635646299c430c68166af002b22a365c01b21a52f1b74c7062a188f",
+                         "active_content_hash":  "6bc019e62546edfb4ae84571a7511fa7",
+                         "active_accepted_count":  171,
+                         "active_rejected_count":  0,
+                         "active_repaired_count":  1,
+                         "active_duplicate_count":  0,
+                         "active_storage_bytes":  "2404618",
+                         "active_completed_at":  "2026-12-24T16:12:44.249Z",
+                         "active_snapshot_metadata":  {
+                                                          "diff":  {
+                                                                       "added":  171,
+                                                                       "changed":  0,
+                                                                       "removed":  0
+                                                                   },
+                                                          "limit":  0,
+                                                          "layer_id":  2,
+                                                          "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer",
+                                                          "source_type":  "arcgis",
+                                                          "source_count":  171,
+                                                          "total_source_count":  171,
+                                                          "previous_snapshot_id":  null
+                                                      }
+                     },
+                     {
+                         "dataset_id":  "npws_pnha",
+                         "title":  "Proposed Natural Heritage Areas (pNHA)",
+                         "publisher":  "National Parks and Wildlife Service, Department of Housing, Local Government and Heritage",
+                         "licence":  "CC BY 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by/4.0/",
+                         "licence_status":  "approved",
+                         "attribution":  "Source: NPWS designated areas, Department of Housing, Local Government and Heritage (CC BY 4.0).",
+                         "homepage_url":  "https://www.npws.ie/maps-and-data/designated-site-data/download-boundary-data",
+                         "priority":  "P1",
+                         "category_group":  "environment",
+                         "coverage":  "national",
+                         "coverage_notes":  "Proposed NHAs as published by NPWS; not all proposed sites are statutorily designated.",
+                         "scope_note":  "Sites proposed for designation as Natural Heritage Areas.",
+                         "caveat":  "Geographic screening only, not a formal planning, environmental, flood-risk or legal determination.",
+                         "source_type":  "arcgis",
+                         "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer/1",
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  true,
+                         "status":  "active",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  6,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  null,
+                         "current_snapshot_id":  "90d5660e-a95e-489d-b8be-db5ff5f09285",
+                         "last_checked_at":  "2026-12-24T19:53:52.720Z",
+                         "last_check_status":  "changed",
+                         "last_changed_at":  "2026-12-24T19:53:52.720Z",
+                         "last_success_at":  "2026-12-24T19:53:52.720Z",
+                         "last_source_fingerprint":  "b18b1a26201723ebd9bfdcc5244f542641e68658d107381672d5efba62327984",
+                         "next_check_at":  "2027-06-22T19:53:52.850Z",
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  10,
+                                          "keyFields":  [
+                                                            "SITECODE",
+                                                            "OBJECTID"
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+                                                             "SITE_NAME"
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  [
+                                                                  "SITECODE",
+                                                                  "SITE_NAME",
+                                                                  "COUNTY",
+                                                                  "VERSION",
+                                                                  "HA",
+                                                                  "Source_CRS",
+                                                                  "SourcScale",
+                                                                  "URL"
+                                                              ],
+                                          "constantCategory":  "pNHA"
+                                      },
+                         "active_snapshot_id":  "90d5660e-a95e-489d-b8be-db5ff5f09285",
+                         "active_source_version":  "Proposed Natural Heritage Areas @ 2026-04-01T08:31:02.637Z",
+                         "active_source_fingerprint":  "b18b1a26201723ebd9bfdcc5244f542641e68658d107381672d5efba62327984",
+                         "active_content_hash":  "13d837c541a7a2df991544e18bb6deb5",
+                         "active_accepted_count":  1177,
+                         "active_rejected_count":  3,
+                         "active_repaired_count":  0,
+                         "active_duplicate_count":  0,
+                         "active_storage_bytes":  "24758474",
+                         "active_completed_at":  "2026-12-24T19:53:52.682Z",
+                         "active_snapshot_metadata":  {
+                                                          "diff":  {
+                                                                       "added":  1177,
+                                                                       "changed":  0,
+                                                                       "removed":  0
+                                                                   },
+                                                          "limit":  0,
+                                                          "layer_id":  1,
+                                                          "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer",
+                                                          "source_type":  "arcgis",
+                                                          "source_count":  1180,
+                                                          "total_source_count":  1180,
+                                                          "previous_snapshot_id":  null
+                                                      }
+                     },
+                     {
+                         "dataset_id":  "niah_buildings",
+                         "title":  "National Inventory of Architectural Heritage (NIAH) Buildings",
+                         "publisher":  "Department of Housing, Local Government and Heritage",
+                         "licence":  "CC BY 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by/4.0/",
+                         "licence_status":  "approved",
+                         "attribution":  "Source: National Inventory of Architectural Heritage, Department of Housing, Local Government and Heritage (CC BY 4.0).",
+                         "homepage_url":  "https://data.gov.ie/dataset/national-inventory-of-architectural-heritage-niah-national-dataset",
+                         "priority":  "P1",
+                         "category_group":  "heritage",
+                         "coverage":  "national",
+                         "coverage_notes":  "National NIAH building survey records. NIAH is an inventory and is not the statutory Record of Protected Structures.",
+                         "scope_note":  "National inventory of post-1700 architectural heritage buildings. Inclusion is not itself a statutory protection.",
+                         "caveat":  "Geographic screening only, not a formal planning, environmental, flood-risk or legal determination.",
+                         "source_type":  "arcgis",
+                         "source_url":  "https://services-eu1.arcgis.com/HyjXgkV6KGMSF3jt/arcgis/rest/services/NIAHBuildingsOpenData/FeatureServer/0",
+                         "source_crs":  2157,
+                         "geometry_kind":  "point",
+                         "enabled":  true,
+                         "status":  "active",
+                         "refresh_cadence_days":  365,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  7,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  null,
+                         "current_snapshot_id":  "65218cd8-2faf-4a22-9141-b8b02ac0d472",
+                         "last_checked_at":  "2026-12-24T19:34:07.570Z",
+                         "last_check_status":  "changed",
+                         "last_changed_at":  "2026-12-24T19:34:07.570Z",
+                         "last_success_at":  "2026-12-24T19:34:07.570Z",
+                         "last_source_fingerprint":  "d89a2f0bd0b5e6d6fbffdfd9f28f0b13cba0cb66f49e0e66a3753f3c46eabf06",
+                         "next_check_at":  "2027-12-24T19:34:07.624Z",
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  1000,
+                                          "keyFields":  [
+                                                            "REG_NO"
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+                                                             "NAME",
+                                                             "NUMBER",
+                                                             "STREET1",
+                                                             "TOWN",
+                                                             "TOWNLAND"
+                                                         ],
+                                          "categoryField":  "ORIGINAL_TYPE",
+                                          "attributeFields":  [
+                                                                  "REG_NO",
+                                                                  "NAME",
+                                                                  "ORIGINAL_TYPE",
+                                                                  "IN_USE_AS_TYPE",
+                                                                  "TOWN",
+                                                                  "TOWNLAND",
+                                                                  "COUNTY",
+                                                                  "RATING",
+                                                                  "DATEFROM",
+                                                                  "DATETO"
+                                                              ],
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  "65218cd8-2faf-4a22-9141-b8b02ac0d472",
+                         "active_source_version":  "NIAHBuildings @ 2025-04-03T15:41:03.591Z",
+                         "active_source_fingerprint":  "d89a2f0bd0b5e6d6fbffdfd9f28f0b13cba0cb66f49e0e66a3753f3c46eabf06",
+                         "active_content_hash":  "236c6aa48be6d9b8807a9b93958bb438",
+                         "active_accepted_count":  48327,
+                         "active_rejected_count":  0,
+                         "active_repaired_count":  0,
+                         "active_duplicate_count":  0,
+                         "active_storage_bytes":  "18511343",
+                         "active_completed_at":  "2026-12-24T19:34:07.554Z",
+                         "active_snapshot_metadata":  {
+                                                          "diff":  {
+                                                                       "added":  48327,
+                                                                       "changed":  0,
+                                                                       "removed":  0
+                                                                   },
+                                                          "limit":  0,
+                                                          "layer_id":  0,
+                                                          "source_url":  "https://services-eu1.arcgis.com/HyjXgkV6KGMSF3jt/arcgis/rest/services/NIAHBuildingsOpenData/FeatureServer",
+                                                          "source_type":  "arcgis",
+                                                          "source_count":  48327,
+                                                          "total_source_count":  48327,
+                                                          "previous_snapshot_id":  null
+                                                      }
+                     },
+                     {
+                         "dataset_id":  "smr_sites",
+                         "title":  "Sites and Monuments Record (SMR)",
+                         "publisher":  "National Monuments Service, Department of Housing, Local Government and Heritage",
+                         "licence":  "CC BY 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by/4.0/",
+                         "licence_status":  "approved",
+                         "attribution":  "Source: Archaeological Survey of Ireland, National Monuments Service, Department of Housing, Local Government and Heritage (CC BY 4.0).",
+                         "homepage_url":  "https://data.gov.ie/dataset/national-monuments-service-archaeological-survey-of-ireland",
+                         "priority":  "P1",
+                         "category_group":  "heritage",
+                         "coverage":  "national",
+                         "coverage_notes":  "National SMR point records with usable coordinates. 10,879 of 151,308 source records (7.2%) have no usable location (placeholder null-island geometry with ITM_E/ITM_N = 0); those are quarantined and not staged at a false location. SMR inclusion does not itself confer statutory protection.",
+                         "scope_note":  "Records of known archaeological sites and monuments.",
+                         "caveat":  "Geographic screening only, not a formal planning, environmental, flood-risk or legal determination.",
+                         "source_type":  "arcgis",
+                         "source_url":  "https://services-eu1.arcgis.com/HyjXgkV6KGMSF3jt/arcgis/rest/services/SMROpenData/FeatureServer/0",
+                         "source_crs":  2157,
+                         "geometry_kind":  "point",
+                         "enabled":  true,
+                         "status":  "active",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  8,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  null,
+                         "current_snapshot_id":  "6322e19e-ad64-4c1e-bcdb-73c57b3c64ed",
+                         "last_checked_at":  "2026-12-24T19:36:50.838Z",
+                         "last_check_status":  "changed",
+                         "last_changed_at":  "2026-12-24T19:36:50.838Z",
+                         "last_success_at":  "2026-12-24T19:36:50.838Z",
+                         "last_source_fingerprint":  "55d817f8f86187bfee56d15de02a55bcaa6f2d3cb74d1ec7c5317aaef3356865",
+                         "next_check_at":  "2027-06-22T19:36:50.893Z",
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  1000,
+                                          "keyFields":  [
+                                                            "ENTITY_ID"
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+                                                             "TOWNLAND"
+                                                         ],
+                                          "categoryField":  "MONUMENT_CLASS",
+                                          "attributeFields":  [
+                                                                  "ENTITY_ID",
+                                                                  "CLASS_CODE",
+                                                                  "SMRS",
+                                                                  "COUNTY",
+                                                                  "TOWNLAND",
+                                                                  "ZONE_ID_1",
+                                                                  "MONUMENT_CLASS"
+                                                              ],
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  "6322e19e-ad64-4c1e-bcdb-73c57b3c64ed",
+                         "active_source_version":  "SMROpenData @ 2026-06-04T14:54:42.333Z",
+                         "active_source_fingerprint":  "55d817f8f86187bfee56d15de02a55bcaa6f2d3cb74d1ec7c5317aaef3356865",
+                         "active_content_hash":  "1a11634d192cc03cf5b6258161ebc596",
+                         "active_accepted_count":  140429,
+                         "active_rejected_count":  10879,
+                         "active_repaired_count":  0,
+                         "active_duplicate_count":  0,
+                         "active_storage_bytes":  "47543403",
+                         "active_completed_at":  "2026-12-24T19:36:50.823Z",
+                         "active_snapshot_metadata":  {
+                                                          "diff":  {
+                                                                       "added":  140429,
+                                                                       "changed":  0,
+                                                                       "removed":  0
+                                                                   },
+                                                          "limit":  0,
+                                                          "layer_id":  0,
+                                                          "source_url":  "https://services-eu1.arcgis.com/HyjXgkV6KGMSF3jt/arcgis/rest/services/SMROpenData/FeatureServer",
+                                                          "source_type":  "arcgis",
+                                                          "source_count":  151308,
+                                                          "total_source_count":  151308,
+                                                          "previous_snapshot_id":  null
+                                                      }
+                     },
+                     {
+                         "dataset_id":  "smr_zones",
+                         "title":  "Sites and Monuments Record (SMR) Notification Zones",
+                         "publisher":  "National Monuments Service, Department of Housing, Local Government and Heritage",
+                         "licence":  "CC BY 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by/4.0/",
+                         "licence_status":  "blocked",
+                         "attribution":  "Source: Archaeological Survey of Ireland, National Monuments Service, Department of Housing, Local Government and Heritage (CC BY 4.0).",
+                         "homepage_url":  "https://data.gov.ie/dataset/national-monuments-service-archaeological-survey-of-ireland",
+                         "priority":  "P1",
+                         "category_group":  "heritage",
+                         "coverage":  "national",
+                         "coverage_notes":  "National SMR notification zone polygons. Zone geometry is generalised in places; consult the National Monuments Service for statutory advice.",
+                         "scope_note":  "Notification zones around recorded monuments (constraints on works requiring archaeological notification).",
+                         "caveat":  "Geographic screening only, not a formal planning, environmental, flood-risk or legal determination.",
+                         "source_type":  "arcgis",
+                         "source_url":  "https://services-eu1.arcgis.com/HyjXgkV6KGMSF3jt/arcgis/rest/services/SMRZoneOpenData/FeatureServer/0",
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  false,
+                         "status":  "blocked",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  9,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  "Validated source but deferred: 81,409 notification-zone polygons with large geometries cannot fit the verified 1024 MB worker Neon project limit alongside existing worker data. Licence is approved (CC BY 4.0); revisit after approved storage expansion or snapshot archive.",
+                         "current_snapshot_id":  null,
+                         "last_checked_at":  null,
+                         "last_check_status":  null,
+                         "last_changed_at":  null,
+                         "last_success_at":  null,
+                         "last_source_fingerprint":  null,
+                         "next_check_at":  null,
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  200,
+                                          "keyFields":  [
+                                                            "ZONE_ID"
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  [
+                                                                  "ZONE_ID"
+                                                              ],
+                                          "constantCategory":  "SMR_ZONE"
+                                      },
+                         "active_snapshot_id":  null,
+                         "active_source_version":  null,
+                         "active_source_fingerprint":  null,
+                         "active_content_hash":  null,
+                         "active_accepted_count":  null,
+                         "active_rejected_count":  null,
+                         "active_repaired_count":  null,
+                         "active_duplicate_count":  null,
+                         "active_storage_bytes":  null,
+                         "active_completed_at":  null,
+                         "active_snapshot_metadata":  null
+                     },
+                     {
+                         "dataset_id":  "epa_radon_risk",
+                         "title":  "Radon Risk Map of Ireland",
+                         "publisher":  "Environmental Protection Agency",
+                         "licence":  "CC BY 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by/4.0/",
+                         "licence_status":  "approved",
+                         "attribution":  "Source: Radon Risk Map of Ireland, Environmental Protection Agency (CC BY 4.0).",
+                         "homepage_url":  "https://data.gov.ie/dataset/radon-risk-map-of-ireland",
+                         "priority":  "P1",
+                         "category_group":  "environment",
+                         "coverage":  "national",
+                         "coverage_notes":  "National radon risk prediction areas. A lower-risk area does not guarantee low radon levels; testing is the only way to know a buildingΓÇÖs radon level.",
+                         "scope_note":  "Predicted radon risk areas based on indoor measurements and geology.",
+                         "caveat":  "Geographic screening only, not a formal planning, environmental, flood-risk or legal determination.",
+                         "source_type":  "arcgis",
+                         "source_url":  "https://services-eu1.arcgis.com/dr0tIZCDTYbgdc0u/arcgis/rest/services/Radon_Risk_Map_of_Ireland2/FeatureServer/0",
+                         "source_crs":  29902,
+                         "geometry_kind":  "polygon",
+                         "enabled":  true,
+                         "status":  "active",
+                         "refresh_cadence_days":  365,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  10,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  null,
+                         "current_snapshot_id":  "18ba6579-6023-40bc-87bb-3213bcebb1b5",
+                         "last_checked_at":  "2026-12-24T16:04:28.157Z",
+                         "last_check_status":  "changed",
+                         "last_changed_at":  "2026-12-24T16:04:28.157Z",
+                         "last_success_at":  "2026-12-24T16:04:28.157Z",
+                         "last_source_fingerprint":  "c45a592d91d5d4e5c289ae088f1123c7c9a90bc9450d09775cc5be431f7245c1",
+                         "next_check_at":  "2027-12-24T16:04:28.328Z",
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  500,
+                                          "keyFields":  [
+                                                            "OBJECTID"
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+                                                             "category_1"
+                                                         ],
+                                          "categoryField":  "category",
+                                          "attributeFields":  [
+                                                                  "category",
+                                                                  "hra",
+                                                                  "category_1"
+                                                              ],
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  "18ba6579-6023-40bc-87bb-3213bcebb1b5",
+                         "active_source_version":  "Radon Risk Map of Ireland @ 2023-11-03T16:10:41.084Z",
+                         "active_source_fingerprint":  "c45a592d91d5d4e5c289ae088f1123c7c9a90bc9450d09775cc5be431f7245c1",
+                         "active_content_hash":  "770207cfcbe5ea601ec1098eb9324cae",
+                         "active_accepted_count":  68004,
+                         "active_rejected_count":  3,
+                         "active_repaired_count":  398,
+                         "active_duplicate_count":  0,
+                         "active_storage_bytes":  "103437178",
+                         "active_completed_at":  "2026-12-24T16:04:28.105Z",
+                         "active_snapshot_metadata":  {
+                                                          "diff":  {
+                                                                       "added":  68004,
+                                                                       "changed":  0,
+                                                                       "removed":  0
+                                                                   },
+                                                          "limit":  0,
+                                                          "layer_id":  0,
+                                                          "source_url":  "https://services-eu1.arcgis.com/dr0tIZCDTYbgdc0u/arcgis/rest/services/Radon_Risk_Map_of_Ireland2/FeatureServer",
+                                                          "source_type":  "arcgis",
+                                                          "source_count":  68007,
+                                                          "total_source_count":  68007,
+                                                          "previous_snapshot_id":  null
+                                                      }
+                     },
+                     {
+                         "dataset_id":  "gsi_landslide_susceptibility",
+                         "title":  "Landslide Susceptibility Classification 1:50,000 Ireland (ROI) ITM",
+                         "publisher":  "Geological Survey Ireland",
+                         "licence":  "CC BY 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by/4.0/",
+                         "licence_status":  "blocked",
+                         "attribution":  "Source: Landslide Susceptibility Classification, Geological Survey Ireland (CC BY 4.0).",
+                         "homepage_url":  "https://data.gov.ie/dataset/landslide-susceptibility-classification-150000-ireland-roi-itm",
+                         "priority":  "P2",
+                         "category_group":  "geology",
+                         "coverage":  "national",
+                         "coverage_notes":  "Not staged: the official GSI ArcGIS host (gsi.geodata.gov.ie) was unreachable from GitHub-hosted runners during the December 2026 pilot. Licence is CC BY 4.0; revisit if the official host becomes reachable or a stable alternative is published.",
+                         "scope_note":  "Regional-scale landslide susceptibility classification derived from geology and terrain.",
+                         "caveat":  "Geographic screening only, not a formal planning, environmental, flood-risk or legal determination.",
+                         "source_type":  "arcgis",
+                         "source_url":  "https://gsi.geodata.gov.ie/server/rest/services/Geohazards/IE_GSI_Landslide_Susceptibility_Classification_50K_IE26_ITM/MapServer",
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  false,
+                         "status":  "blocked",
+                         "refresh_cadence_days":  365,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  11,
+                         "simplify_tolerance_m":  5,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  "Official GSI endpoint unreachable from GitHub Actions on 24 December 2026 (fetch failed); no alternate official machine endpoint verified.",
+                         "current_snapshot_id":  null,
+                         "last_checked_at":  null,
+                         "last_check_status":  null,
+                         "last_changed_at":  null,
+                         "last_success_at":  null,
+                         "last_source_fingerprint":  null,
+                         "next_check_at":  null,
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  500,
+                                          "keyFields":  [
+                                                            "OBJECTID"
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  null,
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  null,
+                         "active_source_version":  null,
+                         "active_source_fingerprint":  null,
+                         "active_content_hash":  null,
+                         "active_accepted_count":  null,
+                         "active_rejected_count":  null,
+                         "active_repaired_count":  null,
+                         "active_duplicate_count":  null,
+                         "active_storage_bytes":  null,
+                         "active_completed_at":  null,
+                         "active_snapshot_metadata":  null
+                     },
+                     {
+                         "dataset_id":  "aca_local_authority",
+                         "title":  "Architectural Conservation Areas (local authority designations)",
+                         "publisher":  "31 planning authorities",
+                         "licence":  "mixed",
+                         "licence_url":  null,
+                         "licence_status":  "deferred",
+                         "attribution":  "Not staged: fragmented per-authority designations with mixed licences.",
+                         "homepage_url":  "https://data.gov.ie/",
+                         "priority":  "P0",
+                         "category_group":  "heritage",
+                         "coverage":  "partial",
+                         "coverage_notes":  "Not ingested. ACAs are designated by each planning authority; no validated national open dataset with clear commercial reuse terms was located.",
+                         "scope_note":  null,
+                         "caveat":  null,
+                         "source_type":  "none",
+                         "source_url":  null,
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  false,
+                         "status":  "deferred",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  100,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  "Fragmented coverage and licence clarity. Revisit after authority-level licence verification.",
+                         "current_snapshot_id":  null,
+                         "last_checked_at":  null,
+                         "last_check_status":  null,
+                         "last_changed_at":  null,
+                         "last_success_at":  null,
+                         "last_source_fingerprint":  null,
+                         "next_check_at":  null,
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  1000,
+                                          "keyFields":  [
+
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  null,
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  null,
+                         "active_source_version":  null,
+                         "active_source_fingerprint":  null,
+                         "active_content_hash":  null,
+                         "active_accepted_count":  null,
+                         "active_rejected_count":  null,
+                         "active_repaired_count":  null,
+                         "active_duplicate_count":  null,
+                         "active_storage_bytes":  null,
+                         "active_completed_at":  null,
+                         "active_snapshot_metadata":  null
+                     },
+                     {
+                         "dataset_id":  "council_development_plan_zoning",
+                         "title":  "Statutory local authority development plan zoning maps",
+                         "publisher":  "31 planning authorities",
+                         "licence":  "mixed",
+                         "licence_url":  null,
+                         "licence_status":  "deferred",
+                         "attribution":  "Not staged separately: per-authority statutory zoning layers vary in format and licence; the national GZT layer is staged instead.",
+                         "homepage_url":  "https://data.gov.ie/",
+                         "priority":  "P0",
+                         "category_group":  "planning",
+                         "coverage":  "partial",
+                         "coverage_notes":  "Not ingested separately. Statutory zoning is fragmented across authorities; `gzt_current_zoning` provides a harmonised but non-statutory national baseline with known gaps.",
+                         "scope_note":  null,
+                         "caveat":  null,
+                         "source_type":  "none",
+                         "source_url":  null,
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  false,
+                         "status":  "deferred",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  100,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  "Per-authority bespoke ingestion would be high maintenance; national GZT layer selected as the low-maintenance baseline.",
+                         "current_snapshot_id":  null,
+                         "last_checked_at":  null,
+                         "last_check_status":  null,
+                         "last_changed_at":  null,
+                         "last_success_at":  null,
+                         "last_source_fingerprint":  null,
+                         "next_check_at":  null,
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  1000,
+                                          "keyFields":  [
+
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  null,
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  null,
+                         "active_source_version":  null,
+                         "active_source_fingerprint":  null,
+                         "active_content_hash":  null,
+                         "active_accepted_count":  null,
+                         "active_rejected_count":  null,
+                         "active_repaired_count":  null,
+                         "active_duplicate_count":  null,
+                         "active_storage_bytes":  null,
+                         "active_completed_at":  null,
+                         "active_snapshot_metadata":  null
+                     },
+                     {
+                         "dataset_id":  "derelict_sites_registers",
+                         "title":  "Derelict Sites Registers",
+                         "publisher":  "31 planning authorities",
+                         "licence":  "mixed",
+                         "licence_url":  null,
+                         "licence_status":  "deferred",
+                         "attribution":  "Not staged: fragmented registers, inconsistent formats.",
+                         "homepage_url":  "https://data.gov.ie/",
+                         "priority":  "P2",
+                         "category_group":  "planning",
+                         "coverage":  "partial",
+                         "coverage_notes":  "Not ingested. Registers are maintained individually by local authorities, often as PDF or isolated GIS layers; no national dataset.",
+                         "scope_note":  null,
+                         "caveat":  null,
+                         "source_type":  "none",
+                         "source_url":  null,
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  false,
+                         "status":  "deferred",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  100,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  "High maintenance relative to value; fragmented formats and licences.",
+                         "current_snapshot_id":  null,
+                         "last_checked_at":  null,
+                         "last_check_status":  null,
+                         "last_changed_at":  null,
+                         "last_success_at":  null,
+                         "last_source_fingerprint":  null,
+                         "next_check_at":  null,
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  1000,
+                                          "keyFields":  [
+
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  null,
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  null,
+                         "active_source_version":  null,
+                         "active_source_fingerprint":  null,
+                         "active_content_hash":  null,
+                         "active_accepted_count":  null,
+                         "active_rejected_count":  null,
+                         "active_repaired_count":  null,
+                         "active_duplicate_count":  null,
+                         "active_storage_bytes":  null,
+                         "active_completed_at":  null,
+                         "active_snapshot_metadata":  null
+                     },
+                     {
+                         "dataset_id":  "opw_flood_maps",
+                         "title":  "OPW Flood Maps / National Flood Hazard and Risk Mapping",
+                         "publisher":  "Office of Public Works",
+                         "licence":  "CC BY-NC-ND 4.0",
+                         "licence_url":  "https://creativecommons.org/licenses/by-nc-nd/4.0/",
+                         "licence_status":  "blocked",
+                         "attribution":  "Not staged: OPW flood map terms prohibit commercial use.",
+                         "homepage_url":  "https://www.floodinfo.ie/",
+                         "priority":  "P0",
+                         "category_group":  "flood",
+                         "coverage":  "national",
+                         "coverage_notes":  "Not ingested. OPW Flood Maps FAQ states maps cannot be used for commercial purposes; data.gov.ie flood extents are CC BY-NC-ND 4.0.",
+                         "scope_note":  null,
+                         "caveat":  null,
+                         "source_type":  "none",
+                         "source_url":  null,
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  false,
+                         "status":  "blocked",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  100,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  "Licence does not permit commercial reuse or derivatives without a separate OPW agreement.",
+                         "current_snapshot_id":  null,
+                         "last_checked_at":  null,
+                         "last_check_status":  null,
+                         "last_changed_at":  null,
+                         "last_success_at":  null,
+                         "last_source_fingerprint":  null,
+                         "next_check_at":  null,
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  1000,
+                                          "keyFields":  [
+
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  null,
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  null,
+                         "active_source_version":  null,
+                         "active_source_fingerprint":  null,
+                         "active_content_hash":  null,
+                         "active_accepted_count":  null,
+                         "active_rejected_count":  null,
+                         "active_repaired_count":  null,
+                         "active_duplicate_count":  null,
+                         "active_storage_bytes":  null,
+                         "active_completed_at":  null,
+                         "active_snapshot_metadata":  null
+                     },
+                     {
+                         "dataset_id":  "public_development_land",
+                         "title":  "Publicly owned development land / State property register",
+                         "publisher":  "Various State bodies",
+                         "licence":  "mixed",
+                         "licence_url":  null,
+                         "licence_status":  "deferred",
+                         "attribution":  "Not staged: no single authoritative national open dataset validated.",
+                         "homepage_url":  "https://data.gov.ie/",
+                         "priority":  "P2",
+                         "category_group":  "planning",
+                         "coverage":  "partial",
+                         "coverage_notes":  "Not ingested. Candidate sources are fragmented across State bodies and do not form a consistent national land register.",
+                         "scope_note":  null,
+                         "caveat":  null,
+                         "source_type":  "none",
+                         "source_url":  null,
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  false,
+                         "status":  "deferred",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  100,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  "No authoritative national open dataset with clear licence located during discovery.",
+                         "current_snapshot_id":  null,
+                         "last_checked_at":  null,
+                         "last_check_status":  null,
+                         "last_changed_at":  null,
+                         "last_success_at":  null,
+                         "last_source_fingerprint":  null,
+                         "next_check_at":  null,
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  1000,
+                                          "keyFields":  [
+
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  null,
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  null,
+                         "active_source_version":  null,
+                         "active_source_fingerprint":  null,
+                         "active_content_hash":  null,
+                         "active_accepted_count":  null,
+                         "active_rejected_count":  null,
+                         "active_repaired_count":  null,
+                         "active_duplicate_count":  null,
+                         "active_storage_bytes":  null,
+                         "active_completed_at":  null,
+                         "active_snapshot_metadata":  null
+                     },
+                     {
+                         "dataset_id":  "rps_local_authority",
+                         "title":  "Records of Protected Structures (local authority registers)",
+                         "publisher":  "31 planning authorities",
+                         "licence":  "mixed",
+                         "licence_url":  null,
+                         "licence_status":  "deferred",
+                         "attribution":  "Not staged: fragmented per-authority registers with mixed licences.",
+                         "homepage_url":  "https://data.gov.ie/",
+                         "priority":  "P0",
+                         "category_group":  "heritage",
+                         "coverage":  "partial",
+                         "coverage_notes":  "Not ingested. RPS is maintained by each planning authority; no official national collated open dataset was validated. HeritageMaps.ie collations do not state an open reuse licence.",
+                         "scope_note":  null,
+                         "caveat":  null,
+                         "source_type":  "none",
+                         "source_url":  null,
+                         "source_crs":  2157,
+                         "geometry_kind":  "polygon",
+                         "enabled":  false,
+                         "status":  "deferred",
+                         "refresh_cadence_days":  180,
+                         "refresh_policy":  "cadence",
+                         "refresh_priority":  100,
+                         "simplify_tolerance_m":  null,
+                         "retention_snapshots":  1,
+                         "acceptance_reason":  "Fragmented authority-by-authority coverage and insufficient licence clarity for commercial republication. Revisit authority-by-authority with explicit CC BY terms.",
+                         "current_snapshot_id":  null,
+                         "last_checked_at":  null,
+                         "last_check_status":  null,
+                         "last_changed_at":  null,
+                         "last_success_at":  null,
+                         "last_source_fingerprint":  null,
+                         "next_check_at":  null,
+                         "metadata":  {
+                                          "oidField":  "OBJECTID",
+                                          "pageSize":  1000,
+                                          "keyFields":  [
+
+                                                        ],
+                                          "dateFields":  [
+
+                                                         ],
+                                          "nameFields":  [
+
+                                                         ],
+                                          "categoryField":  null,
+                                          "attributeFields":  null,
+                                          "constantCategory":  null
+                                      },
+                         "active_snapshot_id":  null,
+                         "active_source_version":  null,
+                         "active_source_fingerprint":  null,
+                         "active_content_hash":  null,
+                         "active_accepted_count":  null,
+                         "active_rejected_count":  null,
+                         "active_repaired_count":  null,
+                         "active_duplicate_count":  null,
+                         "active_storage_bytes":  null,
+                         "active_completed_at":  null,
+                         "active_snapshot_metadata":  null
+                     }
+                 ],
+    "snapshots":  [
+                      {
+                          "snapshot_id":  "18ba6579-6023-40bc-87bb-3213bcebb1b5",
+                          "dataset_id":  "epa_radon_risk",
+                          "status":  "active",
+                          "source_version":  "Radon Risk Map of Ireland @ 2023-11-03T16:10:41.084Z",
+                          "source_fingerprint":  "c45a592d91d5d4e5c289ae088f1123c7c9a90bc9450d09775cc5be431f7245c1",
+                          "content_hash":  "770207cfcbe5ea601ec1098eb9324cae",
+                          "source_feature_count":  68007,
+                          "accepted_count":  68004,
+                          "rejected_count":  3,
+                          "repaired_count":  398,
+                          "duplicate_count":  0,
+                          "storage_bytes":  "103437178",
+                          "started_at":  "2026-12-24T15:48:38.415Z",
+                          "completed_at":  "2026-12-24T16:04:28.105Z",
+                          "runtime_ms":  949690,
+                          "error":  null,
+                          "metadata":  {
+                                           "diff":  {
+                                                        "added":  68004,
+                                                        "changed":  0,
+                                                        "removed":  0
+                                                    },
+                                           "limit":  0,
+                                           "layer_id":  0,
+                                           "source_url":  "https://services-eu1.arcgis.com/dr0tIZCDTYbgdc0u/arcgis/rest/services/Radon_Risk_Map_of_Ireland2/FeatureServer",
+                                           "source_type":  "arcgis",
+                                           "source_count":  68007,
+                                           "total_source_count":  68007,
+                                           "previous_snapshot_id":  null
+                                       }
+                      },
+                      {
+                          "snapshot_id":  "65218cd8-2faf-4a22-9141-b8b02ac0d472",
+                          "dataset_id":  "niah_buildings",
+                          "status":  "active",
+                          "source_version":  "NIAHBuildings @ 2025-04-03T15:41:03.591Z",
+                          "source_fingerprint":  "d89a2f0bd0b5e6d6fbffdfd9f28f0b13cba0cb66f49e0e66a3753f3c46eabf06",
+                          "content_hash":  "236c6aa48be6d9b8807a9b93958bb438",
+                          "source_feature_count":  48327,
+                          "accepted_count":  48327,
+                          "rejected_count":  0,
+                          "repaired_count":  0,
+                          "duplicate_count":  0,
+                          "storage_bytes":  "18511343",
+                          "started_at":  "2026-12-24T19:33:06.339Z",
+                          "completed_at":  "2026-12-24T19:34:07.554Z",
+                          "runtime_ms":  61214,
+                          "error":  null,
+                          "metadata":  {
+                                           "diff":  {
+                                                        "added":  48327,
+                                                        "changed":  0,
+                                                        "removed":  0
+                                                    },
+                                           "limit":  0,
+                                           "layer_id":  0,
+                                           "source_url":  "https://services-eu1.arcgis.com/HyjXgkV6KGMSF3jt/arcgis/rest/services/NIAHBuildingsOpenData/FeatureServer",
+                                           "source_type":  "arcgis",
+                                           "source_count":  48327,
+                                           "total_source_count":  48327,
+                                           "previous_snapshot_id":  null
+                                       }
+                      },
+                      {
+                          "snapshot_id":  "3eaa24ff-3f75-4cda-9a82-85dbb28bf17d",
+                          "dataset_id":  "npws_nha",
+                          "status":  "active",
+                          "source_version":  "Natural Heritage Areas @ 2026-04-01T08:31:02.365Z",
+                          "source_fingerprint":  "d8406045b635646299c430c68166af002b22a365c01b21a52f1b74c7062a188f",
+                          "content_hash":  "6bc019e62546edfb4ae84571a7511fa7",
+                          "source_feature_count":  171,
+                          "accepted_count":  171,
+                          "rejected_count":  0,
+                          "repaired_count":  1,
+                          "duplicate_count":  0,
+                          "storage_bytes":  "2404618",
+                          "started_at":  "2026-12-24T16:12:22.132Z",
+                          "completed_at":  "2026-12-24T16:12:44.249Z",
+                          "runtime_ms":  22117,
+                          "error":  null,
+                          "metadata":  {
+                                           "diff":  {
+                                                        "added":  171,
+                                                        "changed":  0,
+                                                        "removed":  0
+                                                    },
+                                           "limit":  0,
+                                           "layer_id":  2,
+                                           "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer",
+                                           "source_type":  "arcgis",
+                                           "source_count":  171,
+                                           "total_source_count":  171,
+                                           "previous_snapshot_id":  null
+                                       }
+                      },
+                      {
+                          "snapshot_id":  "90d5660e-a95e-489d-b8be-db5ff5f09285",
+                          "dataset_id":  "npws_pnha",
+                          "status":  "active",
+                          "source_version":  "Proposed Natural Heritage Areas @ 2026-04-01T08:31:02.637Z",
+                          "source_fingerprint":  "b18b1a26201723ebd9bfdcc5244f542641e68658d107381672d5efba62327984",
+                          "content_hash":  "13d837c541a7a2df991544e18bb6deb5",
+                          "source_feature_count":  1180,
+                          "accepted_count":  1177,
+                          "rejected_count":  3,
+                          "repaired_count":  0,
+                          "duplicate_count":  0,
+                          "storage_bytes":  "24758474",
+                          "started_at":  "2026-12-24T19:51:22.035Z",
+                          "completed_at":  "2026-12-24T19:53:52.682Z",
+                          "runtime_ms":  150646,
+                          "error":  null,
+                          "metadata":  {
+                                           "diff":  {
+                                                        "added":  1177,
+                                                        "changed":  0,
+                                                        "removed":  0
+                                                    },
+                                           "limit":  0,
+                                           "layer_id":  1,
+                                           "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer",
+                                           "source_type":  "arcgis",
+                                           "source_count":  1180,
+                                           "total_source_count":  1180,
+                                           "previous_snapshot_id":  null
+                                       }
+                      },
+                      {
+                          "snapshot_id":  "847603d2-88f2-4c70-b3ed-878bb16da7e6",
+                          "dataset_id":  "npws_sac",
+                          "status":  "active",
+                          "source_version":  "Special Area of Conservation @ 2026-07-30T09:47:30.661Z",
+                          "source_fingerprint":  "f7b641a0ebd1fbe8ac5b0dd8662aa4f573c0b6ac286b04a82c36b8a089ef538b",
+                          "content_hash":  "330273872c5588da0d02e325736afea5",
+                          "source_feature_count":  433,
+                          "accepted_count":  425,
+                          "rejected_count":  8,
+                          "repaired_count":  3,
+                          "duplicate_count":  0,
+                          "storage_bytes":  "32415187",
+                          "started_at":  "2026-12-24T16:05:16.121Z",
+                          "completed_at":  "2026-12-24T16:10:17.980Z",
+                          "runtime_ms":  301859,
+                          "error":  null,
+                          "metadata":  {
+                                           "diff":  {
+                                                        "added":  425,
+                                                        "changed":  0,
+                                                        "removed":  0
+                                                    },
+                                           "limit":  0,
+                                           "layer_id":  3,
+                                           "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer",
+                                           "source_type":  "arcgis",
+                                           "source_count":  433,
+                                           "total_source_count":  433,
+                                           "previous_snapshot_id":  null
+                                       }
+                      },
+                      {
+                          "snapshot_id":  "24f45992-893c-475b-a5ba-7c8b61577146",
+                          "dataset_id":  "npws_spa",
+                          "status":  "active",
+                          "source_version":  "Special Protection Areas @ 2026-04-01T08:31:02.502Z",
+                          "source_fingerprint":  "48640c7e22da5c14c97e710946f1e35939239ca92cf80267e6aa5a55b3ea62bc",
+                          "content_hash":  "ff508ff5bb6f347873587b487a19a876",
+                          "source_feature_count":  202,
+                          "accepted_count":  202,
+                          "rejected_count":  0,
+                          "repaired_count":  1,
+                          "duplicate_count":  0,
+                          "storage_bytes":  "19208332",
+                          "started_at":  "2026-12-24T16:10:18.737Z",
+                          "completed_at":  "2026-12-24T16:12:21.409Z",
+                          "runtime_ms":  122671,
+                          "error":  null,
+                          "metadata":  {
+                                           "diff":  {
+                                                        "added":  202,
+                                                        "changed":  0,
+                                                        "removed":  0
+                                                    },
+                                           "limit":  0,
+                                           "layer_id":  0,
+                                           "source_url":  "https://services-eu1.arcgis.com/Jhij7i46ouO8Cc0N/arcgis/rest/services/NPWSDesignatedAreas/FeatureServer",
+                                           "source_type":  "arcgis",
+                                           "source_count":  202,
+                                           "total_source_count":  202,
+                                           "previous_snapshot_id":  null
+                                       }
+                      },
+                      {
+                          "snapshot_id":  "6322e19e-ad64-4c1e-bcdb-73c57b3c64ed",
+                          "dataset_id":  "smr_sites",
+                          "status":  "active",
+                          "source_version":  "SMROpenData @ 2026-06-04T14:54:42.333Z",
+                          "source_fingerprint":  "55d817f8f86187bfee56d15de02a55bcaa6f2d3cb74d1ec7c5317aaef3356865",
+                          "content_hash":  "1a11634d192cc03cf5b6258161ebc596",
+                          "source_feature_count":  151308,
+                          "accepted_count":  140429,
+                          "rejected_count":  10879,
+                          "repaired_count":  0,
+                          "duplicate_count":  0,
+                          "storage_bytes":  "47543403",
+                          "started_at":  "2026-12-24T19:34:08.243Z",
+                          "completed_at":  "2026-12-24T19:36:50.823Z",
+                          "runtime_ms":  162579,
+                          "error":  null,
+                          "metadata":  {
+                                           "diff":  {
+                                                        "added":  140429,
+                                                        "changed":  0,
+                                                        "removed":  0
+                                                    },
+                                           "limit":  0,
+                                           "layer_id":  0,
+                                           "source_url":  "https://services-eu1.arcgis.com/HyjXgkV6KGMSF3jt/arcgis/rest/services/SMROpenData/FeatureServer",
+                                           "source_type":  "arcgis",
+                                           "source_count":  151308,
+                                           "total_source_count":  151308,
+                                           "previous_snapshot_id":  null
+                                       }
+                      }
+                  ],
+    "runs":  [
+                 {
+                     "run_id":  "10",
+                     "dataset_id":  "npws_pnha",
+                     "run_type":  "ingest",
+                     "status":  "success",
+                     "snapshot_id":  "90d5660e-a95e-489d-b8be-db5ff5f09285",
+                     "started_at":  "2026-12-24T19:51:21.674Z",
+                     "completed_at":  "2026-12-24T19:53:53.059Z",
+                     "runtime_ms":  151462,
+                     "summary":  {
+                                     "diff":  {
+                                                  "added":  1177,
+                                                  "changed":  0,
+                                                  "removed":  0
+                                              },
+                                     "reason":  "published",
+                                     "status":  "published",
+                                     "published":  true,
+                                     "dataset_id":  "npws_pnha",
+                                     "runtime_ms":  151462,
+                                     "snapshot_id":  "90d5660e-a95e-489d-b8be-db5ff5f09285",
+                                     "content_hash":  "13d837c541a7a2df991544e18bb6deb5",
+                                     "source_count":  1180,
+                                     "pages_fetched":  118,
+                                     "storage_bytes":  24758474,
+                                     "source_version":  "Proposed Natural Heritage Areas @ 2026-04-01T08:31:02.637Z",
+                                     "features_accepted":  1177,
+                                     "features_rejected":  3,
+                                     "features_repaired":  0,
+                                     "duplicate_features":  0,
+                                     "features_downloaded":  1180
+                                 },
+                     "error":  null
+                 },
+                 {
+                     "run_id":  "9",
+                     "dataset_id":  "npws_pnha",
+                     "run_type":  "ingest",
+                     "status":  "failed",
+                     "snapshot_id":  "bb23f165-c573-44dc-9507-1f1dbd2dec80",
+                     "started_at":  "2026-12-24T19:38:03.816Z",
+                     "completed_at":  "2026-12-24T19:41:11.665Z",
+                     "runtime_ms":  187905,
+                     "summary":  {
+                                     "error":  "could not extend file because project size limit (1024 MB) has been exceeded"
+                                 },
+                     "error":  "could not extend file because project size limit (1024 MB) has been exceeded"
+                 },
+                 {
+                     "run_id":  "8",
+                     "dataset_id":  "smr_sites",
+                     "run_type":  "ingest",
+                     "status":  "success",
+                     "snapshot_id":  "6322e19e-ad64-4c1e-bcdb-73c57b3c64ed",
+                     "started_at":  "2026-12-24T19:34:07.750Z",
+                     "completed_at":  "2026-12-24T19:36:50.975Z",
+                     "runtime_ms":  163255,
+                     "summary":  {
+                                     "diff":  {
+                                                  "added":  140429,
+                                                  "changed":  0,
+                                                  "removed":  0
+                                              },
+                                     "reason":  "published",
+                                     "status":  "published",
+                                     "published":  true,
+                                     "dataset_id":  "smr_sites",
+                                     "runtime_ms":  163255,
+                                     "snapshot_id":  "6322e19e-ad64-4c1e-bcdb-73c57b3c64ed",
+                                     "content_hash":  "1a11634d192cc03cf5b6258161ebc596",
+                                     "source_count":  151308,
+                                     "pages_fetched":  152,
+                                     "storage_bytes":  47543403,
+                                     "source_version":  "SMROpenData @ 2026-06-04T14:54:42.333Z",
+                                     "features_accepted":  140429,
+                                     "features_rejected":  10879,
+                                     "features_repaired":  0,
+                                     "duplicate_features":  0,
+                                     "features_downloaded":  151308
+                                 },
+                     "error":  null
+                 },
+                 {
+                     "run_id":  "7",
+                     "dataset_id":  "niah_buildings",
+                     "run_type":  "ingest",
+                     "status":  "success",
+                     "snapshot_id":  "65218cd8-2faf-4a22-9141-b8b02ac0d472",
+                     "started_at":  "2026-12-24T19:33:05.900Z",
+                     "completed_at":  "2026-12-24T19:34:07.705Z",
+                     "runtime_ms":  61834,
+                     "summary":  {
+                                     "diff":  {
+                                                  "added":  48327,
+                                                  "changed":  0,
+                                                  "removed":  0
+                                              },
+                                     "reason":  "published",
+                                     "status":  "published",
+                                     "published":  true,
+                                     "dataset_id":  "niah_buildings",
+                                     "runtime_ms":  61834,
+                                     "snapshot_id":  "65218cd8-2faf-4a22-9141-b8b02ac0d472",
+                                     "content_hash":  "236c6aa48be6d9b8807a9b93958bb438",
+                                     "source_count":  48327,
+                                     "pages_fetched":  49,
+                                     "storage_bytes":  18511343,
+                                     "source_version":  "NIAHBuildings @ 2025-04-03T15:41:03.591Z",
+                                     "features_accepted":  48327,
+                                     "features_rejected":  0,
+                                     "features_repaired":  0,
+                                     "duplicate_features":  0,
+                                     "features_downloaded":  48327
+                                 },
+                     "error":  null
+                 },
+                 {
+                     "run_id":  "6",
+                     "dataset_id":  "npws_pnha",
+                     "run_type":  "ingest",
+                     "status":  "failed",
+                     "snapshot_id":  "a65491be-5f6c-41a6-acac-425431aaf51d",
+                     "started_at":  "2026-12-24T19:30:53.433Z",
+                     "completed_at":  "2026-12-24T19:33:05.855Z",
+                     "runtime_ms":  132453,
+                     "summary":  {
+                                     "error":  "snapshot_validation_failed:source_count_changed"
+                                 },
+                     "error":  "snapshot_validation_failed:source_count_changed"
+                 },
+                 {
+                     "run_id":  "5",
+                     "dataset_id":  "npws_pnha",
+                     "run_type":  "ingest",
+                     "status":  "running",
+                     "snapshot_id":  null,
+                     "started_at":  "2026-12-24T16:12:44.471Z",
+                     "completed_at":  null,
+                     "runtime_ms":  null,
+                     "summary":  {
+                                     "mode":  "apply",
+                                     "limit":  0
+                                 },
+                     "error":  null
+                 },
+                 {
+                     "run_id":  "4",
+                     "dataset_id":  "npws_nha",
+                     "run_type":  "ingest",
+                     "status":  "success",
+                     "snapshot_id":  "3eaa24ff-3f75-4cda-9a82-85dbb28bf17d",
+                     "started_at":  "2026-12-24T16:12:21.632Z",
+                     "completed_at":  "2026-12-24T16:12:44.419Z",
+                     "runtime_ms":  22821,
+                     "summary":  {
+                                     "diff":  {
+                                                  "added":  171,
+                                                  "changed":  0,
+                                                  "removed":  0
+                                              },
+                                     "reason":  "published",
+                                     "status":  "published",
+                                     "published":  true,
+                                     "dataset_id":  "npws_nha",
+                                     "runtime_ms":  22821,
+                                     "snapshot_id":  "3eaa24ff-3f75-4cda-9a82-85dbb28bf17d",
+                                     "content_hash":  "6bc019e62546edfb4ae84571a7511fa7",
+                                     "source_count":  171,
+                                     "pages_fetched":  18,
+                                     "storage_bytes":  2404618,
+                                     "source_version":  "Natural Heritage Areas @ 2026-04-01T08:31:02.365Z",
+                                     "features_accepted":  171,
+                                     "features_rejected":  0,
+                                     "features_repaired":  1,
+                                     "duplicate_features":  0,
+                                     "features_downloaded":  171
+                                 },
+                     "error":  null
+                 },
+                 {
+                     "run_id":  "3",
+                     "dataset_id":  "npws_spa",
+                     "run_type":  "ingest",
+                     "status":  "success",
+                     "snapshot_id":  "24f45992-893c-475b-a5ba-7c8b61577146",
+                     "started_at":  "2026-12-24T16:10:18.205Z",
+                     "completed_at":  "2026-12-24T16:12:21.579Z",
+                     "runtime_ms":  123409,
+                     "summary":  {
+                                     "diff":  {
+                                                  "added":  202,
+                                                  "changed":  0,
+                                                  "removed":  0
+                                              },
+                                     "reason":  "published",
+                                     "status":  "published",
+                                     "published":  true,
+                                     "dataset_id":  "npws_spa",
+                                     "runtime_ms":  123409,
+                                     "snapshot_id":  "24f45992-893c-475b-a5ba-7c8b61577146",
+                                     "content_hash":  "ff508ff5bb6f347873587b487a19a876",
+                                     "source_count":  202,
+                                     "pages_fetched":  21,
+                                     "storage_bytes":  19208332,
+                                     "source_version":  "Special Protection Areas @ 2026-04-01T08:31:02.502Z",
+                                     "features_accepted":  202,
+                                     "features_rejected":  0,
+                                     "features_repaired":  1,
+                                     "duplicate_features":  0,
+                                     "features_downloaded":  202
+                                 },
+                     "error":  null
+                 },
+                 {
+                     "run_id":  "2",
+                     "dataset_id":  "npws_sac",
+                     "run_type":  "ingest",
+                     "status":  "success",
+                     "snapshot_id":  "847603d2-88f2-4c70-b3ed-878bb16da7e6",
+                     "started_at":  "2026-12-24T16:05:14.904Z",
+                     "completed_at":  "2026-12-24T16:10:18.151Z",
+                     "runtime_ms":  303282,
+                     "summary":  {
+                                     "diff":  {
+                                                  "added":  425,
+                                                  "changed":  0,
+                                                  "removed":  0
+                                              },
+                                     "reason":  "published",
+                                     "status":  "published",
+                                     "published":  true,
+                                     "dataset_id":  "npws_sac",
+                                     "runtime_ms":  303282,
+                                     "snapshot_id":  "847603d2-88f2-4c70-b3ed-878bb16da7e6",
+                                     "content_hash":  "330273872c5588da0d02e325736afea5",
+                                     "source_count":  433,
+                                     "pages_fetched":  87,
+                                     "storage_bytes":  32415187,
+                                     "source_version":  "Special Area of Conservation @ 2026-07-30T09:47:30.661Z",
+                                     "features_accepted":  425,
+                                     "features_rejected":  8,
+                                     "features_repaired":  3,
+                                     "duplicate_features":  0,
+                                     "features_downloaded":  433
+                                 },
+                     "error":  null
+                 },
+                 {
+                     "run_id":  "1",
+                     "dataset_id":  "epa_radon_risk",
+                     "run_type":  "ingest",
+                     "status":  "success",
+                     "snapshot_id":  "18ba6579-6023-40bc-87bb-3213bcebb1b5",
+                     "started_at":  "2026-12-24T15:48:37.363Z",
+                     "completed_at":  "2026-12-24T16:04:28.599Z",
+                     "runtime_ms":  951335,
+                     "summary":  {
+                                     "diff":  {
+                                                  "added":  68004,
+                                                  "changed":  0,
+                                                  "removed":  0
+                                              },
+                                     "reason":  "published",
+                                     "status":  "published",
+                                     "published":  true,
+                                     "dataset_id":  "epa_radon_risk",
+                                     "runtime_ms":  951335,
+                                     "snapshot_id":  "18ba6579-6023-40bc-87bb-3213bcebb1b5",
+                                     "content_hash":  "770207cfcbe5ea601ec1098eb9324cae",
+                                     "source_count":  68007,
+                                     "pages_fetched":  137,
+                                     "storage_bytes":  103437178,
+                                     "source_version":  "Radon Risk Map of Ireland @ 2023-11-03T16:10:41.084Z",
+                                     "features_accepted":  68004,
+                                     "features_rejected":  3,
+                                     "features_repaired":  398,
+                                     "duplicate_features":  0,
+                                     "features_downloaded":  68007
+                                 },
+                     "error":  null
+                 }
+             ],
+    "quarantine":  [
+                       {
+                           "dataset_id":  "epa_radon_risk",
+                           "reason":  "invalid_or_non_polygon_geometry",
+                           "quarantined":  3,
+                           "latest_at":  "2026-12-24T16:01:47.392Z"
+                       },
+                       {
+                           "dataset_id":  "npws_pnha",
+                           "reason":  "geometry_exceeds_worker_validation_limit",
+                           "quarantined":  3,
+                           "latest_at":  "2026-12-24T19:53:33.059Z"
+                       },
+                       {
+                           "dataset_id":  "npws_sac",
+                           "reason":  "geometry_processing_exception",
+                           "quarantined":  8,
+                           "latest_at":  "2026-12-24T16:09:46.208Z"
+                       },
+                       {
+                           "dataset_id":  "smr_sites",
+                           "reason":  "projected_coordinate_out_of_range",
+                           "quarantined":  10879,
+                           "latest_at":  "2026-12-24T19:36:50.532Z"
+                       }
+                   ],
+    "enrichment_results_rows":  0,
+    "worker_job_checkpoints":  [
+                                   {
+                                       "job_key":  "geo:ingest:epa_radon_risk",
+                                       "cursor":  {
+                                                      "redacted":  "planning-application-cursor-redacted-from-public-evidence"
+                                                  },
+                                       "last_started_at":  "2026-12-24T15:48:38.465Z",
+                                       "last_completed_at":  "2026-12-24T16:04:28.550Z",
+                                       "last_status":  "completed",
+                                       "last_error":  null,
+                                       "updated_at":  "2026-12-24T16:04:28.550Z",
+                                       "cursor_redacted":  true
+                                   },
+                                   {
+                                       "job_key":  "geo:ingest:niah_buildings",
+                                       "cursor":  {
+                                                      "redacted":  "planning-application-cursor-redacted-from-public-evidence"
+                                                  },
+                                       "last_started_at":  "2026-12-24T19:33:06.356Z",
+                                       "last_completed_at":  "2026-12-24T19:34:07.689Z",
+                                       "last_status":  "completed",
+                                       "last_error":  null,
+                                       "updated_at":  "2026-12-24T19:34:07.689Z",
+                                       "cursor_redacted":  true
+                                   },
+                                   {
+                                       "job_key":  "geo:ingest:npws_nha",
+                                       "cursor":  {
+                                                      "redacted":  "planning-application-cursor-redacted-from-public-evidence"
+                                                  },
+                                       "last_started_at":  "2026-12-24T16:12:22.150Z",
+                                       "last_completed_at":  "2026-12-24T16:12:44.401Z",
+                                       "last_status":  "completed",
+                                       "last_error":  null,
+                                       "updated_at":  "2026-12-24T16:12:44.401Z",
+                                       "cursor_redacted":  true
+                                   },
+                                   {
+                                       "job_key":  "geo:ingest:npws_pnha",
+                                       "cursor":  {
+                                                      "redacted":  "planning-application-cursor-redacted-from-public-evidence"
+                                                  },
+                                       "last_started_at":  "2026-12-24T16:12:44.930Z",
+                                       "last_completed_at":  "2026-12-24T19:53:53.021Z",
+                                       "last_status":  "completed",
+                                       "last_error":  null,
+                                       "updated_at":  "2026-12-24T19:53:53.021Z",
+                                       "cursor_redacted":  true
+                                   },
+                                   {
+                                       "job_key":  "geo:ingest:npws_sac",
+                                       "cursor":  {
+                                                      "redacted":  "planning-application-cursor-redacted-from-public-evidence"
+                                                  },
+                                       "last_started_at":  "2026-12-24T16:05:16.139Z",
+                                       "last_completed_at":  "2026-12-24T16:10:18.133Z",
+                                       "last_status":  "completed",
+                                       "last_error":  null,
+                                       "updated_at":  "2026-12-24T16:10:18.133Z",
+                                       "cursor_redacted":  true
+                                   },
+                                   {
+                                       "job_key":  "geo:ingest:npws_spa",
+                                       "cursor":  {
+                                                      "redacted":  "planning-application-cursor-redacted-from-public-evidence"
+                                                  },
+                                       "last_started_at":  "2026-12-24T16:10:18.755Z",
+                                       "last_completed_at":  "2026-12-24T16:12:21.562Z",
+                                       "last_status":  "completed",
+                                       "last_error":  null,
+                                       "updated_at":  "2026-12-24T16:12:21.562Z",
+                                       "cursor_redacted":  true
+                                   },
+                                   {
+                                       "job_key":  "geo:ingest:smr_sites",
+                                       "cursor":  {
+                                                      "redacted":  "planning-application-cursor-redacted-from-public-evidence"
+                                                  },
+                                       "last_started_at":  "2026-12-24T19:34:08.260Z",
+                                       "last_completed_at":  "2026-12-24T19:36:50.959Z",
+                                       "last_status":  "completed",
+                                       "last_error":  null,
+                                       "updated_at":  "2026-12-24T19:36:50.959Z",
+                                       "cursor_redacted":  true
+                                   },
+                                   {
+                                       "job_key":  "geo:precompute:backfill",
+                                       "cursor":  {
+                                                      "redacted":  "planning-application-cursor-redacted-from-public-evidence"
+                                                  },
+                                       "last_started_at":  "2026-12-24T19:58:56.613Z",
+                                       "last_completed_at":  null,
+                                       "last_status":  "in_progress",
+                                       "last_error":  null,
+                                       "updated_at":  "2026-12-24T20:05:59.761Z",
+                                       "cursor_redacted":  true
+                                   }
+                               ],
+    "work_items_geo_rows":  [
+
+                            ]
+}

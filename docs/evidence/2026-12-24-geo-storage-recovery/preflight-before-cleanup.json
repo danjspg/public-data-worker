@@ -1,0 +1,692 @@
+﻿{
+  "command": "preflight",
+  "generated_at": "2026-12-24T20:11:54.151Z",
+  "database": {
+    "database_name": "worker",
+    "server_version": "17.12 (48557119)",
+    "database_size": "1044 MB",
+    "database_bytes": "1095221248"
+  },
+  "schemas": [
+    {
+      "schema_name": "public",
+      "total_size": "640 MB",
+      "total_bytes": "670720000",
+      "table_count": 23
+    },
+    {
+      "schema_name": "geo",
+      "total_size": "395 MB",
+      "total_bytes": "414564352",
+      "table_count": 6
+    },
+    {
+      "schema_name": "pg_temp_12",
+      "total_size": "112 kB",
+      "total_bytes": "114688",
+      "table_count": 1
+    }
+  ],
+  "extensions": [
+    {
+      "extname": "plpgsql",
+      "extversion": "1.0",
+      "schema_name": "pg_catalog"
+    },
+    {
+      "extname": "postgis",
+      "extversion": "3.5.7",
+      "schema_name": "public"
+    }
+  ],
+  "dependencies": {
+    "geo_schema_exists": true,
+    "geo_schema_objects": [
+      {
+        "relkind": "S",
+        "count": 2
+      },
+      {
+        "relkind": "i",
+        "count": 10
+      },
+      {
+        "relkind": "r",
+        "count": 6
+      },
+      {
+        "relkind": "v",
+        "count": 1
+      }
+    ],
+    "geo_external_dependents": [],
+    "postgis_present": true,
+    "postgis_version": "3.5.7",
+    "postgis_external_dependents": [
+      {
+        "object_class": "pg_class",
+        "object_description": "relation pg_temp_12.geo_target_batch"
+      },
+      {
+        "object_class": "pg_class",
+        "object_description": "relation public.geometry_dump"
+      },
+      {
+        "object_class": "pg_class",
+        "object_description": "relation public.valid_detail"
+      }
+    ],
+    "geo_worker_job_rows": 8,
+    "geo_worker_job_keys": [
+      "geo:ingest:epa_radon_risk",
+      "geo:ingest:niah_buildings",
+      "geo:ingest:npws_nha",
+      "geo:ingest:npws_pnha",
+      "geo:ingest:npws_sac",
+      "geo:ingest:npws_spa",
+      "geo:ingest:smr_sites",
+      "geo:precompute:backfill"
+    ]
+  },
+  "decision": {
+    "allowed": true,
+    "reason": null,
+    "drop_geo": true,
+    "drop_postgis": false,
+    "postgis_retained_reason": "postgis_external_dependents_present"
+  },
+  "protected": {
+    "summary": {
+      "relation_count": 25,
+      "table_count": 23,
+      "total_bytes": 663535616,
+      "digest": "5a639c60d4e9c8c570366e4ea1d87ab5c4ff0c3c7c55d9e0c22096afaa01f801"
+    },
+    "relations": [
+      {
+        "schema_name": "pg_temp_12",
+        "relation_name": "geo_target_batch",
+        "relkind": "r",
+        "total_bytes": "114688",
+        "estimated_rows": "2500"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "change_events",
+        "relkind": "r",
+        "total_bytes": "10846208",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "change_events_id_seq",
+        "relkind": "S",
+        "total_bytes": "8192",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "commercial_application_entities",
+        "relkind": "r",
+        "total_bytes": "2039808",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "commercial_entities",
+        "relkind": "r",
+        "total_bytes": "753664",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "commercial_entity_aliases",
+        "relkind": "r",
+        "total_bytes": "671744",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "commercial_entity_relationship_candidates",
+        "relkind": "r",
+        "total_bytes": "81920",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "commercial_entity_relationships",
+        "relkind": "r",
+        "total_bytes": "90112",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "operator_agent_affinity",
+        "relkind": "r",
+        "total_bytes": "122880",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "operator_agent_affinity_v2",
+        "relkind": "r",
+        "total_bytes": "204800",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "operator_company_affinity_v2",
+        "relkind": "r",
+        "total_bytes": "98304",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "operator_fingerprint_evidence",
+        "relkind": "r",
+        "total_bytes": "425984",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "operator_intelligence_fingerprints",
+        "relkind": "r",
+        "total_bytes": "933888",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "operator_multisignal_evaluation_v2",
+        "relkind": "r",
+        "total_bytes": "524288",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "operator_physical_profile_v2",
+        "relkind": "r",
+        "total_bytes": "73728",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "planning_professional_canonical_evidence",
+        "relkind": "r",
+        "total_bytes": "106201088",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "planning_professional_evidence",
+        "relkind": "r",
+        "total_bytes": "61079552",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "ppr_applied_hashes",
+        "relkind": "r",
+        "total_bytes": "14835712",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "ppr_publication_outbox",
+        "relkind": "r",
+        "total_bytes": "368640",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "ppr_sale_deltas",
+        "relkind": "r",
+        "total_bytes": "1114112",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "source_state",
+        "relkind": "r",
+        "total_bytes": "27066368",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "source_sync_state",
+        "relkind": "r",
+        "total_bytes": "31424512",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "work_items",
+        "relkind": "r",
+        "total_bytes": "404373504",
+        "estimated_rows": "118702"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "work_items_id_seq",
+        "relkind": "S",
+        "total_bytes": "8192",
+        "estimated_rows": "0"
+      },
+      {
+        "schema_name": "public",
+        "relation_name": "worker_jobs",
+        "relkind": "r",
+        "total_bytes": "73728",
+        "estimated_rows": "61"
+      }
+    ]
+  },
+  "top_relations": [
+    {
+      "schema_name": "geo",
+      "relation_name": "features",
+      "relkind": "r",
+      "table_size": "230 MB",
+      "index_size": "43 MB",
+      "total_size": "392 MB",
+      "total_bytes": "411451392",
+      "estimated_rows": "258735",
+      "estimated_dead_rows": "0",
+      "last_vacuum": "2026-12-24T20:08:15.780Z",
+      "last_autovacuum": "2026-12-24T19:50:53.796Z"
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "work_items",
+      "relkind": "r",
+      "table_size": "244 MB",
+      "index_size": "96 MB",
+      "total_size": "386 MB",
+      "total_bytes": "404373504",
+      "estimated_rows": "118702",
+      "estimated_dead_rows": "1416",
+      "last_vacuum": null,
+      "last_autovacuum": "2026-12-24T18:20:56.078Z"
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "planning_professional_canonical_evidence",
+      "relkind": "r",
+      "table_size": "66 MB",
+      "index_size": "35 MB",
+      "total_size": "101 MB",
+      "total_bytes": "106201088",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "planning_professional_evidence",
+      "relkind": "r",
+      "table_size": "39 MB",
+      "index_size": "19 MB",
+      "total_size": "58 MB",
+      "total_bytes": "61079552",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "source_sync_state",
+      "relkind": "r",
+      "table_size": "20 MB",
+      "index_size": "10 MB",
+      "total_size": "30 MB",
+      "total_bytes": "31424512",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "source_state",
+      "relkind": "r",
+      "table_size": "19 MB",
+      "index_size": "7088 kB",
+      "total_size": "26 MB",
+      "total_bytes": "27066368",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "319",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "ppr_applied_hashes",
+      "relkind": "r",
+      "table_size": "7120 kB",
+      "index_size": "7328 kB",
+      "total_size": "14 MB",
+      "total_bytes": "14835712",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "change_events",
+      "relkind": "r",
+      "table_size": "9520 kB",
+      "index_size": "1032 kB",
+      "total_size": "10 MB",
+      "total_bytes": "10846208",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "spatial_ref_sys",
+      "relkind": "r",
+      "table_size": "6896 kB",
+      "index_size": "208 kB",
+      "total_size": "7144 kB",
+      "total_bytes": "7315456",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "geo",
+      "relation_name": "quarantine",
+      "relkind": "r",
+      "table_size": "2368 kB",
+      "index_size": "360 kB",
+      "total_size": "2768 kB",
+      "total_bytes": "2834432",
+      "estimated_rows": "10893",
+      "estimated_dead_rows": "71",
+      "last_vacuum": null,
+      "last_autovacuum": "2026-12-24T19:36:51.643Z"
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "commercial_application_entities",
+      "relkind": "r",
+      "table_size": "1104 kB",
+      "index_size": "848 kB",
+      "total_size": "1992 kB",
+      "total_bytes": "2039808",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "ppr_sale_deltas",
+      "relkind": "r",
+      "table_size": "0 bytes",
+      "index_size": "1064 kB",
+      "total_size": "1088 kB",
+      "total_bytes": "1114112",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "operator_intelligence_fingerprints",
+      "relkind": "r",
+      "table_size": "808 kB",
+      "index_size": "72 kB",
+      "total_size": "912 kB",
+      "total_bytes": "933888",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "commercial_entities",
+      "relkind": "r",
+      "table_size": "440 kB",
+      "index_size": "256 kB",
+      "total_size": "736 kB",
+      "total_bytes": "753664",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "commercial_entity_aliases",
+      "relkind": "r",
+      "table_size": "344 kB",
+      "index_size": "272 kB",
+      "total_size": "656 kB",
+      "total_bytes": "671744",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "operator_multisignal_evaluation_v2",
+      "relkind": "r",
+      "table_size": "336 kB",
+      "index_size": "136 kB",
+      "total_size": "512 kB",
+      "total_bytes": "524288",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "operator_fingerprint_evidence",
+      "relkind": "r",
+      "table_size": "304 kB",
+      "index_size": "72 kB",
+      "total_size": "416 kB",
+      "total_bytes": "425984",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "ppr_publication_outbox",
+      "relkind": "r",
+      "table_size": "0 bytes",
+      "index_size": "336 kB",
+      "total_size": "360 kB",
+      "total_bytes": "368640",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "operator_agent_affinity_v2",
+      "relkind": "r",
+      "table_size": "80 kB",
+      "index_size": "88 kB",
+      "total_size": "200 kB",
+      "total_bytes": "204800",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "geo",
+      "relation_name": "datasets",
+      "relkind": "r",
+      "table_size": "80 kB",
+      "index_size": "16 kB",
+      "total_size": "128 kB",
+      "total_bytes": "131072",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "7",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "operator_agent_affinity",
+      "relkind": "r",
+      "table_size": "48 kB",
+      "index_size": "40 kB",
+      "total_size": "120 kB",
+      "total_bytes": "122880",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "pg_temp_12",
+      "relation_name": "geo_target_batch",
+      "relkind": "r",
+      "table_size": "48 kB",
+      "index_size": "32 kB",
+      "total_size": "112 kB",
+      "total_bytes": "114688",
+      "estimated_rows": "2500",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "operator_company_affinity_v2",
+      "relkind": "r",
+      "table_size": "24 kB",
+      "index_size": "40 kB",
+      "total_size": "96 kB",
+      "total_bytes": "98304",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "commercial_entity_relationships",
+      "relkind": "r",
+      "table_size": "24 kB",
+      "index_size": "32 kB",
+      "total_size": "88 kB",
+      "total_bytes": "90112",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "geo",
+      "relation_name": "snapshots",
+      "relkind": "r",
+      "table_size": "8192 bytes",
+      "index_size": "32 kB",
+      "total_size": "80 kB",
+      "total_bytes": "81920",
+      "estimated_rows": "7",
+      "estimated_dead_rows": "0",
+      "last_vacuum": "2026-12-24T20:08:16.436Z",
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "commercial_entity_relationship_candidates",
+      "relkind": "r",
+      "table_size": "24 kB",
+      "index_size": "16 kB",
+      "total_size": "80 kB",
+      "total_bytes": "81920",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "operator_physical_profile_v2",
+      "relkind": "r",
+      "table_size": "24 kB",
+      "index_size": "16 kB",
+      "total_size": "72 kB",
+      "total_bytes": "73728",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "public",
+      "relation_name": "worker_jobs",
+      "relkind": "r",
+      "table_size": "24 kB",
+      "index_size": "16 kB",
+      "total_size": "72 kB",
+      "total_bytes": "73728",
+      "estimated_rows": "61",
+      "estimated_dead_rows": "16",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "geo",
+      "relation_name": "runs",
+      "relkind": "r",
+      "table_size": "8192 bytes",
+      "index_size": "32 kB",
+      "total_size": "48 kB",
+      "total_bytes": "49152",
+      "estimated_rows": "5",
+      "estimated_dead_rows": "5",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    },
+    {
+      "schema_name": "geo",
+      "relation_name": "enrichment_results",
+      "relkind": "r",
+      "table_size": "0 bytes",
+      "index_size": "8192 bytes",
+      "total_size": "16 kB",
+      "total_bytes": "16384",
+      "estimated_rows": "0",
+      "estimated_dead_rows": "0",
+      "last_vacuum": null,
+      "last_autovacuum": null
+    }
+  ],
+  "geo_manifest_summary": {
+    "initialised": true,
+    "dataset_count": 17,
+    "snapshot_count": 7,
+    "run_count": 10,
+    "enrichment_results_rows": 0,
+    "worker_job_checkpoints": [
+      "geo:ingest:epa_radon_risk",
+      "geo:ingest:niah_buildings",
+      "geo:ingest:npws_nha",
+      "geo:ingest:npws_pnha",
+      "geo:ingest:npws_sac",
+      "geo:ingest:npws_spa",
+      "geo:ingest:smr_sites",
+      "geo:precompute:backfill"
+    ]
+  }
+}

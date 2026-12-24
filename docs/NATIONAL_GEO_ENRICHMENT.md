@@ -1,13 +1,24 @@
 # National geographic enrichment
 
-Status: **staging only; not activated in production** (24 December 2026).
+Status: **stop/recovered — Neon staging removed; disabled pending revised ephemeral architecture** (24 December 2026).
+
+The experimental `geo` schema was removed from the worker Neon database during
+P0 capacity recovery (database 1,044 MB -> 649 MB; ~395 MiB reclaimed; run
+`51659250256`). The refresh, ingest and precompute workflows are disabled and
+guarded; heavy geographic processing must move to ephemeral PostGIS on public
+GitHub Actions runners before reactivation. See
+`docs/GEO_STORAGE_RECOVERY_2026-12-24.md` and
+`docs/evidence/2026-12-24-geo-storage-recovery/` for the provenance manifest,
+preflight, reclaim evidence and retention recommendations.
 
 This document describes the public-data-worker national geographic staging
 framework, the authoritative source inventory, how enrichment works, how
 refreshes are scheduled, and the safe rollout path into OpenList. The heavy
-geographic datasets live only in the isolated `geo` schema of the worker
-database. No production Supabase table, Cloudflare Worker, or OpenList
-production deployment is modified by the ingestion pipeline.
+geographic datasets were staged only in the isolated `geo` schema of the worker
+database (now removed); the source inventory remains in `src/geo/config.mjs`
+for reproducible ephemeral rebuilds. No production Supabase table, Cloudflare
+Worker, or OpenList production deployment is modified by the ingestion
+pipeline.
 
 ## 1. Design principles
 
