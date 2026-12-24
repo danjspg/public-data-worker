@@ -1,0 +1,54 @@
+﻿name: TEMP OpenList Cloudflare release runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Exact current OpenList main SHA"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openlist-cloudflare-production-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out exact OpenList main commit
+        uses: actions/checkout@v7
+        with:
+          repository: danjspg/openlist
+          ref: ${{ inputs.sha }}
+          token: ${{ secrets.OPENLIST_TEMP_READ_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Verify exact current OpenList main
+        env:
+          EXPECTED_SHA: ${{ inputs.sha }}
+          OPENLIST_READ_TOKEN: ${{ secrets.OPENLIST_TEMP_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "A full 40-character commit SHA is required." >&2
+            exit 1
+          fi
+          actual="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$actual" != "$EXPECTED_SHA" ]; then
+            echo "Requested SHA does not match current OpenList main." >&2
+            exit 1
+          fi
+      - name: Build, stage and promote exact OpenList main through Cloudflare-native pipeline
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EXPECTED_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          node scripts/cloudflare-production-release.mjs --sha "$EXPECTED_SHA" --dispatch --no-public-smoke
