@@ -382,6 +382,28 @@ export async function runPrecompute({
     return { mode: 'count', total_with_coordinates: count };
   }
 
+  if (mode === 'verify') {
+    const { count, error } = await supabase
+      .from('planning_application_geo_enrichment')
+      .select('planning_application_id', { count: 'exact', head: true });
+    if (error) throw new Error(`verify_count_failed: ${String(error.message || '').slice(0, 240)}`);
+    const { data, error: readError } = await supabase
+      .from('planning_application_geo_enrichment')
+      .select('enrichment')
+      .order('updated_at', { ascending: false })
+      .limit(5);
+    if (readError) throw new Error(`verify_read_failed: ${String(readError.message || '').slice(0, 240)}`);
+    const relationCounts = {};
+    for (const row of data || []) {
+      for (const result of row.enrichment?.results || []) {
+        relationCounts[result.relation] = (relationCounts[result.relation] || 0) + 1;
+      }
+    }
+    const summary = { mode: 'verify', published_table_rows: count, sample_rows: (data || []).length, sample_relation_counts: relationCounts };
+    log(JSON.stringify(summary));
+    return summary;
+  }
+
   const workerClient = createWorkerClient();
   await workerClient.connect();
   try {
@@ -405,6 +427,12 @@ export async function runPrecompute({
       const targets = data || [];
       totals.batches = 1;
       await processBatch({ workerClient, supabase, datasetInfo: datasets, targets, batchSize: Math.min(batchSize, pilotLimit || batchSize), publish, evaluatedAt, log, totals });
+      if (publish) {
+        const { count, error: countError } = await supabase
+          .from('planning_application_geo_enrichment')
+          .select('planning_application_id', { count: 'exact', head: true });
+        if (!countError) totals.published_table_rows = count;
+      }
       const summary = { ...totals, mode, pilot_limit: pilotLimit, publish, runtime_ms: Date.now() - startedMs };
       log(JSON.stringify(summary));
       return summary;
@@ -451,6 +479,12 @@ export async function runPrecompute({
       publish: Boolean(publish),
       completed_at: new Date().toISOString(),
     }, 'completed', null, true);
+    if (publish) {
+      const { count, error: countError } = await supabase
+        .from('planning_application_geo_enrichment')
+        .select('planning_application_id', { count: 'exact', head: true });
+      if (!countError) totals.published_table_rows = count;
+    }
     const summary = { ...totals, mode, publish, fetched_rows: fetchedTotal, runtime_ms: Date.now() - startedMs };
     log(JSON.stringify(summary));
     return summary;
