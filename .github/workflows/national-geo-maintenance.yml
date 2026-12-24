@@ -42,6 +42,15 @@ jobs:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
           COMMAND: ${{ inputs.command }}
           GEO_RECLAIM_CONFIRMATION: ${{ inputs.confirm }}
+          NATIONAL_GEO_NEON_STAGING_ENABLED: ${{ vars.NATIONAL_GEO_NEON_STAGING_ENABLED || '' }}
         run: |
           set -euo pipefail
+          case "$COMMAND" in
+            cleanup|migrate|reset-geo)
+              if [ "$NATIONAL_GEO_NEON_STAGING_ENABLED" != "true" ]; then
+                echo "::error::Legacy geo staging write command '$COMMAND' is stopped during P0 storage recovery"
+                exit 1
+              fi
+              ;;
+          esac
           node src/geo/operator.mjs --command="$COMMAND"

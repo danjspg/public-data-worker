@@ -177,19 +177,62 @@ async function collectDependencyReport(client) {
           from pg_type t join pg_namespace n on n.oid = t.typnamespace where n.nspname = 'geo'
           union all
           select 'pg_namespace'::regclass::oid, n.oid from pg_namespace n where n.nspname = 'geo'
-        ), external_dep as (
+        ), raw_dep as (
           select distinct d.classid, d.objid, d.objsubid
           from pg_depend d
           join geo_objects g on g.classid = d.refclassid and g.objid = d.refobjid
-          where not exists (
-            select 1 from geo_objects g2 where g2.classid = d.classid and g2.objid = d.objid
+          where d.classid in (
+            'pg_class'::regclass::oid, 'pg_proc'::regclass::oid,
+            'pg_type'::regclass::oid, 'pg_rewrite'::regclass::oid
           )
-            and d.classid <> 'pg_extension'::regclass::oid
+            and not exists (
+              select 1 from geo_objects g2 where g2.classid = d.classid and g2.objid = d.objid
+            )
+        ), external_dep as (
+          select 'pg_class' as object_class, 'relation ' || n.nspname || '.' || c.relname as object_description
+          from raw_dep r
+          join pg_class c on r.classid = 'pg_class'::regclass::oid and c.oid = r.objid
+          join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast', 'geo')
+            and not exists (
+              select 1 from pg_depend e
+              where e.classid = 'pg_class'::regclass::oid and e.objid = c.oid and e.deptype = 'e'
+            )
+          union all
+          select 'pg_proc', 'function ' || n.nspname || '.' || p.proname
+          from raw_dep r
+          join pg_proc p on r.classid = 'pg_proc'::regclass::oid and p.oid = r.objid
+          join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast', 'geo')
+            and not exists (
+              select 1 from pg_depend e
+              where e.classid = 'pg_proc'::regclass::oid and e.objid = p.oid and e.deptype = 'e'
+            )
+          union all
+          select 'pg_type', 'type ' || n.nspname || '.' || t.typname
+          from raw_dep r
+          join pg_type t on r.classid = 'pg_type'::regclass::oid and t.oid = r.objid
+          join pg_namespace n on n.oid = t.typnamespace
+          where n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast', 'geo')
+            and not exists (
+              select 1 from pg_depend e
+              where e.classid = 'pg_type'::regclass::oid and e.objid = t.oid and e.deptype = 'e'
+            )
+          union all
+          select 'pg_rewrite', 'view ' || n.nspname || '.' || c.relname
+          from raw_dep r
+          join pg_rewrite rw on r.classid = 'pg_rewrite'::regclass::oid and rw.oid = r.objid
+          join pg_class c on c.oid = rw.ev_class
+          join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast', 'geo')
+            and not exists (
+              select 1 from pg_depend e
+              where e.classid = 'pg_class'::regclass::oid and e.objid = c.oid and e.deptype = 'e'
+            )
         )
-        select distinct e.classid::regclass::text as object_class,
-               pg_describe_object(e.classid, e.objid, e.objsubid) as object_description
-        from external_dep e
-        order by 1, 2
+        select distinct object_class, object_description
+        from external_dep
+        order by object_class, object_description
         limit 100
       `)
     : { rows: [] };
@@ -203,31 +246,62 @@ async function collectDependencyReport(client) {
           where e.extname = 'postgis'
             and d.refclassid = 'pg_extension'::regclass::oid
             and d.deptype = 'e'
-        ), geo_objects as (
-          select 'pg_class'::regclass::oid as classid, c.oid as objid
-          from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'geo'
-          union all
-          select 'pg_proc'::regclass::oid, p.oid
-          from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'geo'
-          union all
-          select 'pg_type'::regclass::oid, t.oid
-          from pg_type t join pg_namespace n on n.oid = t.typnamespace where n.nspname = 'geo'
-        ), external_dep as (
+        ), raw_dep as (
           select distinct d.classid, d.objid, d.objsubid
           from pg_depend d
           join members m on m.classid = d.refclassid and m.objid = d.refobjid
-          where not exists (
-            select 1 from members m2 where m2.classid = d.classid and m2.objid = d.objid
+          where d.classid in (
+            'pg_class'::regclass::oid, 'pg_proc'::regclass::oid,
+            'pg_type'::regclass::oid, 'pg_rewrite'::regclass::oid
           )
             and not exists (
-              select 1 from geo_objects g where g.classid = d.classid and g.objid = d.objid
+              select 1 from members m2 where m2.classid = d.classid and m2.objid = d.objid
             )
-            and d.classid <> 'pg_extension'::regclass::oid
+        ), external_dep as (
+          select 'pg_class' as object_class, 'relation ' || n.nspname || '.' || c.relname as object_description
+          from raw_dep r
+          join pg_class c on r.classid = 'pg_class'::regclass::oid and c.oid = r.objid
+          join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast', 'geo')
+            and not exists (
+              select 1 from pg_depend e
+              where e.classid = 'pg_class'::regclass::oid and e.objid = c.oid and e.deptype = 'e'
+            )
+          union all
+          select 'pg_proc', 'function ' || n.nspname || '.' || p.proname
+          from raw_dep r
+          join pg_proc p on r.classid = 'pg_proc'::regclass::oid and p.oid = r.objid
+          join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast', 'geo')
+            and not exists (
+              select 1 from pg_depend e
+              where e.classid = 'pg_proc'::regclass::oid and e.objid = p.oid and e.deptype = 'e'
+            )
+          union all
+          select 'pg_type', 'type ' || n.nspname || '.' || t.typname
+          from raw_dep r
+          join pg_type t on r.classid = 'pg_type'::regclass::oid and t.oid = r.objid
+          join pg_namespace n on n.oid = t.typnamespace
+          where n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast', 'geo')
+            and not exists (
+              select 1 from pg_depend e
+              where e.classid = 'pg_type'::regclass::oid and e.objid = t.oid and e.deptype = 'e'
+            )
+          union all
+          select 'pg_rewrite', 'view ' || n.nspname || '.' || c.relname
+          from raw_dep r
+          join pg_rewrite rw on r.classid = 'pg_rewrite'::regclass::oid and rw.oid = r.objid
+          join pg_class c on c.oid = rw.ev_class
+          join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast', 'geo')
+            and not exists (
+              select 1 from pg_depend e
+              where e.classid = 'pg_class'::regclass::oid and e.objid = c.oid and e.deptype = 'e'
+            )
         )
-        select distinct e.classid::regclass::text as object_class,
-               pg_describe_object(e.classid, e.objid, e.objsubid) as object_description
-        from external_dep e
-        order by 1, 2
+        select distinct object_class, object_description
+        from external_dep
+        order by object_class, object_description
         limit 100
       `)
     : { rows: [] };
