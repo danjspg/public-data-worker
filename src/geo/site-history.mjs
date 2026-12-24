@@ -230,27 +230,36 @@ export async function computeSiteHistoryForTargets(client, {
           is_target = excluded.is_target
       `, [JSON.stringify(rows)]);
     }
+    await client.query('create index if not exists geo_site_history_boundaries_geom_idx on geo_site_history_boundaries using gist (geom)');
     // Compute per-target overlap candidates from the bounded boundary set.
     const { rows: overlaps } = await client.query(`
+      with candidates as (
+        select
+          t.application_id as current_application_id,
+          t.registration_date::text as current_registration_date,
+          t.area_m2 as current_area_m2,
+          o.application_id as other_application_id,
+          o.reference as other_reference,
+          o.authority_code as other_authority_code,
+          o.normalized_status as other_normalized_status,
+          o.registration_date::text as other_registration_date,
+          o.area_m2 as other_area_m2,
+          case when st_isvalid(t.geom) then t.geom else st_makevalid(t.geom) end as t_geom,
+          case when st_isvalid(o.geom) then o.geom else st_makevalid(o.geom) end as o_geom
+        from geo_site_history_boundaries t
+        join geo_site_history_boundaries o
+          on t.application_id <> o.application_id
+        where t.is_target
+          and t.geom && o.geom
+          and st_intersects(t.geom, o.geom)
+      )
       select
-        t.application_id as current_application_id,
-        t.registration_date::text as current_registration_date,
-        t.area_m2 as current_area_m2,
-        o.application_id as other_application_id,
-        o.reference as other_reference,
-        o.authority_code as other_authority_code,
-        o.normalized_status as other_normalized_status,
-        o.registration_date::text as other_registration_date,
-        o.area_m2 as other_area_m2,
-        st_intersects(t.geom, o.geom) as intersects,
-        case when t.area_m2 > 0 then st_area(st_intersection(t.geom, o.geom)) else 0 end as intersection_area_planar
-      from geo_site_history_boundaries t
-      join geo_site_history_boundaries o
-        on t.application_id <> o.application_id
-      where t.is_target
-        and t.geom && o.geom
-        and st_intersects(t.geom, o.geom)
-      order by t.application_id, o.registration_date desc nulls last, o.application_id
+        current_application_id, current_registration_date, current_area_m2,
+        other_application_id, other_reference, other_authority_code, other_normalized_status,
+        other_registration_date, other_area_m2,
+        case when st_intersects(t_geom, o_geom) then st_area(st_intersection(t_geom, o_geom)) else 0 end as intersection_area_planar
+      from candidates
+      order by current_application_id, other_registration_date desc nulls last, other_application_id
     `);
     // Area from canonical rows is geodesic; planar intersection fallback if null.
     for (const row of overlaps) {

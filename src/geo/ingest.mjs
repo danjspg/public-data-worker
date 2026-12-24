@@ -123,7 +123,8 @@ function sourceTypeOfGeometry(geometry, dataset) {
 }
 
 function choosePageSize(dataset, version) {
-  const configured = Number(dataset.pageSize || 1000);
+  const ephemeral = String(process.env.GEO_EPHEMERAL_WORKSPACE ?? '').toLowerCase() === '1';
+  const configured = Number((ephemeral && dataset.ephemeralPageSize) || dataset.pageSize || 1000);
   const max = Number(version.layerMeta?.maxRecordCount || version.maxRecordCount || configured);
   return Math.max(1, Math.min(configured, max, 2000));
 }

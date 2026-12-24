@@ -20,9 +20,9 @@ earlier Neon staging pilot and stop controls.
 
 The experimental `geo` schema was removed from the worker Neon database during
 P0 capacity recovery (database 1,044 MB -> 649 MB; ~395 MiB reclaimed; run
-`51659250256`). The refresh, ingest and precompute workflows are disabled and
-guarded; heavy geographic processing must move to ephemeral PostGIS on public
-GitHub Actions runners before reactivation. See
+`51659250256`). Legacy Neon staging ingest/refresh/precompute workflows were
+subsequently removed and replaced by throwaway ephemeral PostGIS workflows;
+the maintenance workflow remains read-only/reclaim only. See
 `docs/GEO_STORAGE_RECOVERY_2026-12-24.md` and
 `docs/evidence/2026-12-24-geo-storage-recovery/` for the provenance manifest,
 preflight, reclaim evidence and retention recommendations.

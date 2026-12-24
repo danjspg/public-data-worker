@@ -51,7 +51,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: national-geo
+  # Preview runs use a throwaway per-run PostGIS container and write no shared
+  # state, so they do not share a serialization group. Publication is
+  # serialized on main behind the protected environment.
+  group: national-geo-${{ inputs.publish && 'publish' || format('preview-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
