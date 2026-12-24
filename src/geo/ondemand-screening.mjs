@@ -38,7 +38,7 @@ export function expandBBox(bbox, radiusM = ON_DEMAND_RADIUS_M) {
 }
 
 export function datasetOutFields(dataset) {
-  const fields = new Set(['OBJECTID', 'FID']);
+  const fields = new Set(['OBJECTID']);
   for (const field of [
     ...(dataset.keyFields || []),
     ...(dataset.nameFields || []),
