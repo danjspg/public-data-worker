@@ -110,8 +110,31 @@ export async function fetchArcGisJson(url, {
   let lastError
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const response = await fetchImpl(url, {
+      // Long ArcGIS query strings (notably grouped freshness statistics) can be
+      // rejected by HTTP front doors (observed as an IIS 404 HTML response on
+      // GitHub-hosted runners). ArcGIS query endpoints accept the same
+      // parameters as an application/x-www-form-urlencoded POST body.
+      let requestUrl = url
+      let requestInit = {
+        method: "GET",
         headers: { "User-Agent": userAgent, Accept: "application/json" },
+      }
+      if (url.length > 1500) {
+        const parsed = new URL(url)
+        const body = parsed.searchParams.toString()
+        requestUrl = `${parsed.origin}${parsed.pathname}`
+        requestInit = {
+          method: "POST",
+          headers: {
+            "User-Agent": userAgent,
+            Accept: "application/json",
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+          },
+          body,
+        }
+      }
+      const response = await fetchImpl(requestUrl, {
+        ...requestInit,
         signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined,
       })
       if (!response.ok) {
