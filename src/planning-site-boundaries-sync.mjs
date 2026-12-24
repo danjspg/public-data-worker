@@ -561,8 +561,18 @@ export async function runBoundarySync({
             finalizationIncomplete = true
             incompleteReason = "batch_budget"
           } else {
-            const rematched = await callBoundaryRpc(supabase, "openlist_planning_site_boundaries_rematch", { p_authority_code: code })
-            counters.rematchedRows += Number(rematched) || 0
+            // Rematch is a best-effort reconciliation for previously unmatched
+            // rows. Large authorities (for example Cork City APAS or Cork
+            // County) can exceed the RPC statement timeout even though every
+            // row was already matched and verified during apply; do not mark
+            // the completed authority incomplete solely because this optional
+            // reconciliation timed out.
+            try {
+              const rematched = await callBoundaryRpc(supabase, "openlist_planning_site_boundaries_rematch", { p_authority_code: code })
+              counters.rematchedRows += Number(rematched) || 0
+            } catch (error) {
+              logWarn(`[${code}] rematch skipped (${sanitiseLogText(error?.message ?? error).slice(0, 160)})`)
+            }
           }
         }
         if (!incompleteReason) {
