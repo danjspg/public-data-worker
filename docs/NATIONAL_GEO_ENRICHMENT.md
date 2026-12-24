@@ -122,7 +122,9 @@ Key behaviours:
   counted as repaired. Empty, missing or unusable geometries are quarantined.
   GEOS exceptions or memory errors on extreme polygons are isolated by a
   per-record fallback so a single bad feature cannot fail a page or refresh;
-  the feature is quarantined with `geometry_processing_exception`.
+  the feature is quarantined with `geometry_processing_exception`. As a
+  compute guard, polygons above 50,000 vertices are quarantined as
+  `geometry_exceeds_worker_validation_limit` before invoking GEOS.
 - **Duplicate detection:** feature keys come from configured source keys
   (falling back to OID/hash). Primary key conflicts within a snapshot are
   skipped and counted as duplicates; per-feature content hashes (geometry +
