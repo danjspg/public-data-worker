@@ -249,7 +249,7 @@ async function applyBoundaryBatches({ supabase, rows, quarantines, options, coun
 
 function boundarySupabaseCredential(env, options) {
   const service = String(env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()
-  const readKey = String(env.SUPABASE_PREVIEW_READ_KEY ?? env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "").trim()
+  const readKey = String(env.SUPABASE_PREVIEW_READ_KEY ?? "").trim() || String(env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "").trim()
   if (options.apply) {
     if (!service) throw new Error("Missing SUPABASE_SERVICE_ROLE_KEY for --apply")
     return { key: service, readOnlyKey: false }

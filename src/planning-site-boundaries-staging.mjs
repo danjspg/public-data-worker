@@ -234,7 +234,9 @@ async function insertStagingQuarantine(worker, runId, records) {
 }
 
 function supabaseReadCredential(env) {
-  const key = String(env.SUPABASE_PREVIEW_READ_KEY ?? env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim()
+  const key = [env.SUPABASE_PREVIEW_READ_KEY, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, env.SUPABASE_SERVICE_ROLE_KEY]
+    .map((value) => String(value ?? "").trim())
+    .find(Boolean)
   if (!key) throw new Error("Missing read credential (SUPABASE_PREVIEW_READ_KEY / NEXT_PUBLIC_SUPABASE_ANON_KEY / SUPABASE_SERVICE_ROLE_KEY)")
   return key
 }
