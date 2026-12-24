@@ -167,9 +167,12 @@ export class ArcGisClient {
   async sourceVersion(dataset) {
     const resolved = await this.resolveLayer(dataset);
     const count = await this.count(resolved.layerUrl);
+    const oidField = resolved.layerMeta?.objectIdField
+      || (resolved.layerMeta?.fields || []).find((field) => String(field.type || '').toLowerCase().endsWith('oid'))?.name
+      || dataset.oidField || 'OBJECTID';
     let maxObjectId = null;
     const hasEditingInfo = resolved.layerMeta?.editingInfo && typeof resolved.layerMeta.editingInfo === 'object';
-    if (!hasEditingInfo) maxObjectId = await this.maxObjectId(resolved.layerUrl, dataset.oidField || 'OBJECTID');
+    if (!hasEditingInfo) maxObjectId = await this.maxObjectId(resolved.layerUrl, oidField);
     const { payload, fingerprint } = sourceFingerprint({
       layerName: resolved.layerMeta?.name || dataset.title,
       editingInfo: resolved.layerMeta?.editingInfo || null,
@@ -181,7 +184,7 @@ export class ArcGisClient {
       resolved.layerMeta?.name || dataset.title,
       dataLastEditDate ? new Date(Number(dataLastEditDate)).toISOString() : null,
     ].filter(Boolean).join(' @ ');
-    return { ...resolved, count, maxObjectId, fingerprint, fingerprintPayload: payload, sourceVersion };
+    return { ...resolved, count, maxObjectId, oidField, fingerprint, fingerprintPayload: payload, sourceVersion };
   }
 
   async queryPage(layerUrl, { offset = 0, count = 1000, oidField = 'OBJECTID' } = {}) {

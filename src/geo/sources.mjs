@@ -20,7 +20,7 @@ export function createArcgisSource(dataset, { client }) {
     },
     async page(offset, count) {
       if (!resolvedLayerUrl) throw new Error('arcgis_source_not_initialised');
-      return client.queryPage(resolvedLayerUrl, { offset, count, oidField: dataset.oidField || 'OBJECTID' });
+      return client.queryPage(resolvedLayerUrl, { offset, count, oidField: versionInfo?.oidField || dataset.oidField || 'OBJECTID' });
     },
     details() {
       return versionInfo ? { layerId: versionInfo.layerId, layerName: versionInfo.layerMeta?.name || null, fields: (versionInfo.layerMeta?.fields || []).map((f) => f.name) } : null;

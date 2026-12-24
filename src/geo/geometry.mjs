@@ -174,9 +174,10 @@ export function validateGeometryForSource(geometry, { geometryKind, sourceCrs })
   const samples = collectCoordinateSamples(geometry, geometryKind);
   if (samples.length === 0) return { ok: false, reason: 'empty_geometry' };
   // Guard against swapped/absent coordinates for Irish projected systems.
+  // ITM northings extend to roughly 950,000 in the north of the island.
   if (sourceCrs === 2157 || sourceCrs === 29902) {
     for (const [x, y] of samples) {
-      if (x < 0 || x > 800000 || y < 0 || y > 800000) return { ok: false, reason: 'projected_coordinate_out_of_range' };
+      if (x < 0 || x > 1_000_000 || y < 0 || y > 1_000_000) return { ok: false, reason: 'projected_coordinate_out_of_range' };
     }
   }
   return { ok: true, reason: null };
