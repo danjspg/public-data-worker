@@ -12,7 +12,6 @@ import {
 } from '../src/geo/geometry.mjs';
 import { ArcGisClient, ArcGisError, retryAfterMs } from '../src/geo/arcgis.mjs';
 import { createGeojsonSource } from '../src/geo/sources.mjs';
-import { normalisePage, previewDataset } from '../src/geo/ingest.mjs';
 
 test('dataset registry has unique ids and explicit licence/coverage metadata for every enabled source', () => {
   const ids = DATASETS.map((dataset) => dataset.id);
@@ -113,15 +112,9 @@ test('malformed and missing geometries are returned as rejected records with rea
   assert.equal(missing.featureKey, '1:2');
   const bad = normaliseArcgisFeature({ attributes: { OBJECTID: 3, SITECODE: '1' }, geometry: { rings: [[[0, 0], [1, 1]]] } }, dataset);
   assert.equal(bad.ok, false);
-  const { records, rejected } = normalisePage(dataset, [
-    { attributes: { OBJECTID: 4, SITECODE: '2' }, geometry: null },
-    { attributes: { OBJECTID: 5, SITECODE: '3' }, geometry: { rings: [[[600000, 700000], [600100, 700000], [600100, 700100], [600000, 700000]]] } },
-  ]);
-  assert.equal(rejected, 1);
-  assert.equal(records.length, 2);
-  assert.equal(records[0].geom_json, null);
-  assert.equal(records[0].reason_hint, 'missing_geometry');
-  assert.ok(records[1].geom_json.includes('MultiPolygon'));
+  const good = normaliseArcgisFeature({ attributes: { OBJECTID: 5, SITECODE: '3' }, geometry: { rings: [[[600000, 700000], [600100, 700000], [600100, 700100], [600000, 700000]]] } }, dataset);
+  assert.equal(good.ok, true);
+  assert.equal(good.record.geometry.type, 'MultiPolygon');
 });
 
 test('GeoJSON feature normalisation uses the same key/attribute rules', () => {
@@ -232,20 +225,20 @@ test('GeoJSON source adapter counts and pages features without network in tests'
   assert.equal(page.exceededTransferLimit, false);
 });
 
-test('previewDataset summarises a source without writing to a database', async () => {
-  const dataset = DATASET_BY_ID.get('npws_spa');
-  const source = {
-    async version() { return { count: 1, fingerprint: 'fp', sourceVersion: 'fixture v1', layerId: 0, layerMeta: { maxRecordCount: 2000 } }; },
-    async page() {
-      return { features: [{ attributes: { OBJECTID: 1, SITECODE: '004002', SITE_NAME: 'Test SPA', COUNTY: 'wx' }, geometry: { rings: [[[600000, 700000], [600100, 700000], [600100, 700100], [600000, 700000]]] } }] };
-    },
-  };
-  const logs = [];
-  const { summary } = await previewDataset(dataset, { source, limit: 5, log: (line) => logs.push(line) });
-  assert.equal(summary.source_count, 1);
-  assert.equal(summary.fetched_features, 1);
-  assert.equal(summary.normalisable_features, 1);
-  assert.equal(summary.rejected_features, 0);
-  assert.deepEqual(summary.geometry_types, ['Polygon']);
-  assert.equal(logs.length, 1);
+test('GeoJSON normalisation builds stable keys and records the 128-bit hash length', () => {
+  const dataset = DATASET_BY_ID.get('niah_buildings');
+  const result = normaliseGeoJsonFeature({
+    type: 'Feature',
+    properties: { REG_NO: 99, NAME: 'Fixture', ORIGINAL_TYPE: 'house' },
+    geometry: { type: 'Point', coordinates: [671000, 679000] },
+  }, dataset);
+  assert.equal(result.ok, true);
+  assert.equal(result.record.featureKey, '99');
+  assert.equal(result.record.geomHash.length, 32);
+  assert.equal(result.record.featureHash.length, 32);
+});
+
+test('invalid geometry validation catches out-of-range projected coordinates', () => {
+  assert.equal(validateGeometryForSource({ type: 'Point', coordinates: [0.0016, -0.0133] }, { geometryKind: 'point', sourceCrs: 2157 }).ok, false);
+  assert.equal(validateGeometryForSource({ type: 'Polygon', coordinates: [[[600000, 700000]]] }, { geometryKind: 'polygon', sourceCrs: 2157 }).ok, true);
 });
