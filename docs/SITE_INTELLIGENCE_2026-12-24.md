@@ -194,6 +194,17 @@ nearby 105.7 m, high radon risk. Urban sites showed more multi-part RZLT parcel
 intersections and tighter NIAH/SMR proximity; rural sites showed larger GZT
 overlaps and nearby designations.
 
+**End-to-end boundary/site-history path validation (run 51671855727):** the
+actual precompute `computeBatch` canonical-boundary SQL path and
+`computeSiteHistoryForTargets` were executed in throwaway PostGIS with two
+small official layers and the official Myrtleville polygon plus synthetic
+overlap fixtures. All checks passed: boundary method used, point-only path
+labelled with note, site history produced 2 overlapping matches separated into
+1 existing-reviewed-relationship support and 1 spatial-overlap-only candidate,
+point path reported history as unavailable (not no-match), and no unlabelled
+absence claims occurred. Evidence:
+`docs/evidence/2026-12-24-site-intelligence/boundary-path-validation-51671855727.json`.
+
 ## 5. Real staging results, validation and benchmark evidence
 
 All results below are preview (`publish=false`) runs on public GitHub-hosted

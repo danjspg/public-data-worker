@@ -1,0 +1,156 @@
+﻿
+{
+  "generated_at": "2026-12-24T21:41:39.922Z",
+  "active_datasets": [
+    "npws_nha",
+    "niah_buildings"
+  ],
+  "checks": {
+    "boundary_method": true,
+    "point_method_label": true,
+    "boundary_history_has_verified_and_candidate": true,
+    "point_history_unavailable_explicitly": true,
+    "boundary_has_overlap_metadata": true,
+    "no_unlabelled_absence": true
+  },
+  "boundary_history": {
+    "dataset_id": "previous_planning_applications",
+    "title": "Previous planning applications at this site",
+    "priority": "P0",
+    "category_group": "planning",
+    "coverage": "partial",
+    "coverage_notes": "Depends on canonical OpenList planning site boundary coverage and currently loaded boundaries for this authority.",
+    "scope_note": "Earlier or later planning applications whose canonical site boundary materially overlaps this site.",
+    "match_count": 2,
+    "matches": [
+      {
+        "key": "00000000-0000-4000-8000-000000000003",
+        "name": "23/0002",
+        "category": "spatial_overlap_only_candidate",
+        "distance_m": 0,
+        "intersection_area_m2": 2413.03,
+        "overlap_percent": 83.83,
+        "attributes": {
+          "application_id": "00000000-0000-4000-8000-000000000003",
+          "reference": "23/0002",
+          "authority_code": "CORKCOCO",
+          "normalized_status": "refused",
+          "registration_date": "2023-02-15",
+          "overlap_area_m2": 2413.03,
+          "overlap_percent": 83.83,
+          "overlap_ratio_smaller": 0.8383,
+          "iou": 0.7217,
+          "classification": "spatial_overlap_only_candidate",
+          "relationship_evidence": "spatial_overlap_only",
+          "existing_relation_type": null,
+          "timing": "earlier"
+        }
+      },
+      {
+        "key": "00000000-0000-4000-8000-000000000002",
+        "name": "22/0001",
+        "category": "existing_relationship_spatial_support",
+        "distance_m": 0,
+        "intersection_area_m2": 2413.03,
+        "overlap_percent": 83.83,
+        "attributes": {
+          "application_id": "00000000-0000-4000-8000-000000000002",
+          "reference": "22/0001",
+          "authority_code": "CORKCOCO",
+          "normalized_status": "final_grant",
+          "registration_date": "2022-01-10",
+          "overlap_area_m2": 2413.03,
+          "overlap_percent": 83.83,
+          "overlap_ratio_smaller": 0.8383,
+          "iou": 0.7217,
+          "classification": "existing_relationship_spatial_support",
+          "relationship_evidence": "existing_reviewed_relationship",
+          "existing_relation_type": "amendment",
+          "timing": "earlier"
+        }
+      }
+    ],
+    "caveats": [
+      "Spatial overlap is a screening candidate only and is not a confirmed planning relationship or permission history.",
+      "Overlap calculations use canonical OpenList site boundaries where supplied; missing or incomplete boundary coverage is not evidence that no earlier application exists.",
+      "Existing reviewed planning relationships are labelled separately from spatial overlap candidates."
+    ],
+    "relation": "intersects",
+    "nearest_distance_m": 0,
+    "overlap_percent": 83.83,
+    "verified_relationship_count": 1,
+    "spatial_overlap_candidate_count": 1
+  },
+  "point_history": {
+    "dataset_id": "previous_planning_applications",
+    "title": "Previous planning applications at this site",
+    "priority": "P0",
+    "category_group": "planning",
+    "coverage": "partial",
+    "coverage_notes": "Depends on canonical OpenList planning site boundary coverage and currently loaded boundaries for this authority.",
+    "scope_note": "Earlier or later planning applications whose canonical site boundary materially overlaps this site.",
+    "match_count": 0,
+    "matches": [],
+    "caveats": [
+      "Spatial overlap is a screening candidate only and is not a confirmed planning relationship or permission history.",
+      "Overlap calculations use canonical OpenList site boundaries where supplied; missing or incomplete boundary coverage is not evidence that no earlier application exists."
+    ],
+    "relation": "unavailable",
+    "reason": "Canonical boundary unavailable for point-only comparison."
+  },
+  "boundary_niah": {
+    "dataset_id": "niah_buildings",
+    "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+    "priority": "P1",
+    "category_group": "heritage",
+    "coverage": "national",
+    "relation": "no_match",
+    "match_count": 0,
+    "snapshot": {
+      "source_version": "NIAHBuildings @ 2025-04-03T15:41:03.591Z",
+      "completed_at": "2026-12-24T21:41:39.747Z",
+      "freshness_days": 0
+    },
+    "method": "boundary",
+    "matches": [],
+    "caveats": [
+      "NIAH inclusion is an inventory record and is not the statutory Record of Protected Structures."
+    ]
+  },
+  "boundary_nha": {
+    "dataset_id": "npws_nha",
+    "title": "Natural Heritage Areas (NHA)",
+    "priority": "P1",
+    "category_group": "environment",
+    "coverage": "national",
+    "relation": "no_match",
+    "match_count": 0,
+    "snapshot": {
+      "source_version": "Natural Heritage Areas @ 2026-04-01T08:31:02.365Z",
+      "completed_at": "2026-12-24T21:41:29.812Z",
+      "freshness_days": 0
+    },
+    "method": "boundary",
+    "matches": []
+  },
+  "point_niah": {
+    "dataset_id": "niah_buildings",
+    "title": "National Inventory of Architectural Heritage (NIAH) Buildings",
+    "priority": "P1",
+    "category_group": "heritage",
+    "coverage": "national",
+    "relation": "no_match",
+    "match_count": 0,
+    "snapshot": {
+      "source_version": "NIAHBuildings @ 2025-04-03T15:41:03.591Z",
+      "completed_at": "2026-12-24T21:41:39.747Z",
+      "freshness_days": 0
+    },
+    "method": "point",
+    "matches": [],
+    "caveats": [
+      "NIAH inclusion is an inventory record and is not the statutory Record of Protected Structures."
+    ]
+  }
+}
+

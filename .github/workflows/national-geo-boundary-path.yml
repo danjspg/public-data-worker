@@ -7,8 +7,6 @@ name: "[PUBLIC] National geo canonical boundary path validation"
 # production/Neon writes and no artifacts.
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/site-intelligence-ephemeral]
 
 permissions:
   contents: read
