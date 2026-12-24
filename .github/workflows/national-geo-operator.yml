@@ -16,7 +16,7 @@ on:
       command:
         description: "migrate | probe | preview | ingest | refresh | status | enrich"
         type: choice
-        options: [migrate, probe, preview, ingest, refresh, status, enrich]
+        options: [migrate, probe, preview, ingest, refresh, status, enrich, cleanup]
         default: status
       dataset:
         description: "Dataset id, comma-separated ids, or all"
