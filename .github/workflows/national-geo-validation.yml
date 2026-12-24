@@ -6,11 +6,6 @@ name: "[PUBLIC] National geo on-demand validation"
 # national dataset is staged and no production/Neon writes occur.
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/site-intelligence-ephemeral]
-
-permissions:
-  contents: read
 
 concurrency:
   group: national-geo-${{ format('validation-{0}', github.run_id) }}

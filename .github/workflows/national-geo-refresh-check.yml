@@ -17,8 +17,6 @@ on:
         description: "Record the lightweight source fingerprint checkpoint in worker_jobs"
         type: boolean
         default: true
-  push:
-    branches: [feat/site-intelligence-ephemeral]
 
 permissions:
   contents: read

@@ -131,8 +131,7 @@ jobs:
         if: ${{ inputs.benchmark }}
         env:
           GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
-          DATASETS: ${{ inputs.datasets }}
-        run: node src/geo/benchmark.mjs --dataset="$DATASETS" --samples=40
+        run: node src/geo/benchmark.mjs --dataset=all --samples=40
       - name: Compute preview enrichment without publishing
         env:
           GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
