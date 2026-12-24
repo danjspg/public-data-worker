@@ -1,0 +1,66 @@
+name: "[PUBLIC] Planning development links backfill"
+
+on:
+  schedule:
+    # Bounded continuation of an unfinished/resumed staging pass on free
+    # public-repository GitHub-hosted runners. Does nothing after completion
+    # until an explicit workflow_dispatch with restart=true starts a new pass.
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Preview scans without writes, or apply hidden candidate staging"
+        type: choice
+        options: [preview, apply]
+        default: preview
+      limit:
+        description: "Maximum applications this run (0 = entire dataset)"
+        required: false
+        default: "0"
+      batch_size:
+        description: "Applications per bounded page (max 1000)"
+        required: false
+        default: "500"
+      restart:
+        description: "Ignore a completed checkpoint and start a new full pass"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: planning-development-links
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Stage validated hidden planning reference candidates
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKFILL_MODE: ${{ github.event_name == 'schedule' && 'apply' || inputs.mode }}
+          BACKFILL_LIMIT: ${{ github.event_name == 'schedule' && '50000' || inputs.limit }}
+          BACKFILL_BATCH_SIZE: ${{ github.event_name == 'schedule' && '500' || inputs.batch_size }}
+          BACKFILL_RESTART: ${{ github.event_name == 'schedule' && 'false' || inputs.restart }}
+        run: |
+          set -euo pipefail
+          args=(--limit="$BACKFILL_LIMIT" --batch-size="$BACKFILL_BATCH_SIZE")
+          if [ "$BACKFILL_MODE" = "apply" ]; then
+            args+=(--apply)
+          else
+            args+=(--dry-run)
+          fi
+          if [ "$BACKFILL_RESTART" = "true" ]; then
+            args+=(--restart)
+          fi
+          node src/planning-development-links-backfill.mjs "${args[@]}"

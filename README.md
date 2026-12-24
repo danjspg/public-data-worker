@@ -2,7 +2,7 @@
 
 A small worker service for polling public data sources, tracking cursors and fingerprints, and staging change events.
 
-This repository intentionally contains no end-user data, production application code, or privileged production credentials. External writes use staged events rather than direct production-database access.
+This repository intentionally contains no end-user data, production application code, or credentials in source. External writes generally use staged events rather than direct production-database access. The bounded planning-development-link jobs are the documented exception: they run only in this public repository's standard GitHub-hosted Actions with repository secrets mapped into isolated job environment variables and never written to logs or artifacts.
 
 ## Design
 
@@ -10,6 +10,15 @@ This repository intentionally contains no end-user data, production application 
 - Worker state is stored in a small Postgres database.
 - Validated deltas are staged in `change_events` for a downstream private consumer.
 - Notification delivery and user-related processing stay outside this repository.
+
+## Planning development links (national backfill and reconciliation)
+
+National planning-reference backfill and reconciliation run here on free standard GitHub-hosted runners (`ubuntu-latest`), not in OpenList Actions or Cloudflare Worker compute.
+
+- `.github/workflows/planning-development-links-backfill.yml` scans the complete production planning dataset with bounded keyset pages, stages only hidden validated candidates (`reviewed=false`, `ON CONFLICT DO NOTHING`), checkpoints in the existing worker database `worker_jobs` table, and can resume after interruption. `workflow_dispatch` defaults to the entire dataset; the daily schedule continues bounded hides-only staging up to 50,000 applications per run and stops doing work once the pass is marked complete.
+- `.github/workflows/planning-development-links-reconcile.yml` is manual-dispatch only. It validates staged/auto-managed explicit links, records evidence, and (only with `mode=publish` plus the exact live `/cloudflare-release.json` commit SHA) publishes accepted explicit links and enqueues affected application pages. Manual reviewed links are never selected or rewritten; inferred links are never published.
+- Existing worker infrastructure: durable cursors/counters live in `worker_jobs` (no new tables). Public logs contain aggregate counts only; scripts never log proposal text, addresses, references, IDs or credentials and upload no artifacts.
+- Repository secrets required and already used by worker jobs: `WORKER_DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. See `docs/PLANNING_DEVELOPMENT_LINKS.md`.
 
 ## Historical appeal catch-up
 
