@@ -218,10 +218,30 @@ export async function applyDataset({
     let offset = plan.nextOffset;
     let pages = 0;
     let pageAccepted = 0;
+    const configuredConcurrency = Number(process.env.GEO_PAGE_CONCURRENCY || (process.env.GEO_EPHEMERAL_WORKSPACE === '1' ? 4 : 1));
+    const pageConcurrency = Math.max(1, Math.min(8, Number.isFinite(configuredConcurrency) ? configuredConcurrency : 1));
+    const inFlight = new Map();
+    let nextFetchOffset = offset;
+    const launchAhead = () => {
+      while (nextFetchOffset < plan.targetCount && inFlight.size < pageConcurrency) {
+        const fetchOffset = nextFetchOffset;
+        const fetchCount = Math.min(plan.pageSize, plan.targetCount - fetchOffset);
+        inFlight.set(fetchOffset, sourceImpl.page(fetchOffset, fetchCount));
+        nextFetchOffset += fetchCount;
+      }
+    };
     while (offset < plan.targetCount) {
-      const count = Math.min(plan.pageSize, plan.targetCount - offset);
-      const page = await sourceImpl.page(offset, count);
+      launchAhead();
+      let pending = inFlight.get(offset);
+      if (!pending) {
+        const fetchCount = Math.min(plan.pageSize, plan.targetCount - offset);
+        pending = sourceImpl.page(offset, fetchCount);
+        nextFetchOffset = offset + fetchCount;
+      }
+      inFlight.delete(offset);
+      const page = await pending;
       const features = page.features || [];
+      const count = Math.min(plan.pageSize, plan.targetCount - offset);
       if (features.length === 0) throw new Error(`source_page_empty_at_offset_${offset}`);
       if (features.length > count) throw new Error('source_page_exceeded_requested_count');
       const { records } = normalisePage(dataset, features, { sourceType });
@@ -234,6 +254,12 @@ export async function applyDataset({
         records,
       });
       offset += features.length;
+      if (features.length < count) {
+        // Unexpected short page: discard prefetched offsets that no longer align
+        // and continue from the actual returned offset.
+        inFlight.clear();
+        nextFetchOffset = offset;
+      }
       pages += 1;
       pageAccepted += Number(result.accepted || 0);
       await writeJobCursor(client, jobKey, {
