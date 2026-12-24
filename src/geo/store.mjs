@@ -168,7 +168,20 @@ export async function getSnapshot(client, snapshotId) {
   return rows[0] || null;
 }
 
-export async function ingestPage(client, { snapshotId, datasetId, sourceCrs, geometryKind, simplifyToleranceM, records }) {
+const GEOMETRY_PROCESSING_ERROR = /GEOS|TopologyException|ptarray|bad_alloc|GeoJSON|geometry|transform|parse error|invalid input syntax/i;
+
+export async function ingestPage(client, { snapshotId, datasetId, sourceCrs, geometryKind, simplifyToleranceM, records, log = () => {} }) {
+  const updateCounters = async (totals) => {
+    await client.query(`
+      update geo.snapshots set
+        source_feature_count = source_feature_count + $2,
+        accepted_count = accepted_count + $3,
+        rejected_count = rejected_count + $4,
+        repaired_count = repaired_count + $5,
+        duplicate_count = duplicate_count + $6
+      where snapshot_id=$1
+    `, [snapshotId, records.length, Number(totals.accepted || 0), Number(totals.rejected || 0), Number(totals.repaired || 0), Number(totals.duplicates || 0)]);
+  };
   await client.query('begin');
   try {
     const { rows } = await client.query(
@@ -176,21 +189,50 @@ export async function ingestPage(client, { snapshotId, datasetId, sourceCrs, geo
       [snapshotId, datasetId, Number(sourceCrs), geometryKind, simplifyToleranceM ?? null, JSON.stringify(records)],
     );
     const result = rows[0].result || {};
-    await client.query(`
-      update geo.snapshots set
-        source_feature_count = source_feature_count + $2,
-        accepted_count = accepted_count + $3,
-        rejected_count = rejected_count + $4,
-        repaired_count = repaired_count + $5,
-        duplicate_count = duplicate_count + $6,
-        storage_bytes = coalesce(storage_bytes, 0) + 0
-      where snapshot_id=$1
-    `, [snapshotId, records.length, Number(result.accepted || 0), Number(result.rejected || 0), Number(result.repaired || 0), Number(result.duplicates || 0)]);
+    await updateCounters(result);
     await client.query('commit');
     return result;
   } catch (error) {
     await client.query('rollback').catch(() => {});
-    throw error;
+    if (!GEOMETRY_PROCESSING_ERROR.test(String(error?.message || ''))) throw error;
+    // GEOS can throw instead of returning invalid for a malformed or extreme
+    // polygon. Isolate the offending record(s) so one bad feature cannot fail
+    // an entire page or an entire refresh.
+    log(`geometry processing fallback for ${datasetId}: isolating malformed records`);
+    const totals = { accepted: 0, rejected: 0, repaired: 0, duplicates: 0, fallbackRecords: 0 };
+    await client.query('begin');
+    try {
+      for (const record of records) {
+        await client.query('savepoint geo_record');
+        try {
+          const { rows } = await client.query(
+            'select geo.ingest_page($1,$2,$3,$4,$5,$6::jsonb) as result',
+            [snapshotId, datasetId, Number(sourceCrs), geometryKind, simplifyToleranceM ?? null, JSON.stringify([record])],
+          );
+          const r = rows[0].result || {};
+          totals.accepted += Number(r.accepted || 0);
+          totals.rejected += Number(r.rejected || 0);
+          totals.repaired += Number(r.repaired || 0);
+          totals.duplicates += Number(r.duplicates || 0);
+          await client.query('release savepoint geo_record');
+        } catch (recordError) {
+          await client.query('rollback to savepoint geo_record');
+          await client.query('release savepoint geo_record');
+          totals.rejected += 1;
+          totals.fallbackRecords += 1;
+          await client.query(`
+            insert into geo.quarantine (snapshot_id, dataset_id, feature_key, reason, details)
+            values ($1,$2,$3,'geometry_processing_exception',$4::jsonb)
+          `, [snapshotId, datasetId, record.feature_key || null, JSON.stringify({ message: String(recordError?.message || 'geometry_error').slice(0, 200) })]);
+        }
+      }
+      await updateCounters(totals);
+      await client.query('commit');
+      return totals;
+    } catch (fallbackError) {
+      await client.query('rollback').catch(() => {});
+      throw fallbackError;
+    }
   }
 }
 
