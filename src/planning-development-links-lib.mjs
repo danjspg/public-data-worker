@@ -3,8 +3,6 @@
 // to environment variables. Never log or persist credentials or raw proposal,
 // location, applicant or sample text in public logs/artifacts.
 
-import pg from "pg"
-import { createClient } from "@supabase/supabase-js"
 import {
   EXPLICIT_RELATION_TYPES,
   extractPlanningReferences,
@@ -15,8 +13,6 @@ import {
   referenceLookupValues,
   validateExplicitReference,
 } from "./planning-reference-engine.mjs"
-
-const { Client } = pg
 
 export const BACKFILL_JOB_KEY = "planning_development_links_backfill_v1"
 export const RECONCILE_JOB_KEY = "planning_development_links_reconcile_v1"
@@ -61,13 +57,16 @@ export function requireConfiguration(env = process.env) {
   }
 }
 
-export function createProductionSupabase(config) {
+export async function createProductionSupabase(config) {
+  const { createClient } = await import("@supabase/supabase-js")
   return createClient(config.supabaseUrl, config.serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
 }
 
-export function createWorkerClient(workerUrl) {
+export async function createWorkerClient(workerUrl) {
+  const pg = await import("pg")
+  const Client = pg.default?.Client ?? pg.Client
   return new Client({
     connectionString: workerUrl,
     ssl: workerUrl.includes("localhost") || workerUrl.includes("127.0.0.1")
@@ -444,7 +443,7 @@ export function createCliLog(log = console.log) {
 
 export async function verifyCredentialsConfigured(env = process.env) {
   const config = requireConfiguration(env)
-  const worker = createWorkerClient(config.workerUrl)
+  const worker = await createWorkerClient(config.workerUrl)
   await worker.connect()
   try {
     const { rows } = await worker.query("select 1 as ok")

@@ -582,8 +582,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const releaseOrigin = typeof options["release-origin"] === "string"
     ? options["release-origin"]
     : "https://www.openlist.ie"
-  const supabase = createProductionSupabase(config)
-  const workerClient = createWorkerClient(config.workerUrl)
+  const supabase = await createProductionSupabase(config)
+  const workerClient = await createWorkerClient(config.workerUrl)
   const log = createCliLog((line) => console.log(line))
   await workerClient.connect()
   try {

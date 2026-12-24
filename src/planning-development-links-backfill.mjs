@@ -307,8 +307,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const batchSize = boundedBatchSize(options["batch-size"] ?? env.PLANNING_LINKS_BACKFILL_BATCH_SIZE, 500, 1000)
   const restart = options.restart === true
   const afterId = typeof options["after-id"] === "string" ? options["after-id"] : null
-  const supabase = createProductionSupabase(config)
-  const workerClient = createWorkerClient(config.workerUrl)
+  const supabase = await createProductionSupabase(config)
+  const workerClient = await createWorkerClient(config.workerUrl)
   const log = createCliLog((line) => console.log(line))
   await workerClient.connect()
   try {
