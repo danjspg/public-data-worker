@@ -62,7 +62,7 @@ test("shared boundary module stays byte-identical with the OpenList copy", () =>
   const text = readFileSync(new URL("../src/planning-site-boundary.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n")
   assert.equal(
     createHash("sha256").update(text).digest("hex"),
-    "54add7cfddb420f4baca0ee08263c57864f43e7dc7982d344dbd91a683d1913d"
+    "6fcbfbbbf4880f7333a17650ac9d34ef2c4084d0d1d813bc5a259335ff707416"
   )
 })
 

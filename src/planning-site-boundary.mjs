@@ -615,6 +615,25 @@ export function simplifyBoundaryRing(ring, tolerance) {
  * Falls back to the authoritative geometry if simplification would create an
  * invalid boundary, so a display polygon is never invented.
  */
+function multipartRingsConflict(multiPolygon) {
+  const polygons = multiPolygon?.coordinates
+  if (!Array.isArray(polygons) || polygons.length < 2) return false
+  for (let i = 0; i < polygons.length; i += 1) {
+    for (let j = i + 1; j < polygons.length; j += 1) {
+      for (const ringA of polygons[i]) {
+        for (const ringB of polygons[j]) {
+          if (ringIntersectsRing(ringA, ringB)) return true
+        }
+      }
+      const shellA = polygons[i][0]
+      const shellB = polygons[j][0]
+      if (shellA?.[0] && pointInRing(shellA[0], shellB)) return true
+      if (shellB?.[0] && pointInRing(shellB[0], shellA)) return true
+    }
+  }
+  return false
+}
+
 export function simplifyBoundaryGeometry(multiPolygon, tolerance = PLANNING_SITE_BOUNDARY_SIMPLIFY_TOLERANCE) {
   if (!multiPolygon || multiPolygon.type !== "MultiPolygon") {
     return { geometry: multiPolygon, simplified: false, issues: [] }
@@ -625,6 +644,12 @@ export function simplifyBoundaryGeometry(multiPolygon, tolerance = PLANNING_SITE
   const candidate = { type: "MultiPolygon", coordinates }
   const checked = validateBoundaryGeometry(candidate)
   if (checked.valid) {
+    // Independent simplification can pull separate parts of a MultiPolygon
+    // into overlap or edge contact, which PostGIS ST_IsValid rejects. Keep the
+    // validated authoritative geometry as the display fallback in that case.
+    if (multipartRingsConflict(checked.geometry)) {
+      return { geometry: multiPolygon, simplified: false, issues: [{ code: "simplification_multipart_conflict", detail: "Simplified parts overlap or touch" }] }
+    }
     const sourceArea = multiPolygonAreaM2(multiPolygon)
     const displayArea = multiPolygonAreaM2(checked.geometry)
     const areaDelta = sourceArea > 0 ? Math.abs(displayArea - sourceArea) / sourceArea : 1
