@@ -1,4 +1,4 @@
-import { normaliseArcgisFeature, normaliseGeoJsonFeature, sha256Hex } from './geometry.mjs';
+import { normaliseArcgisFeature, normaliseGeoJsonFeature, shortHash } from './geometry.mjs';
 import { createSource } from './sources.mjs';
 import {
   createSnapshot,
@@ -46,8 +46,8 @@ export function normalisePage(dataset, features, { sourceType = dataset.sourceTy
         category: null,
         attributes: {},
         geom_json: null,
-        geom_hash: sha256Hex('missing'),
-        feature_hash: sha256Hex(`rejected:${outcome.reason}`),
+        geom_hash: shortHash('missing'),
+        feature_hash: shortHash(`rejected:${outcome.reason}`),
         reason_hint: outcome.reason,
       });
     }

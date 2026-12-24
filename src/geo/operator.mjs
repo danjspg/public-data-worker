@@ -124,10 +124,23 @@ async function main() {
       const { rowCount: supersededFeatures } = await client.query(`
         delete from geo.features where snapshot_id in (select snapshot_id from geo.snapshots where status = 'superseded')
       `);
+      // Storage-pressure compaction for the verified 1 GB Neon project limit:
+      // drop the unused simplified-display index/copies, trim non-essential
+      // long attribute strings and keep 128-bit per-feature hashes.
+      await client.query('drop index if exists geo.geo_features_simple_idx');
+      await client.query('update geo.features set geom_simple = null where geom_simple is not null');
+      await client.query("update geo.features set attributes = attributes - 'WEBSITE_LINK' - 'SURVEY' - 'CSI' where dataset_id = 'niah_buildings'");
+      await client.query("update geo.features set attributes = attributes - 'WEBSITE_LINK' where dataset_id = 'smr_sites'");
+      await client.query('update geo.features set geom_hash = left(geom_hash, 32), feature_hash = left(feature_hash, 32) where length(geom_hash) > 32 or length(feature_hash) > 32');
       await client.query('vacuum (analyze) geo.features').catch(() => {});
       await client.query('vacuum (analyze) geo.snapshots').catch(() => {});
       const storage = await storageSummary(client).catch(() => null);
-      console.log(JSON.stringify({ command: 'cleanup', removed_snapshots: removed[0]?.removed || 0, removed_superseded_features: supersededFeatures || 0, storage }, null, 2));
+      console.log(JSON.stringify({
+        command: 'cleanup',
+        removed_snapshots: removed[0]?.removed || 0,
+        removed_superseded_features: supersededFeatures || 0,
+        storage,
+      }, null, 2));
       return;
     }
     if (command === 'enrich') {

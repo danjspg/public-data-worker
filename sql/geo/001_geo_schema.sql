@@ -86,7 +86,6 @@ create table if not exists geo.features (
 );
 
 create index if not exists geo_features_geom_idx on geo.features using gist (geom);
-create index if not exists geo_features_simple_idx on geo.features using gist (geom_simple) where geom_simple is not null;
 create index if not exists geo_features_dataset_idx on geo.features (dataset_id, snapshot_id);
 create index if not exists geo_features_category_idx on geo.features (dataset_id, snapshot_id, category);
 create index if not exists geo_features_hash_idx on geo.features (snapshot_id, feature_hash);

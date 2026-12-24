@@ -16,6 +16,12 @@ export function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
 }
 
+// 128-bit truncated hash is used for per-feature change/duplicate detection;
+// it is collision-safe for these dataset sizes and halves column storage.
+export function shortHash(value) {
+  return sha256Hex(value).slice(0, 32);
+}
+
 export function textOrNull(value, maxLength = 300) {
   if (value === null || value === undefined) return null;
   const text = String(value).replace(/\s+/g, ' ').trim();
@@ -245,12 +251,12 @@ export function resolveCategory(properties, dataset) {
 }
 
 export function buildRecord({ properties, geometry, fallbackObjectId, dataset }) {
-  const geomHash = sha256Hex(stableStringify(geometry));
+  const geomHash = shortHash(stableStringify(geometry));
   const attributes = selectAttributes(properties, dataset);
   const name = resolveName(properties, dataset);
   const category = resolveCategory(properties, dataset);
   const featureKey = resolveFeatureKey(properties, fallbackObjectId, geomHash, dataset);
-  const featureHash = sha256Hex(stableStringify({ geometry, name, category, attributes }));
+  const featureHash = shortHash(stableStringify({ geometry, name, category, attributes }));
   return { featureKey, name, category, attributes, geometry, geomHash, featureHash };
 }
 
