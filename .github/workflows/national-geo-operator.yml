@@ -14,9 +14,8 @@ on:
         default: main
         required: true
       command:
-        description: "migrate | probe | preview | ingest | refresh | status | enrich"
-        type: choice
-        options: [migrate, probe, preview, ingest, refresh, status, enrich]
+        description: "migrate | probe | preview | ingest | refresh | status | enrich | cleanup | reset-geo"
+        type: string
         default: status
       dataset:
         description: "Dataset id, comma-separated ids, or all"
