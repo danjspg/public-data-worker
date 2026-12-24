@@ -155,8 +155,10 @@ async function screenDatasetForTarget(client, { dataset, targetPolygonGeometry, 
     }
     const { rows: hits } = await client.query(`
       select f.feature_key, f.name, f.category, f.attributes,
-             case when $3 then st_area(st_intersection(f.geom, t.g)) else null end as intersection_area_m2,
-             case when $3 and $2 > 0 then round((st_area(st_intersection(f.geom, t.g)) / $2 * 100)::numeric, 2) else null end as overlap_percent
+             case when $3::boolean then st_area(st_intersection(f.geom, t.g)) else null end as intersection_area_m2,
+             case when $3::boolean and $2::double precision > 0
+               then round((st_area(st_intersection(f.geom, t.g)) / $2::double precision * 100)::numeric, 2)
+               else null end as overlap_percent
       from ondemand_features f, (select $1::geometry as g) t
       where st_intersects(f.geom, t.g)
       order by f.feature_key limit 25
