@@ -6,11 +6,12 @@ name: "[PUBLIC] National geographic refresh"
 # (or when forced manually). Each dataset runs independently so one failed
 # source cannot block the others, and failed refreshes never replace an active
 # snapshot. Completely independent of daily planning/ACPP/PPR ingestion and alerts.
+# PROTECTED STOP (24 December 2026): this workflow is disabled until the heavy
+# geographic staging architecture is moved to ephemeral PostGIS on standard
+# GitHub-hosted runners. No geographic ingestion or enrichment may run against
+# the Neon worker database in the meantime. The job guard below requires an
+# explicit repository variable even if this workflow is re-enabled.
 on:
-  schedule:
-    # Weekly metadata/cadence check (Monday 05:17 UTC). Most weeks this is a
-    # no-op because each dataset's next_check_at is gated by its own cadence.
-    - cron: "17 5 * * 1"
   workflow_dispatch:
     inputs:
       dataset:
@@ -35,6 +36,7 @@ concurrency:
 
 jobs:
   refresh:
+    if: ${{ vars.NATIONAL_GEO_NEON_STAGING_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:

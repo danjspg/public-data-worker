@@ -4,6 +4,13 @@ import { runIngest } from './ingest.mjs';
 import { probeDatasets, runRefresh } from './refresh.mjs';
 import { enrichGeometry, enrichPoint } from './enrich.mjs';
 import { buildStatusReport, renderStatusMarkdown } from './status.mjs';
+import {
+  RECLAIM_CONFIRMATION,
+  collectGeoManifest,
+  collectStorageReport,
+  reclaimDecision,
+  reclaimGeoSchema,
+} from './recovery.mjs';
 import { createWorkerClient, redactError, runMigrations, storageSummary, syncDatasetRegistry } from './store.mjs';
 
 export function parseArgs(argv = process.argv.slice(2)) {
@@ -71,6 +78,10 @@ async function main() {
     process.exitCode = payload.failures ? 1 : 0;
     return;
   }
+  if (command === 'reclaim' && !(args.confirm || process.env.GEO_RECLAIM_CONFIRMATION)) {
+    // Validate confirmation locally before opening a database connection.
+    throw new Error(`reclaim_confirmation_required: pass confirmation exactly "${RECLAIM_CONFIRMATION}"`);
+  }
 
   const client = createWorkerClient();
   await client.connect();
@@ -83,9 +94,90 @@ async function main() {
       await appendStepSummary(`### National geo migration\n\nApplied ${files.length} SQL file(s); registry datasets: ${DATASETS.length}; database size: ${storage.database_size}.\n`);
       return;
     }
-    if (command !== 'status' && command !== 'enrich') {
+    if (['ingest', 'refresh', 'cleanup', 'reset-geo'].includes(command)) {
       const schema = await client.query("select to_regclass('geo.datasets') as table_name");
       if (!schema.rows[0]?.table_name) throw new Error('geo_schema_not_initialised: run command=migrate first');
+    }
+    if (command === 'storage-report') {
+      const report = await collectStorageReport(client);
+      console.log('GEO_STORAGE_JSON_BEGIN');
+      console.log(JSON.stringify(report, null, 2));
+      console.log('GEO_STORAGE_JSON_END');
+      await appendStepSummary([
+        '### Worker storage report', '',
+        `Database size: **${report.database.database_size}** (${report.database.database_bytes} bytes).`,
+        `PostGIS installed: **${report.dependencies.postgis_present}**; geo schema present: **${report.dependencies.geo_schema_exists}**.`,
+        `Protected non-geo relations: **${report.protected.summary.relation_count}** (${report.protected.summary.table_count} tables, ${report.protected.summary.total_bytes} bytes).`,
+        '',
+      ].join('\n'));
+      return;
+    }
+    if (command === 'preflight') {
+      const report = await collectStorageReport(client);
+      const manifest = await collectGeoManifest(client);
+      const decision = reclaimDecision(report.dependencies);
+      const payload = {
+        command: 'preflight',
+        generated_at: report.generated_at,
+        database: report.database,
+        schemas: report.schemas,
+        extensions: report.extensions,
+        dependencies: report.dependencies,
+        decision,
+        protected: report.protected,
+        top_relations: report.top_relations,
+        geo_manifest_summary: {
+          initialised: manifest.initialised,
+          dataset_count: manifest.datasets?.length ?? 0,
+          snapshot_count: manifest.snapshots?.length ?? 0,
+          run_count: manifest.runs?.length ?? 0,
+          enrichment_results_rows: manifest.enrichment_results_rows ?? 0,
+          worker_job_checkpoints: manifest.worker_job_checkpoints?.map((row) => row.job_key) ?? [],
+        },
+      };
+      console.log('GEO_PREFLIGHT_JSON_BEGIN');
+      console.log(JSON.stringify(payload, null, 2));
+      console.log('GEO_PREFLIGHT_JSON_END');
+      await appendStepSummary([
+        '### Worker geo storage preflight', '',
+        `Database size: **${report.database.database_size}**; safe to reclaim geo staging: **${decision.allowed}**.`,
+        `Geo schema present: **${report.dependencies.geo_schema_exists}**; PostGIS present: **${report.dependencies.postgis_present}**; drop PostGIS: **${decision.drop_postgis}**.`,
+        `External geo dependents: **${report.dependencies.geo_external_dependents.length}**; external PostGIS dependents: **${report.dependencies.postgis_external_dependents.length}**.`,
+        `Protected non-geo tables: **${report.protected.summary.table_count}** (${report.protected.summary.total_bytes} bytes).`,
+        '',
+      ].join('\n'));
+      return;
+    }
+    if (command === 'manifest') {
+      const payload = await collectGeoManifest(client);
+      console.log('GEO_MANIFEST_JSON_BEGIN');
+      console.log(JSON.stringify(payload, null, 2));
+      console.log('GEO_MANIFEST_JSON_END');
+      await appendStepSummary([
+        '### Worker geo manifest', '',
+        `Initialised: **${payload.initialised}**; datasets: ${payload.datasets?.length ?? 0}; snapshots: ${payload.snapshots?.length ?? 0}; runs: ${payload.runs?.length ?? 0}; persisted enrichment rows: ${payload.enrichment_results_rows ?? 0}.`,
+        '',
+      ].join('\n'));
+      return;
+    }
+    if (command === 'reclaim') {
+      const confirmation = args.confirm || process.env.GEO_RECLAIM_CONFIRMATION || null;
+      const payload = await reclaimGeoSchema(client, {
+        confirmation,
+        log: (message) => console.log(message),
+      });
+      console.log('GEO_RECLAIM_JSON_BEGIN');
+      console.log(JSON.stringify(payload, null, 2));
+      console.log('GEO_RECLAIM_JSON_END');
+      await appendStepSummary([
+        '### Worker geo storage reclaim', '',
+        `Database size: **${payload.verification.database_size_before}** -> **${payload.verification.database_size_after}** (${payload.verification.database_bytes_reclaimed} bytes reclaimed).`,
+        `Protected operational objects preserved: **${payload.verification.protected_objects_preserved}**.`,
+        `Geo schema present after: **${payload.verification.geo_schema_present_after}**; PostGIS present after: **${payload.verification.postgis_present_after}**.`,
+        '',
+      ].join('\n'));
+      if (!payload.verification.protected_objects_preserved) process.exitCode = 1;
+      return;
     }
     if (command === 'ingest' || command === 'refresh') {
       const datasets = resolveDataset(datasetSelector);
