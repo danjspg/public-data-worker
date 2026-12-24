@@ -112,6 +112,24 @@ async function main() {
       if (args.json === 'true') console.log(JSON.stringify(report, null, 2));
       return;
     }
+    if (command === 'cleanup') {
+      const { rows: removed } = await client.query(`
+        with doomed as (
+          delete from geo.snapshots
+          where status in ('staging', 'failed')
+            and snapshot_id not in (select current_snapshot_id from geo.datasets where current_snapshot_id is not null)
+          returning snapshot_id, dataset_id
+        ) select count(*)::int as removed from doomed
+      `);
+      const { rowCount: supersededFeatures } = await client.query(`
+        delete from geo.features where snapshot_id in (select snapshot_id from geo.snapshots where status = 'superseded')
+      `);
+      await client.query('vacuum (analyze) geo.features').catch(() => {});
+      await client.query('vacuum (analyze) geo.snapshots').catch(() => {});
+      const storage = await storageSummary(client).catch(() => null);
+      console.log(JSON.stringify({ command: 'cleanup', removed_snapshots: removed[0]?.removed || 0, removed_superseded_features: supersededFeatures || 0, storage }, null, 2));
+      return;
+    }
     if (command === 'enrich') {
       const schema = await client.query("select to_regclass('geo.datasets') as table_name");
       if (!schema.rows[0]?.table_name) throw new Error('geo_schema_not_initialised: run command=migrate first');
