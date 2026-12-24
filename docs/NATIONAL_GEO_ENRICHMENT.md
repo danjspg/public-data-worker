@@ -312,30 +312,37 @@ artifacts). Workflow logs contain aggregate counts only.
 
 | Dataset | Source features | Accepted | Quarantined | Repaired | Logical storage (MB) | Runtime | Workflow run |
 |---|---:|---:|---:|---:|---:|---:|---|
-| NPWS SAC | 433 | 424 | 9 | 3 | 37.2 | 3m 24s | [51612453321](https://github.com/danjspg/public-data-worker/actions/runs/51612453321) |
-| NPWS SPA | 202 | 202 | 0 | 1 | 24.8 | 1m 34s | [51613523768](https://github.com/danjspg/public-data-worker/actions/runs/51613523768) |
-| NPWS NHA | 171 | 171 | 0 | 1 | 3.0 | 21s | [51613523768](https://github.com/danjspg/public-data-worker/actions/runs/51613523768) |
+| NPWS SAC (lean re-ingest) | 433 | 425 | 8 | 3 | 30.9 | 5m 03s | [51620974071](https://github.com/danjspg/public-data-worker/actions/runs/51620974071) |
+| NPWS SPA (lean re-ingest) | 202 | 202 | 0 | 1 | 18.3 | 2m 03s | [51620974071](https://github.com/danjspg/public-data-worker/actions/runs/51620974071) |
+| NPWS NHA (lean re-ingest) | 171 | 171 | 0 | 1 | 2.3 | 23s | [51620974071](https://github.com/danjspg/public-data-worker/actions/runs/51620974071) |
 | NPWS pNHA | 1,180 | 1,180 | 0 | 0 | 34.7 | 2m 47s | [51613523768](https://github.com/danjspg/public-data-worker/actions/runs/51613523768) |
 | NIAH Buildings | 48,327 | 48,327 | 0 | 0 | 29.4 | 57s | [51614514806](https://github.com/danjspg/public-data-worker/actions/runs/51614514806) |
 | SMR Sites | 151,308 | 140,429 | 10,879 | 0 | 76.7 | 2m 43s | [51614514806](https://github.com/danjspg/public-data-worker/actions/runs/51614514806) |
 | EPA Radon Risk (lean re-ingest) | 68,007 | 68,004 | 3 | 398 | 98.6 | 15m 51s | [51618185932](https://github.com/danjspg/public-data-worker/actions/runs/51618185932) |
-| **Total** | **269,628** | **258,737** | **10,891** | **403** | | | |
+| **Total** | **269,628** | **258,738** | **10,890** | **403** | | | |
 
 Notes:
 
-- The SAC/NIAH/SMR counts are from the first full ingest sequence. Storage
-  pressure from keeping full `geom_simple` copies, long attributes and full
-  hashes caused the worker project to reach its 1024 MB limit during the
-  first radon attempt (`51615223585`). The `geo` schema was then reset (only
-  `geo.*` rows; no existing worker table touched) and the lean configuration
-  was re-ingested: radon completed successfully at 98.6 MB logical storage
-  (`51618185932`). A combined lean re-ingest of the other layers was started;
-  it encountered a worker compute memory incident (Postgres login
-  `could not fork new process ... Cannot allocate memory`) after an extreme
-  SAC geometry hung in GEOS, and was cancelled. A 50,000-vertex guard was
-  added to `geo.ingest_page()` to prevent recurrence, and the schema/status
-  recovery commands remain available. See "Outstanding risks" for the final
-  compute recovery status.
+- The SAC/NIAH/SMR/pNHA counts combine the first full ingest sequence and
+  the lean re-ingest. Storage pressure from keeping full `geom_simple` copies,
+  long attributes and full hashes caused the worker project to reach its
+  1024 MB limit during the first radon attempt (`51615223585`). The `geo`
+  schema was then reset (only `geo.*` rows; no existing worker table touched)
+  and re-ingested with the lean configuration (no simplified copies, trimmed
+  attribute allowlists, 128-bit hashes): radon completed at 98.6 MB logical
+  storage (`51618185932`); the combined run `51620974071` published lean SAC,
+  SPA and NHA snapshots, then stalled inside the pNHA layer on an extreme
+  polygon geometry in GEOS. The run was cancelled; the worker compute then
+  entered a memory-exhausted state (`could not fork new process for
+  connection: Cannot allocate memory`), preventing further DB sessions at the
+  time of writing.
+- Mitigation applied in code: `geo.ingest_page()` now quarantines polygons over
+  50,000 vertices before GEOS (`geometry_exceeds_worker_validation_limit`).
+  Recovery command `reset-geo` and `cleanup` exist; after compute recovery,
+  run `migrate` (to install the guarded function) and resume
+  `national-geo-ingest.yml` for `npws_pnha,niah_buildings,smr_sites`. No
+  production activation depends on this; the worker compute incident is
+  isolated from all production pipelines.
 - The SAC quarantine (9) and SMR quarantine (10,879 unlocated placeholder
   records) are intentionally excluded from spatial enrichment; they are
   reported in `geo.quarantine` with reasons.
@@ -414,8 +421,19 @@ Notes:
 - **Storage growth:** PostGIS geometry and indexes are large for RZLT/SMR
   zones/GZT; monitor the worker DB plan and do not retain extra snapshots for
   those layers.
+- **Worker compute incident (24 Dec 2026):** an extreme pNHA polygon caused a
+  long-running GEOS validation query; after cancelling the run the Neon
+  compute remained unable to accept connections (`could not fork new process
+  for connection: Cannot allocate memory`). Production pipelines are
+  unaffected (separate database). Recovery steps: wait for compute restart or
+  restart the Neon compute in the console, run `national-geo-ingest.yml` with
+  `bootstrap=true` and `dataset=npws_pnha,niah_buildings,smr_sites` to install
+  the 50k-vertex guard and resume/rebuild; existing active SAC/SPA/NHA/radon
+  snapshots stay intact on compute recovery. Post-incident learning: never
+  call GEOS on unbounded polygons in worker SQL; keep the vertex guard.
 - **Temporary operator workflow:** `national-geo-operator.yml` can execute an
   allow-listed branch ref. It is manual-only and only receives
-  `WORKER_DATABASE_URL`, but should be removed after merge.
+  `WORKER_DATABASE_URL`, but should be removed after merge (also remove the
+  temporary `geo-diagnostic.yml`).
 - **Enrichment is screening only:** not a formal determination; legal review of
   wording and licences before production activation is recommended.

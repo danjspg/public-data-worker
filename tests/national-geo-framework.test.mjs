@@ -12,6 +12,7 @@ import {
 } from '../src/geo/geometry.mjs';
 import { ArcGisClient, ArcGisError, retryAfterMs } from '../src/geo/arcgis.mjs';
 import { createGeojsonSource } from '../src/geo/sources.mjs';
+import { enrichGeometry, enrichPoint } from '../src/geo/enrich.mjs';
 
 test('dataset registry has unique ids and explicit licence/coverage metadata for every enabled source', () => {
   const ids = DATASETS.map((dataset) => dataset.id);
@@ -241,4 +242,78 @@ test('GeoJSON normalisation builds stable keys and records the 128-bit hash leng
 test('invalid geometry validation catches out-of-range projected coordinates', () => {
   assert.equal(validateGeometryForSource({ type: 'Point', coordinates: [0.0016, -0.0133] }, { geometryKind: 'point', sourceCrs: 2157 }).ok, false);
   assert.equal(validateGeometryForSource({ type: 'Polygon', coordinates: [[[600000, 700000]]] }, { geometryKind: 'polygon', sourceCrs: 2157 }).ok, true);
+});
+
+function datasetRow(overrides = {}) {
+  return {
+    dataset_id: 'npws_sac', title: 'Special Areas of Conservation', publisher: 'NPWS',
+    priority: 'P1', category_group: 'environment', licence: 'CC BY 4.0', licence_url: 'https://creativecommons.org/licenses/by/4.0/',
+    attribution: 'NPWS (CC BY 4.0)', coverage: 'national', coverage_notes: null,
+    scope_note: 'Habitats Directive sites.', caveat: 'Geographic screening only.',
+    geometry_kind: 'polygon', enabled: true, status: 'active', licence_status: 'approved',
+    acceptance_reason: null, snapshot_id: 'snap-1', source_version: 'SAC @ 2026-07-30',
+    completed_at: new Date().toISOString(), content_hash: 'abc', feature_count: 1,
+    ...overrides,
+  };
+}
+
+test('enrichPoint distinguishes confirmed intersections, partial no-match and unavailable layers', async () => {
+  const rows = [
+    datasetRow(),
+    datasetRow({
+      dataset_id: 'gzt_current_zoning', title: 'Generalised Zoning Types', priority: 'P0', coverage: 'partial',
+      coverage_notes: 'Donegal absent from the current-plan layer.', snapshot_id: 'snap-2', scope_note: null,
+    }),
+    datasetRow({
+      dataset_id: 'opw_flood_maps', title: 'OPW Flood Maps', priority: 'P0', enabled: false, status: 'blocked',
+      acceptance_reason: 'Licence does not permit commercial reuse.', snapshot_id: null,
+    }),
+  ];
+  const queries = [];
+  const fakeClient = {
+    async query(sql, args = []) {
+      queries.push(sql);
+      if (/from geo\.datasets d/.test(sql)) return { rows };
+      if (/st_setsrid\(st_makepoint/.test(sql) && /st_intersects/.test(sql)) {
+        if (args[0] !== 'snap-1') return { rows: [] };
+        return { rows: [{ feature_key: '000014:3', name: 'Ballyallia Lake SAC', category: 'SAC', attributes: { SITECODE: '000014' }, total_matches: 1 }] };
+      }
+      if (/st_setsrid\(st_makepoint/.test(sql) && /st_dwithin/.test(sql)) return { rows: [] };
+      throw new Error(`unexpected query: ${sql.slice(0, 80)}`);
+    },
+  };
+  const result = await enrichPoint(fakeClient, { latitude: 53.35, longitude: -6.26, nearbyRadiusM: 300 });
+  assert.match(result.disclaimer, /not a formal planning/);
+  const byId = Object.fromEntries(result.results.map((item) => [item.dataset_id, item]));
+  assert.equal(byId.npws_sac.relation, 'intersects');
+  assert.equal(byId.npws_sac.matches[0].name, 'Ballyallia Lake SAC');
+  assert.equal(byId.npws_sac.snapshot.source_version, 'SAC @ 2026-07-30');
+  assert.equal(byId.gzt_current_zoning.relation, 'no_match');
+  assert.equal(byId.gzt_current_zoning.coverage_status, 'partial');
+  assert.ok(byId.gzt_current_zoning.caveats.some((caveat) => /Coverage is partial/.test(caveat)));
+  assert.equal(byId.opw_flood_maps.relation, 'unavailable');
+  assert.match(byId.opw_flood_maps.reason, /Licence/);
+  assert.equal(queries.filter((sql) => /geo\.features/.test(sql)).length, 3);
+  await assert.rejects(() => enrichPoint(fakeClient, { latitude: 999, longitude: 0 }), /latitude_out_of_range/);
+});
+
+test('enrichGeometry reports site-boundary overlap area and percentage', async () => {
+  const fakeClient = {
+    async query(sql) {
+      if (/from geo\.datasets d/.test(sql)) return { rows: [datasetRow({ scope_note: null })] };
+      if (/select st_area\(t\.g\)/.test(sql)) return { rows: [{ area_m2: 10000 }] };
+      if (/st_intersection/.test(sql) && /total_matches/.test(sql)) {
+        return { rows: [{ feature_key: '000014:3', name: 'Ballyallia Lake SAC', category: 'SAC', attributes: {}, intersection_area_m2: 2500, total_matches: 1 }] };
+      }
+      throw new Error(`unexpected query: ${sql.slice(0, 80)}`);
+    },
+  };
+  const result = await enrichGeometry(fakeClient, {
+    geometry: { type: 'Polygon', coordinates: [[[-6.27, 53.34], [-6.25, 53.34], [-6.25, 53.36], [-6.27, 53.36], [-6.27, 53.34]]] },
+    srid: 4326,
+  });
+  assert.equal(result.results[0].relation, 'intersects');
+  assert.equal(result.results[0].overlap_percent, 25);
+  assert.equal(result.results[0].matches[0].intersection_area_m2, 2500);
+  assert.equal(result.results[0].matches[0].overlap_percent, 25);
 });
