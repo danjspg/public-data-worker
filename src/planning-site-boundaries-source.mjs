@@ -170,6 +170,54 @@ export async function fetchBoundaryGeometriesByObjectIds(objectIds, {
  * unchanged count allows skipping an authority during incremental refreshes
  * (with periodic full verification still recommended).
  */
+async function fetchBoundaryAuthorityFeatureCount(planningAuthority, options) {
+  const where = `PlanningAuthority='${String(planningAuthority).replaceAll("'", "''")}'`
+  const params = new URLSearchParams({ where, returnCountOnly: "true", f: "json" })
+  const data = await fetchArcGisJson(`${NPAD_BOUNDARY_QUERY_URL}?${params}`, options)
+  const count = Number(data?.count)
+  if (!Number.isFinite(count) || count < 0) throw new Error("ArcGIS returned an invalid authority feature count")
+  return count
+}
+
+/**
+ * Downloads every attribute row for one planning authority (no geometry).
+ * Used by incremental refreshes so an unchanged ETL date never triggers a
+ * national attribute download or geometry refetch.
+ */
+export async function fetchBoundaryAttributesForAuthority(planningAuthority, {
+  pageSize = DEFAULT_BOUNDARY_PAGE_SIZE,
+  concurrency = 3,
+  fetchImpl = fetch,
+  sleepImpl = defaultSleep,
+  onPage = null,
+} = {}) {
+  if (!planningAuthority) throw new Error("planningAuthority is required")
+  const where = `PlanningAuthority='${String(planningAuthority).replaceAll("'", "''")}'`
+  const total = await fetchBoundaryAuthorityFeatureCount(planningAuthority, { fetchImpl, sleepImpl })
+  const rows = new Array(total)
+  const offsets = []
+  for (let offset = 0; offset < total; offset += pageSize) offsets.push(offset)
+  let next = 0
+  let pagesDone = 0
+  async function worker() {
+    while (true) {
+      const index = next
+      next += 1
+      if (index >= offsets.length) return
+      const offset = offsets[index]
+      const data = await fetchArcGisJson(boundaryAttributeQueryUrl({ offset, pageSize, where }), { fetchImpl, sleepImpl })
+      const features = Array.isArray(data?.features) ? data.features : []
+      for (let cursor = 0; cursor < features.length; cursor += 1) {
+        rows[offset + cursor] = features[cursor].attributes
+      }
+      pagesDone += 1
+      if (onPage) onPage({ pagesDone, pagesTotal: offsets.length, rows: offset + features.length })
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, offsets.length || 1)) }, worker))
+  return { total, rows: rows.filter(Boolean), sourceName: planningAuthority }
+}
+
 export async function fetchBoundaryAuthorityFreshness({ fetchImpl = fetch, sleepImpl = defaultSleep } = {}) {
   const statistics = encodeURIComponent(JSON.stringify([
     { statisticType: "count", onStatisticField: "OBJECTID", outStatisticFieldName: "feature_count" },

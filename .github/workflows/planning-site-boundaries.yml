@@ -1,0 +1,85 @@
+name: "[PUBLIC] Planning site boundary ingestion"
+
+# Resumable ingestion and reconciliation of the national Planning Application
+# Sites polygon layer. Preview is read-only and the default. Apply requires an
+# explicit manual dispatch from main and the pending boundary migration applied.
+on:
+  push:
+    branches: [feat/planning-site-boundaries]
+    paths:
+      - "src/planning-site-boundaries-sync.mjs"
+      - "src/planning-site-boundaries-lib.mjs"
+      - "src/planning-site-boundaries-source.mjs"
+      - "src/planning-site-boundary.mjs"
+      - ".github/workflows/planning-site-boundaries.yml"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Preview (no writes) or apply (production writes, main only)"
+        type: choice
+        options: [preview, apply]
+        default: preview
+      limit:
+        description: "Maximum changed source rows this run (0 = unlimited)"
+        required: false
+        default: "500"
+      full:
+        description: "Ignore ETL freshness shortcut and sweep every selected authority"
+        type: boolean
+        default: false
+      refetch_geometry:
+        description: "Refetch geometry for all source rows (repair)"
+        type: boolean
+        default: false
+      authority:
+        description: "Optional comma-separated authority codes (forces full sweep for them)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: planning-site-boundaries
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Preview or apply national planning site boundaries
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'preview' }}
+          LIMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.limit || '250' }}
+          FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.full || 'false' }}
+          REFETCH_GEOMETRY: ${{ github.event_name == 'workflow_dispatch' && inputs.refetch_geometry || 'false' }}
+          AUTHORITY: ${{ github.event_name == 'workflow_dispatch' && inputs.authority || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$MODE" = "apply" ] && [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "Apply mode is only allowed from main. Use preview on feature branches." >&2
+            exit 1
+          fi
+          args=(--limit="$LIMIT")
+          if [ "$MODE" = "apply" ]; then args+=(--apply); else args+=(--preview); fi
+          if [ "$FULL" = "true" ]; then args+=(--full); fi
+          if [ "$REFETCH_GEOMETRY" = "true" ]; then args+=(--refetch-geometry); fi
+          if [ -n "$AUTHORITY" ]; then args+=(--authority="$AUTHORITY"); fi
+          node src/planning-site-boundaries-sync.mjs "${args[@]}" | tee sync-output.log
+      - name: Publish aggregate sync summary
+        if: always()
+        run: |
+          if [ -f sync-output.log ]; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 25 sync-output.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi

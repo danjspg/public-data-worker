@@ -617,12 +617,15 @@ export function arcgisBoundaryAttributeSignature(attributes = {}) {
     const factor = 10 ** digits
     return String(Math.round(number * factor) / factor)
   }
+  // ETL_DATE is deliberately excluded: the national layer stamps every row of
+  // an authority with the same latest ETL date, so including it would mark the
+  // whole authority changed on every republication. It is stored separately as
+  // provenance (source_etl_date) instead.
   const payload = [
     String(attributes.OBJECTID ?? ""),
     cleanBoundaryText(attributes.PlanningAuthority, 120),
     cleanBoundaryText(attributes.ApplicationNumber, 120),
     String(attributes.ReceivedDate ?? ""),
-    String(attributes.ETL_DATE ?? ""),
     round(attributes.AreaofSite, 4),
     round(attributes.Shape__Area, 2),
     round(attributes.Shape__Length, 2),
