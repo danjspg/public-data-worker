@@ -171,9 +171,13 @@ begin
   ), repaired_stage as (
     select p.*,
       (p.g0 is not null and not st_isempty(p.g0)) as has_geom,
-      case when p.g0 is null then false else st_isvalid(p.g0) end as was_valid,
+      (p.g0 is not null and st_npoints(p.g0) > 50000) as too_large,
       case
-        when p.g0 is null or st_isempty(p.g0) then null
+        when p.g0 is null or st_isempty(p.g0) or st_npoints(p.g0) > 50000 then false
+        else st_isvalid(p.g0)
+      end as was_valid,
+      case
+        when p.g0 is null or st_isempty(p.g0) or st_npoints(p.g0) > 50000 then null
         when st_isvalid(p.g0) then p.g0
         else st_makevalid(p.g0)
       end as g1
@@ -209,6 +213,7 @@ begin
       (s.has_geom and not s.was_valid) as was_repaired,
       case
         when s.reason_hint is not null then left(s.reason_hint, 200)
+        when s.too_large then 'geometry_exceeds_worker_validation_limit'
         when not s.has_geom then 'empty_or_missing_geometry'
         when p_geometry_kind = 'point' then 'invalid_point_geometry'
         when p_geometry_kind = 'polygon' then 'invalid_or_non_polygon_geometry'

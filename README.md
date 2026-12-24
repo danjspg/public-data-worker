@@ -20,6 +20,27 @@ National planning-reference backfill and reconciliation run here on free standar
 - Existing worker infrastructure: durable cursors/counters live in `worker_jobs` (no new tables). Public logs contain aggregate counts only; scripts never log proposal text, addresses, references, IDs or credentials and upload no artifacts.
 - Repository secrets required and already used by worker jobs: `WORKER_DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. See `docs/PLANNING_DEVELOPMENT_LINKS.md`.
 
+## National geographic enrichment (staging only)
+
+The isolated `geo` schema in the worker database stages validated national
+geographic datasets (NPWS designated areas, NIAH, SMR located records, EPA
+radon risk) for point/site-boundary screening and future OpenList Site
+Intelligence. Heavy processing runs only on free standard public-repository
+GitHub-hosted runners; no production Supabase table or Cloudflare Worker is
+touched.
+
+- Manual resumable imports: `.github/workflows/national-geo-ingest.yml`
+  (`workflow_dispatch` only).
+- Single scheduled refresh orchestrator: `.github/workflows/national-geo-refresh.yml`
+  (weekly metadata/cadence check; downloads only when source fingerprint changes).
+- Framework: `src/geo/`, schema: `sql/geo/001_geo_schema.sql`, tests:
+  `tests/national-geo-framework.test.mjs`.
+- Full inventory, storage findings, enrichment interface and safe rollout plan:
+  `docs/NATIONAL_GEO_ENRICHMENT.md`.
+
+Repository secret required: `WORKER_DATABASE_URL` only. Geo workflows do not
+receive production Supabase or Cloudflare credentials.
+
 ## Historical appeal catch-up
 
 `.github/workflows/historical-appeals.yml` runs a bounded public-source scan three times daily. It resumes from a durable cursor in `worker_jobs`, stores source state in `source_state`, and emits only newly discovered appeal-reference deltas into `change_events`.

@@ -24,8 +24,12 @@ production deployment is modified by the ingestion pipeline.
   `workflow_dispatch` only. Scheduled checks are a single shared weekly
   orchestrator gated by per-dataset cadence in the database.
 - **Source geometry stays accurate.** `geo.features.geom` holds the transformed
-  source geometry (EPSG:2157 ITM); `geo.features.geom_simple` holds a separate
-  simplified display geometry where configured. The two are never conflated.
+  source geometry (EPSG:2157 ITM). The schema also has a separate
+  `geom_simple` column for simplified display geometry, but under the verified
+  1024 MB worker project limit it is intentionally left unpopulated so that no
+  redundant copy consumes the limited staging budget; simplified display
+  geometry can be derived when a map tile/R2 publication is approved. The two
+  are distinct columns and are never conflated.
 - **Atomic, resumable snapshots.** A new snapshot is built in staging pages,
   validated, then published in one transaction that updates the dataset's
   `current_snapshot_id`. A failed or interrupted refresh leaves the previous
@@ -46,8 +50,8 @@ reuse with attribution subject to normal legal review.
 
 | Priority | Dataset | Publisher | Licence | Source / format | Geometry, CRS | Source features | Change signal | Refresh cadence | Decision |
 |---|---|---|---|---|---:|---|---|---|---|---|
-| P0 | Residential Zoned Land Tax - Final Map 2026 (`rzlt_final_map`) | Department of Housing, Local Government and Heritage | CC BY 4.0 | ArcGIS FeatureServer | Polygon, EPSG:2157 | 296,293 | `editingInfo` + count | Monthly check (publication-driven) | **Ingested** (30/31 local authorities; Donegal gap documented) |
-| P0 | Generalised Zoning Types - Current Plans (`gzt_current_zoning`) | DHLGH / MyPlan.ie | CC BY 4.0 | ArcGIS FeatureServer | Polygon, EPSG:2157 | 86,686 | `editingInfo` + count | Monthly check (publication-driven) | **Ingested** (30 local-authority codes; harmonised non-statutory baseline; statutory maps remain authoritative) |
+| P0 | Residential Zoned Land Tax - Final Map 2026 (`rzlt_final_map`) | Department of Housing, Local Government and Heritage | CC BY 4.0 | ArcGIS FeatureServer | Polygon, EPSG:2157 | 296,293 | `editingInfo` + count | Monthly check (publication-driven) | **Validated, deferred — storage blocked.** Source probe/normalisation passed, but the verified 1024 MB worker Neon project limit cannot hold this layer alongside existing worker data. Configuration retained (disabled) for after an approved storage expansion or snapshot archive. |
+| P0 | Generalised Zoning Types - Current Plans (`gzt_current_zoning`) | DHLGH / MyPlan.ie | CC BY 4.0 | ArcGIS FeatureServer | Polygon, EPSG:2157 | 86,686 | `editingInfo` + count | Monthly check (publication-driven) | **Validated, deferred — storage blocked.** Harmonised non-statutory baseline; large polygon layer does not fit the verified 1024 MB worker Neon project limit alongside existing worker data. Configuration retained (disabled). |
 | P0 | OPW Flood Maps / national flood extents | Office of Public Works | CC BY-NC-ND 4.0 | S3 shapefiles / WMS | Polygon, EPSG:2157 | n/a | n/a | n/a | **Rejected — licence blocked.** data.gov.ie flood extents are CC BY-NC-ND 4.0; floodinfo.ie FAQ states the maps cannot be used for commercial purposes. Requires an OPW licence agreement. |
 | P0 | Records of Protected Structures | 31 planning authorities | Mixed | Per-authority CSV/GeoJSON/ArcGIS | Mixed | n/a | n/a | n/a | **Deferred — fragmented.** No official national collated open dataset validated. HeritageMaps.ie collation does not state an open reuse licence. |
 | P0 | Architectural Conservation Areas | 31 planning authorities | Mixed | Per-authority GIS | Polygon | n/a | n/a | n/a | **Deferred — fragmented + licence clarity.** HeritageMaps.ie collation disclaimer is not a reuse licence. |
@@ -57,8 +61,8 @@ reuse with attribution subject to normal legal review.
 | P1 | Natural Heritage Areas (`npws_nha`) | NPWS, DHLGH | CC BY 4.0 | ArcGIS FeatureServer (layer 2) | Polygon, EPSG:2157 | 171 | `editingInfo` + count | Six-monthly check | **Ingested** |
 | P1 | Proposed Natural Heritage Areas (`npws_pnha`) | NPWS, DHLGH | CC BY 4.0 | ArcGIS FeatureServer (layer 1) | Polygon, EPSG:2157 | 1,180 | `editingInfo` + count | Six-monthly check | **Ingested** |
 | P1 | National Inventory of Architectural Heritage Buildings (`niah_buildings`) | DHLGH | CC BY 4.0 | ArcGIS FeatureServer | Point, EPSG:2157 | 48,327 | `editingInfo` + count | Annual check | **Ingested** |
-| P1 | Sites and Monuments Record (`smr_sites`) | National Monuments Service, DHLGH | CC BY 4.0 | ArcGIS FeatureServer | Point, EPSG:2157 | 151,308 | `editingInfo` + count | Six-monthly check | **Ingested** |
-| P1 | SMR Notification Zones (`smr_zones`) | National Monuments Service, DHLGH | CC BY 4.0 | ArcGIS FeatureServer | Polygon, EPSG:2157 | 81,409 | `editingInfo` + count | Six-monthly check | **Ingested** |
+| P1 | Sites and Monuments Record (`smr_sites`) | National Monuments Service, DHLGH | CC BY 4.0 | ArcGIS FeatureServer | Point, EPSG:2157 | 151,308 (140,429 with usable location) | `editingInfo` + count | Six-monthly check | **Ingested** (10,879 unlocated source records quarantined: placeholder null-island geometry / ITM 0,0) |
+| P1 | SMR Notification Zones (`smr_zones`) | National Monuments Service, DHLGH | CC BY 4.0 | ArcGIS FeatureServer | Polygon, EPSG:2157 | 81,409 | `editingInfo` + count | Six-monthly check | **Validated, deferred — storage blocked.** Large polygon geometries cannot fit the verified 1024 MB worker Neon project limit alongside existing worker data. Configuration retained (disabled). |
 | P1 | Radon Risk Map of Ireland (`epa_radon_risk`) | Environmental Protection Agency | CC BY 4.0 | ArcGIS FeatureServer (EPA hosted) | Polygon, EPSG:29902 → transformed to EPSG:2157 | 68,007 | `editingInfo` + count | Annual check | **Ingested** |
 | P2 | Landslide Susceptibility Classification 1:50,000 (`gsi_landslide_susceptibility`) | Geological Survey Ireland | CC BY 4.0 | ArcGIS MapServer at `gsi.geodata.gov.ie` | Polygon, EPSG:2157 | unknown | n/a | n/a | **Blocked — source host unreachable from GitHub-hosted runners** (`fetch failed` locally and in two Actions probes). Revisit if the host/alternative official endpoint becomes reachable. |
 | P2 | Derelict Sites Registers | 31 planning authorities | Mixed | Per-authority PDF/GIS | Mixed | n/a | n/a | n/a | **Deferred.** Fragmented, inconsistent formats; low value relative to maintenance. |
@@ -126,9 +130,10 @@ Key behaviours:
 - **Snapshots and atomic publication:** each ingest creates a staging snapshot;
   only after all pages and accounting checks pass is it marked validated and
   activated in a transaction with an advisory lock. The previous active
-  snapshot is marked superseded; feature retention is configurable (current
-  only for large layers, current + previous for small layers). Snapshot
-  metadata is kept for audit; failures never replace the active snapshot.
+  snapshot is marked superseded; only the active snapshot's feature rows are
+  retained under the current 1024 MB project budget (snapshot metadata, hashes
+  and run history are kept for audit). A failed or interrupted refresh never
+  replaces the active snapshot.
 - **Quarantine:** bad records are recorded in `geo.quarantine` with a bounded
   reason/details payload (no raw geometry), and reported in status.
 - **Bounded retries:** 408/425/429/5xx and ArcGIS 429/498/503/504 are retried
@@ -269,16 +274,33 @@ Verified facts:
   with PostGIS 3.5.7 available. PostGIS was installed in the worker database;
   database size before geo objects was 641–649 MB; `geo` tables started at
   ~56 kB.
-- Storage added by staging is measured after each ingest (see results below).
-  The heavy layers are RZLT and SMR zones plus GZT; only one active snapshot
-  (plus a transient staging copy during refresh) is retained for them.
-- Recurring Neon storage cost depends on the existing plan's included storage.
-  At the measured staging size, if the worker database is on a plan that
-  includes >= 2× current size there is no incremental charge; if storage is
-  billed per extra GB-month, the incremental cost is proportional to the
-  measured GB above. This must be checked against the Neon account plan before
-  activation; no paid upgrade or service was purchased.
-- No paid API, R2 bucket, Cloudflare compute, or new service was introduced.
+- **Verified hard constraint:** during the first full ingest sequence the
+  project returned `could not extend file because project size limit (1024 MB)
+  has been exceeded` at a 941 MB database size (existing worker tables plus
+  full-geometry NPWS/NIAH/SMR staging and partial radon staging). The worker
+  Neon project therefore has a **1024 MB project size limit** (~375 MB usable
+  headroom above the 649 MB baseline). This was verified empirically, not
+  assumed.
+- To operate within that limit the `geo` schema was reset (geo tables only;
+  no existing worker table touched) and re-ingested with: no simplified
+  display copies stored, trimmed attribute allowlists (dropping long repeated
+  descriptions/URLs), and 128-bit per-feature hashes. This fits the small/
+  medium layers (NPWS designated areas, NIAH, located SMR points, EPA radon)
+  while leaving headroom for refreshes.
+- **Storage-blocked heavy layers:** RZLT Final Map (296,293 parcels), GZT
+  current zoning (86,686 polygons) and SMR notification zones (81,409 large
+  polygons) were validated (source probe, counts, sample normalisation) but
+  cannot be staged in full in the 1024 MB project alongside existing worker
+  data. Their configurations are retained but disabled. Activating them
+  requires either an approved worker storage expansion or an approved external
+  snapshot archive (e.g. R2/GitHub release asset) plus a streaming enrich
+  precompute path; no paid upgrade or new service was introduced.
+- Recurring cost: standard GitHub-hosted runners on a public repository are
+  free; no artifacts are uploaded. Neon cost does not increase at the current
+  measured size because staging remains inside the existing project's 1024 MB
+  limit; there is no incremental paid service. Any expansion for the
+  storage-blocked layers requires separate approval and a Neon plan/price
+  check before activation.
 
 ## 8. Validation, tests and operational checks
 
