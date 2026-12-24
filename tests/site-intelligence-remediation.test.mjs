@@ -33,7 +33,6 @@ import {
 } from '../src/geo/incremental-state.mjs';
 import {
   buildDatasetQueryUrl,
-  datasetOutFields,
 } from '../src/geo/ondemand-screening.mjs';
 import {
   chunkList,
@@ -304,7 +303,7 @@ test('workflows enforce protected read-only canonical validation, preview defaul
   assert.match(benchmarkWorkflow, /benchmark-precompute\.mjs/);
 });
 
-test('on-demand query outFields uses only valid feature service fields including OBJECTID', () => {
+test('on-demand query requests full source attributes for normalisation while publishing compact attributes', () => {
   const dataset = {
     id: 'rzlt_final_map', sourceType: 'arcgis',
     serviceUrl: 'https://example.test/FeatureServer', layerId: 0,
@@ -312,14 +311,10 @@ test('on-demand query outFields uses only valid feature service fields including
     attributeFields: ['ZONE_GZT', 'DATE_ADDED'], dateFields: ['DATE_ADDED'],
     categoryField: 'ZONE_GZT',
   };
-  const fields = datasetOutFields(dataset).split(',');
-  assert.ok(fields.includes('OBJECTID'));
-  assert.ok(!fields.includes('FID'));
-  assert.ok(fields.includes('PARCEL_ID'));
-  assert.ok(fields.includes('ZONE_GZT'));
   const url = new URL(buildDatasetQueryUrl(dataset, { west: -8.5, south: 51.8, east: -8.49, north: 51.81 }));
   assert.equal(url.searchParams.get('f'), 'geojson');
-  assert.ok(!url.searchParams.get('outFields').split(',').includes('FID'));
+  assert.equal(url.searchParams.get('outFields'), '*');
+  assert.equal(url.searchParams.get('resultRecordCount'), '1000');
 });
 
 test('pending canonical boundary SQL migration is present and bounded', async () => {
