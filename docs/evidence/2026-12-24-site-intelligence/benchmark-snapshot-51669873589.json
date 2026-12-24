@@ -1,0 +1,86 @@
+﻿
+{
+  "generated_at": "2026-12-24T21:28:14.912Z",
+  "source_count": 2,
+  "fingerprint_checks": [
+    {
+      "dataset_id": "niah_buildings",
+      "ok": true,
+      "count": 48327,
+      "source_version": "NIAHBuildings @ 2025-04-03T15:41:03.591Z",
+      "fingerprint": "d89a2f0bd0b5e6d6fbffdfd9f28f0b13cba0cb66f49e0e66a3753f3c46eabf06",
+      "runtime_ms": 96
+    },
+    {
+      "dataset_id": "smr_sites",
+      "ok": true,
+      "count": 151308,
+      "source_version": "SMROpenData @ 2026-06-04T14:54:42.333Z",
+      "fingerprint": "55d817f8f86187bfee56d15de02a55bcaa6f2d3cb74d1ec7c5317aaef3356865",
+      "runtime_ms": 453
+    }
+  ],
+  "official_samples": [
+    {
+      "dataset_id": "niah_buildings",
+      "count": 48327,
+      "sample_features": 40,
+      "metadata_requests": 3,
+      "page_runtime_ms": 292,
+      "features_per_second": 137,
+      "sample_raw_bytes": 41801,
+      "gzip_bytes": 6732,
+      "gzip_ratio": 0.161,
+      "brotli_bytes": 6612,
+      "brotli_ratio": 0.1582,
+      "per_feature_raw_bytes": 1045,
+      "estimated_total_raw_bytes": 50502923,
+      "estimated_total_gzip_bytes": 8133434,
+      "estimated_total_brotli_bytes": 7988453,
+      "runtime_ms": 320
+    },
+    {
+      "dataset_id": "smr_sites",
+      "count": 151308,
+      "sample_features": 40,
+      "metadata_requests": 3,
+      "page_runtime_ms": 251,
+      "features_per_second": 159.4,
+      "sample_raw_bytes": 55807,
+      "gzip_bytes": 13245,
+      "gzip_ratio": 0.2373,
+      "brotli_bytes": 12956,
+      "brotli_ratio": 0.2322,
+      "per_feature_raw_bytes": 1395,
+      "estimated_total_raw_bytes": 211101139,
+      "estimated_total_gzip_bytes": 50101862,
+      "estimated_total_brotli_bytes": 49008661,
+      "runtime_ms": 264
+    }
+  ],
+  "snapshot_exports": [
+    {
+      "dataset_id": "niah_buildings",
+      "source_features": 48327,
+      "exported_features": 48327,
+      "compression": "gzip",
+      "raw_bytes": 19680900,
+      "compressed_bytes": 3981372,
+      "ratio": 0.2023,
+      "export_features_per_second": 80411,
+      "runtime_ms": 601
+    },
+    {
+      "dataset_id": "smr_sites",
+      "source_features": 140429,
+      "exported_features": 140429,
+      "compression": "gzip",
+      "raw_bytes": 54287075,
+      "compressed_bytes": 11138896,
+      "ratio": 0.2052,
+      "export_features_per_second": 89161.3,
+      "runtime_ms": 1575
+    }
+  ]
+}
+

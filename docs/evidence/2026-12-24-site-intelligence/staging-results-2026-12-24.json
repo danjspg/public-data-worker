@@ -1,0 +1,131 @@
+{
+  "generated_at": "2026-12-24T21:40:00.000Z",
+  "workflow": ".github/workflows/national-geo-ephemeral-backfill.yml",
+  "environment": "public GitHub-hosted ubuntu-latest runner with throwaway postgis/postgis:16-3.4 service container; preview publish=false; no production/Neon geometry writes",
+  "datasets": [
+    {
+      "dataset_id": "rzlt_final_map",
+      "run_id": 51667917638,
+      "source_version": "Residential Zoned Land Tax - Final Map for 2026 - Publication date: 2026-01-31 @ 2026-02-06T16:40:22.633Z",
+      "features_downloaded": 296293,
+      "accepted": 295841,
+      "rejected": 0,
+      "repaired": 89,
+      "duplicates": 452,
+      "logical_storage_bytes": 200245088,
+      "runtime_ms": 689563,
+      "ephemeral_database_size": "315 MB"
+    },
+    {
+      "dataset_id": "gzt_current_zoning",
+      "run_id": 51669864049,
+      "source_version": "MasterGZTFeatureClass @ 2026-10-22T14:27:29.010Z",
+      "features_downloaded": 86686,
+      "accepted": 86684,
+      "rejected": 2,
+      "rejected_reason": "geometry_exceeds_worker_validation_limit",
+      "repaired": 304,
+      "duplicates": 0,
+      "logical_storage_bytes": 145622688,
+      "runtime_ms": 413130,
+      "ephemeral_database_size": "196 MB"
+    },
+    {
+      "dataset_id": "smr_zones",
+      "run_id": 51669867308,
+      "source_version": "SMRZoneOpenData @ 2026-06-04T11:56:36.152Z",
+      "features_downloaded": 81409,
+      "accepted": 81156,
+      "rejected": 1,
+      "rejected_reason": "projected_coordinate_out_of_range",
+      "repaired": 456,
+      "duplicates": 252,
+      "logical_storage_bytes": 128987833,
+      "runtime_ms": 353733,
+      "ephemeral_database_size": "178 MB"
+    },
+    {
+      "dataset_id": "npws_sac",
+      "run_id": 51669870420,
+      "accepted": 415,
+      "rejected": 18,
+      "rejected_reason": "geometry_exceeds_worker_validation_limit",
+      "repaired": 3,
+      "duplicates": 0,
+      "logical_storage_bytes": 21533739,
+      "runtime_ms": 216202
+    },
+    {
+      "dataset_id": "npws_spa",
+      "run_id": 51669870420,
+      "accepted": 199,
+      "rejected": 3,
+      "rejected_reason": "geometry_exceeds_worker_validation_limit",
+      "repaired": 1,
+      "duplicates": 0,
+      "logical_storage_bytes": 16848326,
+      "runtime_ms": 101705
+    },
+    {
+      "dataset_id": "npws_nha",
+      "run_id": 51669870420,
+      "accepted": 171,
+      "rejected": 0,
+      "repaired": 1,
+      "duplicates": 0,
+      "logical_storage_bytes": 2404618,
+      "runtime_ms": 13251
+    },
+    {
+      "dataset_id": "npws_pnha",
+      "run_id": 51669870420,
+      "accepted": 1177,
+      "rejected": 3,
+      "rejected_reason": "geometry_exceeds_worker_validation_limit",
+      "repaired": 0,
+      "duplicates": 0,
+      "logical_storage_bytes": 24758474,
+      "runtime_ms": 145428
+    },
+    {
+      "dataset_id": "niah_buildings",
+      "run_id": 51669873589,
+      "accepted": 48327,
+      "rejected": 0,
+      "repaired": 0,
+      "duplicates": 0,
+      "logical_storage_bytes": 18511343,
+      "runtime_ms": 12540
+    },
+    {
+      "dataset_id": "smr_sites",
+      "run_id": 51669873589,
+      "accepted": 140429,
+      "rejected": 10879,
+      "rejected_reason": "unlocated placeholder geometry (ITM 0,0 / null island)",
+      "repaired": 0,
+      "duplicates": 0,
+      "logical_storage_bytes": 47543403,
+      "runtime_ms": 59212
+    },
+    {
+      "dataset_id": "epa_radon_risk",
+      "run_id": 51669877174,
+      "source_version": "Radon Risk Map of Ireland @ 2023-11-03T16:10:41.084Z",
+      "features_downloaded": 68007,
+      "accepted": 67997,
+      "rejected": 10,
+      "rejected_reason": "geometry_exceeds_worker_validation_limit",
+      "repaired": 391,
+      "duplicates": 0,
+      "logical_storage_bytes": 93466402,
+      "runtime_ms": 727800,
+      "ephemeral_database_size": "135 MB"
+    }
+  ],
+  "notes": [
+    "Split runs were executed to keep each ephemeral job bounded; every run started from an empty throwaway PostGIS container and wrote no production or Neon geometry.",
+    "RZLT/GZT/SMR zones were previously storage-blocked in the 1024 MB worker Neon database and are now staged in ephemeral PostGIS as designed.",
+    "Vertex-guard quarantines above 50,000 vertices are explicit coverage gaps and are surfaced in quarantine/status; they are not treated as absence of designations."
+  ]
+}

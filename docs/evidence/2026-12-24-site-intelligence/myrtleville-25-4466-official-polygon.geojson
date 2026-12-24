@@ -1,0 +1,62 @@
+{
+ "type": "Feature",
+ "id": 82204,
+ "geometry": {
+  "type": "Polygon",
+  "coordinates": [
+   [
+    [
+     -8.29432778082581,
+     51.785588661824
+    ],
+    [
+     -8.29523576769089,
+     51.7853842709382
+    ],
+    [
+     -8.29526030806826,
+     51.7853763274641
+    ],
+    [
+     -8.29537408533274,
+     51.7855595814966
+    ],
+    [
+     -8.29546182415453,
+     51.7857008406381
+    ],
+    [
+     -8.29549805204129,
+     51.7857717500789
+    ],
+    [
+     -8.29454022291021,
+     51.7859027332648
+    ],
+    [
+     -8.29446306618118,
+     51.7857973512527
+    ],
+    [
+     -8.29432778082581,
+     51.785588661824
+    ]
+   ]
+  ]
+ },
+ "properties": {
+  "OBJECTID": 82204,
+  "PlanningAuthority": "Cork County Council",
+  "ApplicationNumber": "25/4466",
+  "ReceivedDate": 1742256000000,
+  "ETL_DATE": 1794182400000,
+  "AreaofSite": null,
+  "Shape__Area": 7512.59521484375,
+  "Shape__Length": 357.06239951798136,
+  "ApplicationStatus": "Application Closed                               ",
+  "ApplicationType": "Permission                                            ",
+  "Decision": "Conditional Permission        ",
+  "LinkAppDetails": "https://planning.agileapplications.ie/corkcoco/application-details/?ref=25/4466",
+  "SiteId": null
+ }
+}
