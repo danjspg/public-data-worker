@@ -20,23 +20,28 @@ National planning-reference backfill and reconciliation run here on free standar
 - Existing worker infrastructure: durable cursors/counters live in `worker_jobs` (no new tables). Public logs contain aggregate counts only; scripts never log proposal text, addresses, references, IDs or credentials and upload no artifacts.
 - Repository secrets required and already used by worker jobs: `WORKER_DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. See `docs/PLANNING_DEVELOPMENT_LINKS.md`.
 
-## National geographic enrichment (staging only)
+## National geographic enrichment (stopped; Neon staging removed)
 
-The isolated `geo` schema in the worker database stages validated national
-geographic datasets (NPWS designated areas, NIAH, SMR located records, EPA
-radon risk) for point/site-boundary screening and future OpenList Site
-Intelligence. Heavy processing runs only on free standard public-repository
-GitHub-hosted runners; no production Supabase table or Cloudflare Worker is
-touched.
+The experimental `geo` schema in the worker Neon database was removed during
+the 24 December 2026 P0 capacity recovery (database 1,044 MB -> 649 MB).
+Geographic refresh/ingest/precompute workflows are disabled and guarded by
+`NATIONAL_GEO_NEON_STAGING_ENABLED`; heavy geographic processing must move to
+ephemeral PostGIS on standard public GitHub-hosted runners before reactivation.
+The official-source registry and reproducible pipeline code remain in
+`src/geo/`, with provenance/evidence and retention recommendations in
+`docs/GEO_STORAGE_RECOVERY_2026-12-24.md`.
 
-- Manual resumable imports: `.github/workflows/national-geo-ingest.yml`
-  (`workflow_dispatch` only).
-- Single scheduled refresh orchestrator: `.github/workflows/national-geo-refresh.yml`
-  (weekly metadata/cadence check; downloads only when source fingerprint changes).
-- Framework: `src/geo/`, schema: `sql/geo/001_geo_schema.sql`, tests:
-  `tests/national-geo-framework.test.mjs`.
-- Full inventory, storage findings, enrichment interface and safe rollout plan:
-  `docs/NATIONAL_GEO_ENRICHMENT.md`.
+- Stopped workflows: `national-geo-refresh.yml`, `national-geo-ingest.yml`,
+  `national-geo-precompute.yml` (disabled; explicit staging guard).
+- Read-only/maintenance workflow: `national-geo-maintenance.yml`
+  (`status`, `preflight`, `manifest`, `storage-report`; confirmation-gated
+  `reclaim`).
+- Framework: `src/geo/`, schema reference: `sql/geo/001_geo_schema.sql`, tests:
+  `tests/national-geo-framework.test.mjs` and
+  `tests/national-geo-recovery.test.mjs`.
+- Full inventory, storage findings, provenance evidence, enrichment interface and
+  safe rollout plan: `docs/NATIONAL_GEO_ENRICHMENT.md` and
+  `docs/GEO_STORAGE_RECOVERY_2026-12-24.md`.
 
 Repository secret required: `WORKER_DATABASE_URL` only. Geo workflows do not
 receive production Supabase or Cloudflare credentials.
