@@ -121,7 +121,11 @@ export async function fetchArcGisJson(url, {
           const parsed = new URL(url)
           endpoint = `${parsed.hostname}${parsed.pathname}`
         } catch {}
-        throw new ArcGisRequestError(`ArcGIS HTTP ${response.status} (${endpoint})`, { status: response.status, retryable, body: endpoint })
+        let responseDetail = ""
+        try {
+          responseDetail = (await response.text()).replace(/\s+/g, " ").trim().slice(0, 220)
+        } catch {}
+        throw new ArcGisRequestError(`ArcGIS HTTP ${response.status} (${endpoint})${responseDetail ? `: ${responseDetail}` : ""}`, { status: response.status, retryable, body: responseDetail })
       }
       const data = await response.json()
       if (data?.error) {
