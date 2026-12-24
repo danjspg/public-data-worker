@@ -74,6 +74,11 @@ export function resolveIncrementalCursor(existing, {
   };
 }
 
+export function combineIncrementalApplicationPages(sameTimestampRows = [], newerRows = [], limit = 10) {
+  const max = Math.max(0, Number(limit) || 0);
+  return [...sameTimestampRows, ...newerRows].slice(0, max);
+}
+
 export function advanceIncrementalCursor(cursor, targets = []) {
   const last = Array.isArray(targets) && targets.length ? targets[targets.length - 1] : null;
   if (!last) return { ...cursor };

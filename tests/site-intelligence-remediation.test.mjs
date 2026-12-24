@@ -29,6 +29,7 @@ import {
   INCREMENTAL_MAX_LIMIT,
   advanceIncrementalCursor,
   buildIncrementalCursor,
+  combineIncrementalApplicationPages,
   normalizeIncrementalPlan,
   resolveIncrementalCursor,
 } from '../src/geo/incremental-state.mjs';
@@ -212,6 +213,12 @@ test('incremental guard and cursor enforce bounded publication and outstanding f
   assert.equal(advancedAgain.lastId, 'c');
   assert.equal(advancedAgain.processedTotal, 3);
   assert.equal(advanceIncrementalCursor(advanced, []).lastId, 'b');
+  const combined = combineIncrementalApplicationPages(
+    [{ id: 's1', updated_at: 'T1' }, { id: 's2', updated_at: 'T1' }],
+    [{ id: 'n1', updated_at: 'T2' }, { id: 'n2', updated_at: 'T3' }],
+    3,
+  );
+  assert.deepEqual(combined.map((row) => row.id), ['s1', 's2', 'n1']);
 });
 
 test('encyclopedia neighbourhood RPC helper paginates, dedupes and marks incomplete chunks', async () => {

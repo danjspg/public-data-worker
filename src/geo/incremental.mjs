@@ -20,6 +20,7 @@ import { siteHistoryResultForApplication } from './site-history.mjs';
 import {
   advanceIncrementalCursor,
   buildIncrementalCursor,
+  combineIncrementalApplicationPages,
   normalizeIncrementalPlan,
   resolveIncrementalCursor,
 } from './incremental-state.mjs';
@@ -128,25 +129,43 @@ async function loadDatasetMetadata(datasets) {
   return { info, manifest, manifestHash, datasetVersions };
 }
 
-async function fetchChangedApplicationsPage(supabase, { cursor, fetchLimit }) {
-  let query = supabase
+function changedApplicationsQuery(supabase) {
+  return supabase
     .from('planning_applications')
     .select('id,grid_easting,grid_northing,registration_date,updated_at,local_authority_code,reference')
     .not('grid_easting', 'is', null)
     .not('grid_northing', 'is', null)
-    .not('updated_at', 'is', null)
-    .order('updated_at', { ascending: true })
-    .order('id', { ascending: true })
-    .limit(fetchLimit);
+    .not('updated_at', 'is', null);
+}
+
+async function fetchChangedApplicationsPage(supabase, { cursor, fetchLimit }) {
+  const limit = Math.max(1, Number(fetchLimit) || 10);
   if (cursor.lastUpdatedAt && cursor.lastId) {
     const ts = String(cursor.lastUpdatedAt);
-    query = query.or(`updated_at.gt.${ts},and(updated_at.eq.${ts},id.gt.${cursor.lastId})`);
-  } else {
-    query = query.gte('updated_at', cursor.initialSince);
+    // Index-friendly keyset split avoids a slow OR predicate on large tables.
+    const sameTimestamp = await changedApplicationsQuery(supabase)
+      .eq('updated_at', ts)
+      .gt('id', cursor.lastId)
+      .order('id', { ascending: true })
+      .limit(limit);
+    if (sameTimestamp.error) throw new Error(`incremental_application_read_failed: ${String(sameTimestamp.error.message || sameTimestamp.error).slice(0, 200)}`);
+    const sameRows = sameTimestamp.data || [];
+    if (sameRows.length >= limit) return sameRows;
+    const newer = await changedApplicationsQuery(supabase)
+      .gt('updated_at', ts)
+      .order('updated_at', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(limit - sameRows.length);
+    if (newer.error) throw new Error(`incremental_application_read_failed: ${String(newer.error.message || newer.error).slice(0, 200)}`);
+    return combineIncrementalApplicationPages(sameRows, newer.data || [], limit);
   }
-  const { data, error } = await query;
-  if (error) throw new Error(`incremental_application_read_failed: ${String(error.message || error).slice(0, 200)}`);
-  return data || [];
+  const first = await changedApplicationsQuery(supabase)
+    .gte('updated_at', cursor.initialSince)
+    .order('updated_at', { ascending: true })
+    .order('id', { ascending: true })
+    .limit(limit);
+  if (first.error) throw new Error(`incremental_application_read_failed: ${String(first.error.message || first.error).slice(0, 200)}`);
+  return first.data || [];
 }
 
 async function gridToLonLat(client, target) {
