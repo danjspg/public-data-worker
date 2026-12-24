@@ -46,7 +46,18 @@ const APPLICATION_PAGE_SIZE = 1000
 const STORED_PAGE_SIZE = 1000
 const CHECKPOINT_EVERY_BATCHES = 5
 
-function parseArgs(argv) {
+export function normaliseBoundaryCliArgs(argv) {
+  const expanded = []
+  for (const arg of argv) {
+    const match = /^--(limit|max-batches|batch-size|authority)=(.+)$/.exec(String(arg))
+    if (match) expanded.push(`--${match[1]}`, match[2])
+    else expanded.push(arg)
+  }
+  return expanded
+}
+
+function parseArgs(rawArgv) {
+  const argv = normaliseBoundaryCliArgs(rawArgv)
   const options = {
     apply: false,
     full: false,

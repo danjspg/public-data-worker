@@ -26,6 +26,7 @@ import {
   fetchBoundaryGeometriesByObjectIds,
 } from "../src/planning-site-boundaries-source.mjs"
 import { summariseOverlapCandidates } from "../src/planning-site-boundaries-overlap-audit.mjs"
+import { normaliseBoundaryCliArgs } from "../src/planning-site-boundaries-sync.mjs"
 
 const square = (west = -6.3, south = 53.3, size = 0.0015) => ({
   type: "Polygon",
@@ -289,6 +290,13 @@ test("ArcGIS geometry fetch requests only the supplied OBJECTIDs and raw GeoJSON
   assert.equal(requests[0].searchParams.get("f"), "geojson")
   assert.equal(requests[0].searchParams.get("outSR"), "4326")
   assert.equal(requests[0].searchParams.get("returnGeometry"), "true")
+})
+
+test("sync CLI accepts both --key=value and --key value forms", () => {
+  assert.deepEqual(
+    normaliseBoundaryCliArgs(["--limit=250", "--authority=CORKCOCO,KILDARE", "--apply", "--full", "--batch-size", "50"]),
+    ["--limit", "250", "--authority", "CORKCOCO,KILDARE", "--apply", "--full", "--batch-size", "50"]
+  )
 })
 
 test("overlap evidence summary classifies candidates separately from existing relationships", () => {
