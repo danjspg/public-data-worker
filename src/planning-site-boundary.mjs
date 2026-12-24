@@ -536,6 +536,10 @@ export function validateBoundaryGeometry(input, options = {}) {
   }
 
   const geometry = { type: "MultiPolygon", coordinates: normalisedPolygons }
+  if (multipartRingsConflict(geometry)) {
+    push("overlapping_parts", "MultiPolygon parts overlap or share boundary segments")
+    return { valid: false, issues, geometry: null }
+  }
   const areaM2 = multiPolygonAreaM2(geometry)
   if (!(areaM2 > 0)) {
     push("zero_area_geometry", "Geometry area is zero")
@@ -615,6 +619,36 @@ export function simplifyBoundaryRing(ring, tolerance) {
  * Falls back to the authoritative geometry if simplification would create an
  * invalid boundary, so a display polygon is never invented.
  */
+function pointOnRing(point, ring) {
+  for (let i = 0; i < ring.length - 1; i += 1) {
+    if (pointOnSegment(point, ring[i], ring[i + 1])) return true
+  }
+  return false
+}
+
+function segmentsConflictProper(a, b, c, d) {
+  const o1 = orientation(a, b, c)
+  const o2 = orientation(a, b, d)
+  const o3 = orientation(c, d, a)
+  const o4 = orientation(c, d, b)
+  if (o1 * o2 < 0 && o3 * o4 < 0) return true
+  if (o1 === 0 && o2 === 0 && o3 === 0 && o4 === 0) {
+    const axis = Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]) ? 0 : 1
+    const overlap = Math.min(Math.max(a[axis], b[axis]), Math.max(c[axis], d[axis]))
+      - Math.max(Math.min(a[axis], b[axis]), Math.min(c[axis], d[axis]))
+    return overlap > 1e-12
+  }
+  return false
+}
+
+function pointStrictlyInsidePolygon(point, polygon) {
+  if (!pointInRing(point, polygon[0])) return false
+  for (let holeIndex = 1; holeIndex < polygon.length; holeIndex += 1) {
+    if (pointInRing(point, polygon[holeIndex]) || pointOnRing(point, polygon[holeIndex])) return false
+  }
+  return !pointOnRing(point, polygon[0])
+}
+
 function multipartRingsConflict(multiPolygon) {
   const polygons = multiPolygon?.coordinates
   if (!Array.isArray(polygons) || polygons.length < 2) return false
@@ -622,13 +656,15 @@ function multipartRingsConflict(multiPolygon) {
     for (let j = i + 1; j < polygons.length; j += 1) {
       for (const ringA of polygons[i]) {
         for (const ringB of polygons[j]) {
-          if (ringIntersectsRing(ringA, ringB)) return true
+          for (let a = 0; a < ringA.length - 1; a += 1) {
+            for (let b = 0; b < ringB.length - 1; b += 1) {
+              if (segmentsConflictProper(ringA[a], ringA[a + 1], ringB[b], ringB[b + 1])) return true
+            }
+          }
         }
       }
-      const shellA = polygons[i][0]
-      const shellB = polygons[j][0]
-      if (shellA?.[0] && pointInRing(shellA[0], shellB)) return true
-      if (shellB?.[0] && pointInRing(shellB[0], shellA)) return true
+      if (polygons[i][0]?.some((point) => pointStrictlyInsidePolygon(point, polygons[j]))) return true
+      if (polygons[j][0]?.some((point) => pointStrictlyInsidePolygon(point, polygons[i]))) return true
     }
   }
   return false
