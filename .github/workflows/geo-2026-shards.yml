@@ -89,7 +89,7 @@ concurrency:
   # state, so they do not share a serialization group. Publication is
   # serialized per publication mode/shard behind the protected environment;
   # disjoint national shards may run in parallel.
-  group: national-geo-${{ inputs.publish && format('publish-{0}-{1}-{2}', inputs.publication_mode, inputs.shard_index || '0', inputs.shard_count || '1') || format('preview-{0}', github.run_id) }}
+  group: geo-2026-shards-${{ inputs.publish && format('publish-{0}-{1}-{2}', inputs.publication_mode, inputs.shard_index || '0', inputs.shard_count || '1') || format('preview-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
