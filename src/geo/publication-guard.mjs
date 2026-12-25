@@ -4,10 +4,41 @@
 import { assertPublicationEnvironment } from './precompute-guard.mjs';
 
 export const PILOT_MAX_LIMIT = 500;
+export const MAX_PUBLICATION_SHARDS = 16;
 export const PUBLICATION_MODES = Object.freeze(['pilot', 'national']);
 export const PUBLICATION_COHORTS = Object.freeze(['recent', 'authority', 'applications']);
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizeShardSelection(shardIndex, shardCount) {
+  const count = Number(shardCount ?? 1);
+  const index = Number(shardIndex ?? 0);
+  if (!Number.isInteger(count) || count < 1 || count > MAX_PUBLICATION_SHARDS) {
+    throw new Error(`invalid_shard_count:must_be_integer_1_to_${MAX_PUBLICATION_SHARDS}`);
+  }
+  if (!Number.isInteger(index) || index < 0 || index >= count) {
+    throw new Error('invalid_shard_index:must_be_less_than_shard_count');
+  }
+  return { shardIndex: index, shardCount: count };
+}
+
+function uuidFromBigInt(value) {
+  const hex = value.toString(16).padStart(32, '0');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// Disjoint half-open UUID ranges covering the full UUID space. Ordering matches
+// PostgreSQL uuid comparison, so every application belongs to exactly one shard.
+export function publicationShardBounds(shardIndex, shardCount) {
+  const { shardIndex: index, shardCount: count } = normalizeShardSelection(shardIndex, shardCount);
+  const space = 1n << 128n;
+  const lower = (space * BigInt(index)) / BigInt(count);
+  const upper = (space * BigInt(index + 1)) / BigInt(count);
+  return {
+    lower: uuidFromBigInt(lower),
+    upperExclusive: upper >= space ? null : uuidFromBigInt(upper),
+  };
+}
 
 export function parseApplicationIds(value) {
   const raw = Array.isArray(value) ? value : String(value || '').split(/[\s,]+/);
@@ -26,6 +57,8 @@ export function normalizePublicationPlan({
   cohort = null,
   authorityCode = null,
   applicationIds = [],
+  shardIndex = 0,
+  shardCount = 1,
   env = process.env,
 } = {}) {
   assertPublicationEnvironment({ publish, mode, env });
@@ -38,12 +71,15 @@ export function normalizePublicationPlan({
       authorityCode: null,
       applicationIds: [],
       pilotLimit: null,
+      shardIndex: 0,
+      shardCount: 1,
     };
   }
   if (mode !== 'backfill') throw new Error('publication_requires_backfill_mode');
   if (!PUBLICATION_MODES.includes(publicationMode)) {
     throw new Error('publication_mode_required:explicit_pilot_or_national_required');
   }
+  const shard = normalizeShardSelection(shardIndex, shardCount);
   if (publicationMode === 'national') {
     return {
       publish: true,
@@ -53,7 +89,11 @@ export function normalizePublicationPlan({
       authorityCode: null,
       applicationIds: [],
       pilotLimit: null,
+      ...shard,
     };
+  }
+  if (shard.shardCount !== 1 || shard.shardIndex !== 0) {
+    throw new Error('publication_sharding_national_only');
   }
   const selectedCohort = cohort || 'recent';
   if (!PUBLICATION_COHORTS.includes(selectedCohort)) {
@@ -87,6 +127,8 @@ export function normalizePublicationPlan({
     authorityCode: selectedCohort === 'authority' ? normalizedAuthority : null,
     applicationIds: ids,
     pilotLimit: value,
+    shardIndex: 0,
+    shardCount: 1,
   };
 }
 

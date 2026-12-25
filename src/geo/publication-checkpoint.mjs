@@ -8,6 +8,8 @@ export function publicationPlanSignature(plan, manifestHash) {
     authority_code: plan.authorityCode || null,
     application_ids: plan.applicationIds || [],
     pilot_limit: plan.pilotLimit ?? null,
+    shard_index: plan.shardIndex ?? 0,
+    shard_count: plan.shardCount ?? 1,
     manifest_hash: manifestHash,
   };
   return sha256Hex(stableStringify(payload));
@@ -49,6 +51,8 @@ export function buildPublicationCheckpointCursor({
     cohort: plan.cohort,
     authority_code: plan.authorityCode || null,
     pilot_limit: plan.pilotLimit ?? null,
+    shard_index: plan.shardIndex ?? 0,
+    shard_count: plan.shardCount ?? 1,
     plan_signature: planSignature,
     manifest_hash: manifestInfo.manifest_hash,
     dataset_manifest: manifestInfo.manifest,
