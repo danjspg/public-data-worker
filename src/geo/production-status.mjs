@@ -137,27 +137,47 @@ async function pilotAudit(runId) {
 
 async function boundaryCoverage2026() {
   try {
-    const rows = await paginate(() => supabase
-      .from('planning_site_boundaries')
-      .select('matched_application_id, planning_applications!inner(registration_date, grid_easting, grid_northing)')
-      .eq('is_active', true)
-      .eq('match_status', 'matched')
-      .not('matched_application_id', 'is', null)
-      .gte('planning_applications.registration_date', '2026-01-01')
-      .lt('planning_applications.registration_date', '2027-01-01')
-      .order('matched_application_id', { ascending: true }));
-    const ids = new Set();
-    const withCoords = new Set();
-    for (const row of rows) {
-      const id = String(row.matched_application_id);
-      ids.add(id);
-      if (row.planning_applications?.grid_easting != null && row.planning_applications?.grid_northing != null) withCoords.add(id);
+    const apps = await paginate(() => supabase
+      .from('planning_applications')
+      .select('id, grid_easting, grid_northing')
+      .gte('registration_date', '2026-01-01')
+      .lt('registration_date', '2027-01-01')
+      .order('id', { ascending: true }));
+    const ids = apps.map((app) => String(app.id));
+    const withCoords = new Set(apps.filter((app) => app.grid_easting != null && app.grid_northing != null).map((app) => String(app.id)));
+    const matched = new Set();
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      const chunk = ids.slice(offset, offset + 500);
+      const { data, error } = await supabase
+        .from('planning_site_boundaries')
+        .select('matched_application_id')
+        .eq('is_active', true)
+        .eq('match_status', 'matched')
+        .in('matched_application_id', chunk);
+      if (error) throw error;
+      for (const row of data || []) matched.add(String(row.matched_application_id));
     }
+    const enriched = new Set();
+    for (let offset = 0; offset < ids.length; offset += 500) {
+      const chunk = ids.slice(offset, offset + 500);
+      const { data, error } = await supabase
+        .from('planning_application_geo_enrichment')
+        .select('planning_application_id')
+        .in('planning_application_id', chunk);
+      if (error) throw error;
+      for (const row of data || []) enriched.add(String(row.planning_application_id));
+    }
+    const boundaryWithCoords = new Set([...matched].filter((id) => withCoords.has(id)));
+    const eligible = new Set([...withCoords, ...matched]);
     return {
-      matched_boundary_rows: rows.length,
-      matched_applications_2026: ids.size,
+      total_2026: apps.length,
       with_coordinates: withCoords.size,
-      boundary_only_without_coordinates: ids.size - withCoords.size,
+      matched_boundary_applications: matched.size,
+      boundary_and_coordinates: boundaryWithCoords.size,
+      boundary_without_coordinates: matched.size - boundaryWithCoords.size,
+      eligible_any_geometry: eligible.size,
+      existing_2026_enrichment_rows: enriched.size,
+      existing_eligible_enrichment_rows: [...enriched].filter((id) => eligible.has(id)).length,
     };
   } catch (error) {
     return { error: String(error.message || error).slice(0, 200) };
