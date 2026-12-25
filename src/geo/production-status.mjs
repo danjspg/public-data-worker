@@ -3,6 +3,7 @@
 // plus the existing capacity snapshot RPC; never modifies planning or
 // enrichment rows. Logs and artifacts contain aggregate counts only.
 import { createClient } from '@supabase/supabase-js';
+import { collectDatabasePressure } from './production-pressure.mjs';
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_PREVIEW_READ_KEY;
@@ -157,6 +158,7 @@ const report = {
   },
   boundary_coverage: null,
   database_capacity: null,
+  database_pressure: null,
 };
 
 if (report.credentials.startsWith('service_role')) {
@@ -179,6 +181,11 @@ if (report.credentials.startsWith('service_role')) {
     };
   } catch (error) {
     report.boundary_coverage = { error: String(error.message || error).slice(0, 160) };
+  }
+  try {
+    report.database_pressure = await collectDatabasePressure(supabase);
+  } catch (error) {
+    report.database_pressure = { error: String(error.message || error).slice(0, 160) };
   }
   try {
     const { data, error } = await supabase.rpc('capture_database_size_snapshot');
