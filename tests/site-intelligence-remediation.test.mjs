@@ -8,8 +8,10 @@ import {
   assertPublicationDatasetCompleteness,
   normalizePublicationPlan,
   parseApplicationIds,
+  publicationRequiresCoordinates,
   publicationShardBounds,
   publicationYearBounds,
+  targetGridCoordinate,
 } from '../src/geo/publication-guard.mjs';
 import { mergeEnrichmentPreservingRicher, stripInternalMergeMeta } from '../src/geo/publication-merge.mjs';
 import {
@@ -115,6 +117,21 @@ test('national and year publication shards use disjoint contiguous UUID ranges a
   assert.equal(shardCursor.shard_index, 3);
   assert.equal(shardCursor.shard_count, 8);
   assert.equal(shardCursor.publication_year, 2026);
+});
+
+test('year-scoped publication includes boundary-only applications with safe coordinate handling', () => {
+  const year = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', publicationYear: 2026, env: serviceEnv });
+  const pilot = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', publicationYear: 2026, pilotLimit: 10, env: serviceEnv });
+  const national = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'national', env: serviceEnv });
+  assert.equal(publicationRequiresCoordinates(year), false);
+  assert.equal(publicationRequiresCoordinates(pilot), false);
+  assert.equal(publicationRequiresCoordinates(national), true);
+  assert.equal(targetGridCoordinate(null), null);
+  assert.equal(targetGridCoordinate(undefined), null);
+  assert.equal(targetGridCoordinate(''), null);
+  assert.equal(targetGridCoordinate('not-a-number'), null);
+  assert.equal(targetGridCoordinate('579652'), 579652);
+  assert.equal(targetGridCoordinate(0), 0);
 });
 
 test('publication completeness rejects missing or incomplete dataset snapshots', () => {

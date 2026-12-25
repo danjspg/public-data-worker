@@ -58,6 +58,16 @@ export function publicationYearBounds(value) {
   return { year, start: `${year}-01-01`, endExclusive: `${year + 1}-01-01` };
 }
 
+export function publicationRequiresCoordinates(plan) {
+  return !plan?.publicationYear || plan.publicationMode === 'national';
+}
+
+export function targetGridCoordinate(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 export function parseApplicationIds(value) {
   const raw = Array.isArray(value) ? value : String(value || '').split(/[\s,]+/);
   const ids = raw.map((item) => String(item || '').trim()).filter(Boolean);

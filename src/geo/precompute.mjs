@@ -19,8 +19,10 @@ import {
   assertPilotProcessedWithinLimit,
   assertPublicationDatasetCompleteness,
   normalizePublicationPlan,
+  publicationRequiresCoordinates,
   publicationShardBounds,
   publicationYearBounds,
+  targetGridCoordinate,
 } from './publication-guard.mjs';
 import { mergeEnrichmentPreservingRicher, stripInternalMergeMeta } from './publication-merge.mjs';
 import {
@@ -235,8 +237,8 @@ export async function computeBatch(client, targets, datasets, {
     }
     const payload = targets.map((target) => ({
       app_id: target.id,
-      easting: Number(target.grid_easting),
-      northing: Number(target.grid_northing),
+      easting: targetGridCoordinate(target.grid_easting),
+      northing: targetGridCoordinate(target.grid_northing),
       boundary_geometry: boundaryById.get(String(target.id))?.geometry || null,
     }));
     if (payload.length) {
@@ -817,9 +819,10 @@ async function fetchPublicationTargetsPage({ supabase, plan, cursor, fetchLimit 
   const baseQuery = () => {
     let query = supabase
       .from('planning_applications')
-      .select('id,grid_easting,grid_northing,registration_date,updated_at')
-      .not('grid_easting', 'is', null)
-      .not('grid_northing', 'is', null);
+      .select('id,grid_easting,grid_northing,registration_date,updated_at');
+    if (publicationRequiresCoordinates(plan)) {
+      query = query.not('grid_easting', 'is', null).not('grid_northing', 'is', null);
+    }
     if (yearBounds) {
       query = query
         .gte('registration_date', yearBounds.start)
