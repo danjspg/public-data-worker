@@ -1001,10 +1001,18 @@ export async function runPrecompute({
   const geometryUrl = process.env.GEO_GEOMETRY_DATABASE_URL || process.env.WORKER_DATABASE_URL;
   const geometryClient = createWorkerClient(geometryUrl);
   await geometryClient.connect();
-  const checkpointClient = publish
-    ? (geometryUrl === process.env.WORKER_DATABASE_URL ? geometryClient : createWorkerClient())
-    : null;
-  if (checkpointClient && checkpointClient !== geometryClient) await checkpointClient.connect();
+  const checkpointUsesGeometryDatabase = publish && geometryUrl === process.env.WORKER_DATABASE_URL;
+  // Remote worker checkpoints use a short-lived connection per operation: the
+  // worker Postgres pooler closes connections left idle during a long compute
+  // batch, which would otherwise crash publication at the next checkpoint write.
+  const withCheckpointClient = async (operation) => {
+    if (!checkpointUsesGeometryDatabase) {
+      const client = createWorkerClient();
+      await client.connect();
+      try { return await operation(client); } finally { await client.end().catch(() => {}); }
+    }
+    return operation(geometryClient);
+  };
   try {
     const datasets = await loadEnrichmentDatasets(geometryClient);
     if (!datasets.active.length) throw new Error('no_active_geo_datasets');
@@ -1029,7 +1037,7 @@ export async function runPrecompute({
       const activeById = new Map(datasets.active.map((dataset) => [dataset.dataset_id, dataset]));
       const datasetVersions = compactDatasetVersions(manifestInfo, activeById);
       const jobKey = `geo:precompute:${publicationPlan.publicationMode}${publicationPlan.publicationYear ? `:${publicationPlan.publicationYear}` : ''}${publicationPlan.shardCount > 1 ? `:shard-${publicationPlan.shardIndex}-of-${publicationPlan.shardCount}` : ''}`;
-      const existingCheckpoint = restart ? null : await readJobCursor(checkpointClient, jobKey);
+      const existingCheckpoint = restart ? null : await withCheckpointClient((client) => readJobCursor(client, jobKey));
       const resolved = resolvePublicationCheckpoint(existingCheckpoint, {
         plan: publicationPlan,
         manifestHash: manifestInfo.manifest_hash,
@@ -1060,7 +1068,7 @@ export async function runPrecompute({
         assertPilotProcessedWithinLimit(publicationPlan, processedFetched);
         const nextCursor = cursorFromTargets(publicationPlan, targets, cursor);
         cursor = nextCursor;
-        await writeJobCursor(checkpointClient, jobKey, buildPublicationCheckpointCursor({
+        await withCheckpointClient((client) => writeJobCursor(client, jobKey, buildPublicationCheckpointCursor({
           plan: publicationPlan,
           manifestInfo,
           planSignature: resolved.planSignature,
@@ -1068,10 +1076,10 @@ export async function runPrecompute({
           lastRegistrationDate: cursor.lastRegistrationDate,
           processedFetched,
           now: new Date().toISOString(),
-        }), 'in_progress');
+        }), 'in_progress'));
         if (publicationPlan.cohort !== 'applications' && targets.length < fetchLimit) break;
       }
-      await writeJobCursor(checkpointClient, jobKey, buildPublicationCheckpointCursor({
+      await withCheckpointClient((client) => writeJobCursor(client, jobKey, buildPublicationCheckpointCursor({
         plan: publicationPlan,
         manifestInfo,
         planSignature: resolved.planSignature,
@@ -1080,7 +1088,7 @@ export async function runPrecompute({
         processedFetched,
         completed: true,
         now: new Date().toISOString(),
-      }), 'completed', null, true);
+      }), 'completed', null, true));
       const { count, error: countError } = await supabase
         .from('planning_application_geo_enrichment')
         .select('planning_application_id', { count: 'exact', head: true });
@@ -1158,7 +1166,6 @@ export async function runPrecompute({
     return summary;
   } finally {
     await geometryClient.end().catch(() => {});
-    if (checkpointClient && checkpointClient !== geometryClient) await checkpointClient.end().catch(() => {});
   }
 }
 
