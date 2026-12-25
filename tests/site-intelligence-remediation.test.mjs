@@ -266,6 +266,37 @@ test('incremental guard and cursor enforce bounded publication and outstanding f
   assert.deepEqual(combined.map((row) => row.id), ['s1', 's2', 'n1']);
 });
 
+test('incremental refresh crosses the 2026 to 2027 boundary and stays unscheduled', async () => {
+  const cursor = buildIncrementalCursor({
+    manifestHash: 'm1', manifest: [],
+    lastUpdatedAt: '2026-12-31T23:59:59Z', lastId: '2026-last',
+    initialSince: '2026-12-30T00:00:00.000Z', processedTotal: 10,
+  });
+  const resumed = resolveIncrementalCursor({ last_status: 'in_progress', cursor }, { manifestHash: 'm1' });
+  assert.equal(resumed.resume, true);
+  assert.equal(resumed.lastUpdatedAt, '2026-12-31T23:59:59Z');
+  const advanced = advanceIncrementalCursor(
+    { lastUpdatedAt: resumed.lastUpdatedAt, lastId: resumed.lastId, processedTotal: resumed.processedTotal },
+    [
+      { id: '2026-tie', updated_at: '2026-12-31T23:59:59Z' },
+      { id: '2027-first', updated_at: '2027-01-01T00:00:01Z' },
+    ],
+  );
+  assert.equal(advanced.lastUpdatedAt, '2027-01-01T00:00:01Z');
+  assert.equal(advanced.lastId, '2027-first');
+  assert.equal(advanced.processedTotal, 12);
+  const combined = combineIncrementalApplicationPages(
+    [{ id: '2026-12-31', updated_at: '2026-12-31T23:59:59Z' }],
+    [{ id: '2027-01-01', updated_at: '2027-01-01T00:00:01Z' }],
+    2,
+  );
+  assert.deepEqual(combined.map((row) => row.id), ['2026-12-31', '2027-01-01']);
+  const workflow = await readFile(new URL('../.github/workflows/national-geo-incremental.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.doesNotMatch(workflow, /\n\s*schedule:/);
+  assert.match(workflow, /environment: planning-geo-enrichment-production/);
+});
+
 test('encyclopedia neighbourhood RPC helper paginates, dedupes and marks incomplete chunks', async () => {
   const boundaries = [
     { application_id: 'app-1', reference: '25/4466', geometry: { type: 'Polygon', coordinates: [[[-8.295, 51.785], [-8.294, 51.785], [-8.294, 51.786], [-8.295, 51.785]]] } },
