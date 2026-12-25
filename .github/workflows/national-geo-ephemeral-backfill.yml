@@ -83,8 +83,9 @@ permissions:
 concurrency:
   # Preview runs use a throwaway per-run PostGIS container and write no shared
   # state, so they do not share a serialization group. Publication is
-  # serialized on main behind the protected environment.
-  group: national-geo-${{ inputs.publish && 'publish' || format('preview-{0}', github.run_id) }}
+  # serialized per publication mode/shard behind the protected environment;
+  # disjoint national shards may run in parallel.
+  group: national-geo-${{ inputs.publish && format('publish-{0}-{1}-{2}', inputs.publication_mode, inputs.shard_index || '0', inputs.shard_count || '1') || format('preview-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
