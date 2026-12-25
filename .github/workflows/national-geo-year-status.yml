@@ -1,0 +1,31 @@
+name: "[PUBLIC] National geo 2026 read-only status"
+
+# Manual-only read-only aggregate counts for the 2026 Site Intelligence
+# rollout. Uses the least-privilege preview read key; never publishes or writes
+# production/Neon. No artifacts; logs contain aggregate counts only.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: national-geo-year-status
+  cancel-in-progress: false
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read-only 2026 enrichment status
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_PREVIEW_READ_KEY: ${{ secrets.SUPABASE_PREVIEW_READ_KEY }}
+        run: node src/geo/year-status.mjs

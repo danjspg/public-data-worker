@@ -1,0 +1,172 @@
+{
+  "generated_at": "2026-12-25T00:42:14.663Z",
+  "mode": "protected_read_only_canonical_validation",
+  "application_id": "e58b9b61-1fc3-4a02-8065-c25143cf5a15",
+  "reference": "25/4466",
+  "status": "validated",
+  "target_boundary_read": {
+    "available": true,
+    "reason": null,
+    "boundary_count": 1
+  },
+  "target_boundary": {
+    "reference": "25/4466",
+    "authority_code": "CORKCOCO",
+    "normalized_status": "finalised",
+    "registration_date": "2025-03-18",
+    "source": "npad_planning_application_sites",
+    "source_etl_date": "2026-11-09",
+    "area_m2": 2879.18,
+    "geometry_type": "Polygon",
+    "geometry_is_authoritative_source": true
+  },
+  "neighbourhood_read": {
+    "available": true,
+    "reason": null,
+    "boundaries": 15,
+    "pages": 1,
+    "requests": 1,
+    "incomplete_targets": 0
+  },
+  "relationship_lookup": {
+    "ok": true,
+    "reviewed_links_found": 3,
+    "reason": null
+  },
+  "site_history": {
+    "loaded_boundaries": 15,
+    "overlap_candidates": 1,
+    "verified_relationship_support": 0,
+    "spatial_overlap_only_candidates": 1,
+    "overlaps": [
+      {
+        "reference": "25/4351",
+        "authority_code": "CORKCOCO",
+        "registration_date": "2025-03-05",
+        "overlap_percent": 99.93,
+        "overlap_ratio_smaller": 0.9994,
+        "iou": 0.9988,
+        "classification": "spatial_overlap_only_candidate"
+      }
+    ],
+    "incomplete": false
+  },
+  "official_comparison": {
+    "available": true,
+    "official_npad_objectid": 82204,
+    "official_planar_area_m2": 2878.36,
+    "canonical_area_m2": 2879.18,
+    "geometry_type_match": true
+  },
+  "official_on_demand_screening": {
+    "method": "boundary",
+    "dataset_queries_ok": 10,
+    "dataset_queries_failed": 0,
+    "datasets": {
+      "rzlt_final_map": {
+        "relation": "no_match",
+        "match_count": 0,
+        "overlap_percent": null,
+        "nearest_distance_m": null,
+        "matches": []
+      },
+      "gzt_current_zoning": {
+        "relation": "intersects",
+        "match_count": 3,
+        "overlap_percent": 100,
+        "nearest_distance_m": 0,
+        "matches": [
+          {
+            "key": "24454",
+            "name": "Cork County Development Plan 2022",
+            "category": "R3",
+            "distance_m": null,
+            "overlap_percent": 3.81,
+            "intersection_area_m2": 109.5455964458742
+          },
+          {
+            "key": "24473",
+            "name": "Cork County Development Plan 2022",
+            "category": "G3",
+            "distance_m": null,
+            "overlap_percent": 0.2,
+            "intersection_area_m2": 5.692874550120099
+          },
+          {
+            "key": "25566",
+            "name": "Cork County Development Plan 2022",
+            "category": "R3",
+            "distance_m": null,
+            "overlap_percent": 96,
+            "intersection_area_m2": 2762.938339593467
+          }
+        ]
+      },
+      "npws_sac": {
+        "relation": "no_match",
+        "match_count": 0,
+        "overlap_percent": null,
+        "nearest_distance_m": null,
+        "matches": []
+      },
+      "npws_spa": {
+        "relation": "no_match",
+        "match_count": 0,
+        "overlap_percent": null,
+        "nearest_distance_m": null,
+        "matches": []
+      },
+      "npws_nha": {
+        "relation": "no_match",
+        "match_count": 0,
+        "overlap_percent": null,
+        "nearest_distance_m": null,
+        "matches": []
+      },
+      "npws_pnha": {
+        "relation": "no_match",
+        "match_count": 0,
+        "overlap_percent": null,
+        "nearest_distance_m": null,
+        "matches": []
+      },
+      "niah_buildings": {
+        "relation": "no_match",
+        "match_count": 0,
+        "overlap_percent": null,
+        "nearest_distance_m": null,
+        "matches": []
+      },
+      "smr_sites": {
+        "relation": "no_match",
+        "match_count": 0,
+        "overlap_percent": null,
+        "nearest_distance_m": null,
+        "matches": []
+      },
+      "smr_zones": {
+        "relation": "no_match",
+        "match_count": 0,
+        "overlap_percent": null,
+        "nearest_distance_m": null,
+        "matches": []
+      },
+      "epa_radon_risk": {
+        "relation": "intersects",
+        "match_count": 1,
+        "overlap_percent": 100,
+        "nearest_distance_m": 0,
+        "matches": [
+          {
+            "key": "28087",
+            "name": "Homes in this area have a High Risk of radon levels above the Reference Level",
+            "category": "4_H",
+            "distance_m": null,
+            "overlap_percent": 100,
+            "intersection_area_m2": 2878.1768105886786
+          }
+        ]
+      }
+    }
+  }
+}

@@ -21,7 +21,12 @@ test('ephemeral geo publication is main-only and requires the protected producti
   assert.match(publishJob, /if: \$\{\{ inputs\.publish && github\.ref == 'refs\/heads\/main' \}\}/);
   assert.match(publishJob, /environment: planning-geo-enrichment-production/);
   assert.match(publishJob, /if \[ "\$\{GITHUB_REF\}" != "refs\/heads\/main" \]; then/);
-  assert.match(workflow, /args=\(--mode=backfill --limit=0 --batch-size="\$BATCH_SIZE" --publish --publication-mode="\$PUBLICATION_MODE" --cohort="\$COHORT"\)/);
+  assert.match(workflow, /args=\(--mode=backfill --limit=0 --batch-size="\$BATCH_SIZE" --publish --publication-mode="\$PUBLICATION_MODE" --publication-year="\$PUBLICATION_YEAR" --cohort="\$COHORT"\)/);
+  assert.match(workflow, /National historical Site Intelligence enrichment publication is not authorised/);
+  assert.match(workflow, /Only 2026 planning application enrichment is authorised/);
+  assert.match(workflow, /publication_year:/);
+  assert.match(workflow, /options: \[pilot, year\]/);
+  assert.doesNotMatch(workflow, /options: \[pilot, national\]/);
   assert.match(workflow, /--pilot-limit="\$PILOT_LIMIT"/);
   assert.match(workflow, /--shard-index="\$SHARD_INDEX" --shard-count="\$SHARD_COUNT"/);
   assert.match(workflow, /shard_index:/);
@@ -31,6 +36,14 @@ test('ephemeral geo publication is main-only and requires the protected producti
   assert.match(publishJob, /mark-published-source\.mjs/);
   assert.match(workflow, /publication_mode:/);
   assert.match(workflow, /pilot_limit:/);
+});
+
+test('2026 status workflow is manual-only read-only preview-key status', () => {
+  const statusWorkflow = fs.readFileSync(new URL('../.github/workflows/national-geo-year-status.yml', import.meta.url), 'utf8');
+  assert.match(statusWorkflow, /workflow_dispatch:/);
+  assert.match(statusWorkflow, /SUPABASE_PREVIEW_READ_KEY/);
+  assert.doesNotMatch(statusWorkflow, /SUPABASE_SERVICE_ROLE_KEY|WORKER_DATABASE_URL|--publish|planning_application_geo_enrichment.*upsert/i);
+  assert.match(statusWorkflow, /year-status\.mjs/);
 });
 
 test('precompute refuses publication or verification without the service-role key', async () => {

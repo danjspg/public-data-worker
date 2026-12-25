@@ -9,6 +9,7 @@ import {
   normalizePublicationPlan,
   parseApplicationIds,
   publicationShardBounds,
+  publicationYearBounds,
 } from '../src/geo/publication-guard.mjs';
 import { mergeEnrichmentPreservingRicher, stripInternalMergeMeta } from '../src/geo/publication-merge.mjs';
 import {
@@ -49,20 +50,22 @@ import { buildSiteHistoryDatasetResult, siteHistoryResultForApplication } from '
 
 const serviceEnv = { SUPABASE_SERVICE_ROLE_KEY: 'service-role-test' };
 
-test('bounded publication guard requires explicit pilot or national mode and enforces pilot limits', () => {
+test('bounded publication guard requires explicit pilot or year scope and enforces pilot limits', () => {
   assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', env: serviceEnv }), /publication_mode_required/);
-  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', env: serviceEnv }), /pilot_limit_required/);
-  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 0, env: serviceEnv }), /pilot_limit_required/);
-  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: PILOT_MAX_LIMIT + 1, env: serviceEnv }), /pilot_limit_exceeded/);
-  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 5, cohort: 'authority', env: serviceEnv }), /publication_authority_code_required/);
-  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 5, cohort: 'applications', applicationIds: 'bad-id', env: serviceEnv }), /invalid_application_id/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', env: serviceEnv }), /publication_year_required/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', publicationYear: 2026, env: serviceEnv }), /pilot_limit_required/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', publicationYear: 2026, pilotLimit: 0, env: serviceEnv }), /pilot_limit_required/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', publicationYear: 2026, pilotLimit: PILOT_MAX_LIMIT + 1, env: serviceEnv }), /pilot_limit_exceeded/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', publicationYear: 2026, pilotLimit: 5, cohort: 'authority', env: serviceEnv }), /publication_authority_code_required/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', publicationYear: 2026, pilotLimit: 5, cohort: 'applications', applicationIds: 'bad-id', env: serviceEnv }), /invalid_application_id/);
   const ids = parseApplicationIds('11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222');
   assert.equal(ids.length, 2);
-  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 1, cohort: 'applications', applicationIds: ids, env: serviceEnv }), /pilot_limit_exceeded/);
-  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'pilot', publicationMode: 'pilot', pilotLimit: 5, env: serviceEnv }), /publication_requires_backfill_mode/);
-  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 5, env: {} }), /service_role_required/);
-  const pilot = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 25, cohort: 'authority', authorityCode: 'corkcoco', env: serviceEnv });
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', publicationYear: 2026, pilotLimit: 1, cohort: 'applications', applicationIds: ids, env: serviceEnv }), /pilot_limit_exceeded/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'pilot', publicationMode: 'pilot', publicationYear: 2026, pilotLimit: 5, env: serviceEnv }), /publication_requires_backfill_mode/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', publicationYear: 2026, pilotLimit: 5, env: {} }), /service_role_required/);
+  const pilot = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', publicationYear: 2026, pilotLimit: 25, cohort: 'authority', authorityCode: 'corkcoco', env: serviceEnv });
   assert.equal(pilot.publicationMode, 'pilot');
+  assert.equal(pilot.publicationYear, 2026);
   assert.equal(pilot.pilotLimit, 25);
   assert.equal(pilot.cohort, 'authority');
   assert.equal(pilot.authorityCode, 'CORKCOCO');
@@ -70,21 +73,32 @@ test('bounded publication guard requires explicit pilot or national mode and enf
   assert.throws(() => assertPilotProcessedWithinLimit(pilot, 26), /pilot_limit_exceeded/);
   const national = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'national', cohort: 'applications', applicationIds: ids, env: serviceEnv });
   assert.equal(national.publicationMode, 'national');
+  assert.equal(national.publicationYear, null);
   assert.equal(national.cohort, 'national');
   assert.equal(national.pilotLimit, null);
   assert.equal(national.shardIndex, 0);
   assert.equal(national.shardCount, 1);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', env: serviceEnv }), /publication_year_required/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', publicationYear: 1999, env: serviceEnv }), /invalid_publication_year/);
+  const yearPlan = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', publicationYear: 2026, shardIndex: 2, shardCount: 8, env: serviceEnv });
+  assert.equal(yearPlan.publicationMode, 'year');
+  assert.equal(yearPlan.publicationYear, 2026);
+  assert.equal(yearPlan.cohort, 'year');
+  assert.equal(yearPlan.pilotLimit, null);
+  assert.equal(yearPlan.shardIndex, 2);
+  assert.equal(yearPlan.shardCount, 8);
+  assert.deepEqual(publicationYearBounds(2026), { year: 2026, start: '2026-01-01', endExclusive: '2027-01-01' });
 });
 
-test('national publication shards use disjoint contiguous UUID ranges and fail closed on invalid selection', () => {
+test('national and year publication shards use disjoint contiguous UUID ranges and fail closed on invalid selection', () => {
   assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'national', shardIndex: 8, shardCount: 8, env: serviceEnv }), /invalid_shard_index/);
   assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'national', shardIndex: 0, shardCount: MAX_PUBLICATION_SHARDS + 1, env: serviceEnv }), /invalid_shard_count/);
   assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'national', shardIndex: 0, shardCount: 0, env: serviceEnv }), /invalid_shard_count/);
-  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 5, shardIndex: 1, shardCount: 2, env: serviceEnv }), /publication_sharding_national_only/);
-  const sharded = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'national', shardIndex: 3, shardCount: 8, env: serviceEnv });
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', publicationYear: 2026, pilotLimit: 5, shardIndex: 1, shardCount: 2, env: serviceEnv }), /publication_sharding_not_supported_for_pilot/);
+  const sharded = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', publicationYear: 2026, shardIndex: 3, shardCount: 8, env: serviceEnv });
   assert.equal(sharded.shardIndex, 3);
   assert.equal(sharded.shardCount, 8);
-  assert.equal(sharded.cohort, 'national');
+  assert.equal(sharded.cohort, 'year');
   const bounds = Array.from({ length: 8 }, (_, index) => publicationShardBounds(index, 8));
   assert.equal(bounds[0].lower, '00000000-0000-0000-0000-000000000000');
   assert.equal(bounds[7].upperExclusive, null);
@@ -100,6 +114,7 @@ test('national publication shards use disjoint contiguous UUID ranges and fail c
   });
   assert.equal(shardCursor.shard_index, 3);
   assert.equal(shardCursor.shard_count, 8);
+  assert.equal(shardCursor.publication_year, 2026);
 });
 
 test('publication completeness rejects missing or incomplete dataset snapshots', () => {

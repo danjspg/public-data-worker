@@ -22,10 +22,14 @@ on:
         type: boolean
         default: false
       publication_mode:
-        description: "Publication mode: pilot (explicit bounded pilot_limit) or national (full national publication mode)"
+        description: "Publication mode: pilot (explicit bounded pilot_limit) or year (bounded registration-year backfill with explicit publication_year)"
         type: choice
-        options: [pilot, national]
+        options: [pilot, year]
         default: pilot
+      publication_year:
+        description: "Registration year for pilot/year publication (explicit four-digit year; currently 2026 only)"
+        type: string
+        default: "2026"
       pilot_limit:
         description: "REQUIRED for pilot publication: positive application limit (max 500). Leave empty to fail closed."
         type: string
@@ -251,6 +255,7 @@ jobs:
           PUBLISH: "true"
           RESTART: ${{ inputs.restart }}
           PUBLICATION_MODE: ${{ inputs.publication_mode }}
+          PUBLICATION_YEAR: ${{ inputs.publication_year }}
           PILOT_LIMIT: ${{ inputs.pilot_limit }}
           COHORT: ${{ inputs.cohort }}
           AUTHORITY_CODE: ${{ inputs.authority_code }}
@@ -263,7 +268,19 @@ jobs:
             echo "Geo enrichment publication is only allowed from main." >&2
             exit 1
           fi
-          args=(--mode=backfill --limit=0 --batch-size="$BATCH_SIZE" --publish --publication-mode="$PUBLICATION_MODE" --cohort="$COHORT")
+          if [ "$PUBLICATION_MODE" = "national" ]; then
+            echo "National historical Site Intelligence enrichment publication is not authorised; use publication_mode=year with publication_year=2026." >&2
+            exit 1
+          fi
+          if [ "$PUBLICATION_MODE" != "pilot" ] && [ "$PUBLICATION_MODE" != "year" ]; then
+            echo "Unsupported publication mode: $PUBLICATION_MODE" >&2
+            exit 1
+          fi
+          if [ "$PUBLICATION_YEAR" != "2026" ]; then
+            echo "Only 2026 planning application enrichment is authorised (got publication_year=$PUBLICATION_YEAR)." >&2
+            exit 1
+          fi
+          args=(--mode=backfill --limit=0 --batch-size="$BATCH_SIZE" --publish --publication-mode="$PUBLICATION_MODE" --publication-year="$PUBLICATION_YEAR" --cohort="$COHORT")
           args+=(--shard-index="$SHARD_INDEX" --shard-count="$SHARD_COUNT")
           if [ -n "$PILOT_LIMIT" ]; then args+=(--pilot-limit="$PILOT_LIMIT"); fi
           if [ -n "$AUTHORITY_CODE" ]; then args+=(--authority-code="$AUTHORITY_CODE"); fi
