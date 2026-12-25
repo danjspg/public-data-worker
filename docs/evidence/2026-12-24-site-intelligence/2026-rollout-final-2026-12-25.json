@@ -1,0 +1,117 @@
+{
+  "evidence": "2026-only Site Intelligence production enrichment rollout",
+  "recorded_at": "2026-12-25T14:55:01Z",
+  "status_source_run": 51802743324,
+  "scope": {
+    "publication_mode": "year",
+    "publication_year": 2026,
+    "historical_national_backfill": false,
+    "shards": "16 disjoint UUID ranges; verified covered indices 0-15"
+  },
+  "release_state": {
+    "production_release_commit": "6316dbb045e94ab0c57beb0725e9154ca29db582",
+    "release_marker_verified": true,
+    "openlist_main_commit_observed": "33715499",
+    "site_intelligence_release_hold": true,
+    "site_intelligence_in_live_home_html": false,
+    "customer_activation": "not activated; release hold retained"
+  },
+  "eligibility_2026": {
+    "total_2026_applications": 38881,
+    "with_coordinates": 4516,
+    "matched_canonical_boundary_applications": 34860,
+    "boundary_and_coordinates": 2699,
+    "boundary_without_coordinates": 32161,
+    "eligible_any_geometry": 36677,
+    "excluded_no_geometry_unavailable": 2204,
+    "eligible_share_of_total_2026": "94.33%"
+  },
+  "enrichment": {
+    "total_enrichment_rows": 42493,
+    "rows_2026": 36677,
+    "rows_2026_boundary_method": 35620,
+    "rows_2026_point_method": 1057,
+    "existing_eligible_enrichment_rows": 36677,
+    "eligible_coverage": "100.00% (36677/36677)",
+    "rows_computed_2026_12_25": 37648,
+    "rows_before_2026_12_25_untouched": 4845,
+    "non_2026_rows_preserved": 5816,
+    "baseline": {
+      "total_rows": 6954,
+      "rows_2026": 1138,
+      "database_bytes": 8477600915
+    }
+  },
+  "storage": {
+    "final_database_bytes": 8798448787,
+    "database_delta_bytes_from_baseline": 320847872,
+    "planning_application_geo_enrichment_table_bytes": 321609728,
+    "supabase_disk_start_approx_gb": 9.08,
+    "supabase_disk_limit_gb": 12,
+    "expansion_to_16gb_used": false,
+    "pause_at_85_percent_triggered": false
+  },
+  "health": {
+    "latest_io_sample": {
+      "sampled_at": "2026-12-25T14:54:00.191718+00:00",
+      "active_connections": 2,
+      "waiting_connections": 2,
+      "cache_hit_ratio": 0.9349,
+      "recent_max_active_ms": 127
+    },
+    "public_smoke": {
+      "home": { "status": 200, "ms": 865 },
+      "planning": { "status": 200, "ms": 618 },
+      "detail": { "status": 200, "ms": 625 },
+      "map_api": { "status": 200, "ms": 200 },
+      "boundary_api": { "status": 200, "ms": 55 },
+      "release_marker": { "status": 200, "ms": 39 }
+    }
+  },
+  "shard_publication_runs": {
+    "0": 51743352037,
+    "1": 51737109218,
+    "2": 51737112638,
+    "3": 51783511903,
+    "4": 51734665588,
+    "5": 51793175338,
+    "6": 51751440379,
+    "7": 51740123359,
+    "8": 51773702347,
+    "9": 51740966622,
+    "10": 51737797251,
+    "11": 51737801182,
+    "12": 51783520908,
+    "13": 51773706196,
+    "14": 51737805109,
+    "15": 51737809035
+  },
+  "pilot_and_reliability_evidence": {
+    "technical_pilot_run": 51698338076,
+    "representative_31_authority_pilot_run": 51712653243,
+    "representative_pilot_valid": "498/498",
+    "incremental_preview_run": 51699253223,
+    "canonical_production_validation_run": 51695331575,
+    "reliability_prs": [
+      "https://github.com/danjspg/public-data-worker/pull/127",
+      "https://github.com/danjspg/public-data-worker/pull/128"
+    ],
+    "reliability_merge_commit": "4a96f19d0f8189d55ea14cede210d264f1205289"
+  },
+  "quarantine_and_exclusions": {
+    "no_geometry_2026_excluded_unavailable": 2204,
+    "boundary_workstream_quarantine": 2128,
+    "boundary_workstream_ambiguous": 1,
+    "boundary_workstream_matched": 405799,
+    "boundary_workstream_unmatched": 130791,
+    "boundary_active_total": 536591,
+    "pilot_unavailable_site_history_notice_rows": 154
+  },
+  "remaining_risks_and_followups": [
+    "Release hold remains active; customer activation requires separate owner decision.",
+    "OpenList private-repo GitHub Actions billing/spending limit remains an owner-only CI blocker; worker runs on public repository continue.",
+    "Historical national enrichment remains unauthorised and disabled; only 2026 was written.",
+    "Incremental refresh through the 2026->2027 transition is validated in preview/tests but publication schedules remain disabled.",
+    "Transient upstream ArcGIS 400 responses during staging are mitigated by bounded retries; sustained upstream outages remain an external dependency."
+  ]
+}
