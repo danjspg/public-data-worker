@@ -11,8 +11,8 @@ import {
   publicationRequiresCoordinates,
   publicationShardBounds,
   publicationYearBounds,
+  targetGridCoordinate,
 } from '../src/geo/publication-guard.mjs';
-import { targetGridCoordinate } from '../src/geo/precompute.mjs';
 import { mergeEnrichmentPreservingRicher, stripInternalMergeMeta } from '../src/geo/publication-merge.mjs';
 import {
   buildActiveDatasetManifest,

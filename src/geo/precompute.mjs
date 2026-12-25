@@ -22,6 +22,7 @@ import {
   publicationRequiresCoordinates,
   publicationShardBounds,
   publicationYearBounds,
+  targetGridCoordinate,
 } from './publication-guard.mjs';
 import { mergeEnrichmentPreservingRicher, stripInternalMergeMeta } from './publication-merge.mjs';
 import {
@@ -208,12 +209,6 @@ function groupByApp(rows) {
     map.get(appId).push(row);
   }
   return map;
-}
-
-export function targetGridCoordinate(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
 }
 
 export async function computeBatch(client, targets, datasets, {
