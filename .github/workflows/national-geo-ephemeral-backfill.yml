@@ -184,6 +184,7 @@ jobs:
           node src/geo/precompute.mjs "${args[@]}"
 
   publish:
+    needs: validate-publication
     if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -297,3 +298,32 @@ jobs:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
           GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
         run: node src/geo/mark-published-source.mjs
+
+  validate-publication:
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate authorised publication scope
+        env:
+          PUBLICATION_MODE: ${{ inputs.publication_mode }}
+          PUBLICATION_YEAR: ${{ inputs.publication_year }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "Geo enrichment publication is only allowed from main." >&2
+            exit 1
+          fi
+          if [ "$PUBLICATION_MODE" = "national" ]; then
+            echo "National historical Site Intelligence enrichment publication is not authorised; use publication_mode=year with publication_year=2026." >&2
+            exit 1
+          fi
+          if [ "$PUBLICATION_MODE" != "pilot" ] && [ "$PUBLICATION_MODE" != "year" ]; then
+            echo "Unsupported publication mode: $PUBLICATION_MODE" >&2
+            exit 1
+          fi
+          if [ "$PUBLICATION_YEAR" != "2026" ]; then
+            echo "Only 2026 planning application enrichment is authorised (got publication_year=$PUBLICATION_YEAR)." >&2
+            exit 1
+          fi
+          echo "Authorised publication scope: mode=$PUBLICATION_MODE year=$PUBLICATION_YEAR"

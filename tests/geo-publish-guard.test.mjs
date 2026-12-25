@@ -18,7 +18,9 @@ test('ephemeral geo backfill defaults to read-only preview', () => {
 
 test('ephemeral geo publication is main-only and requires the protected production environment', () => {
   const publishJob = workflow.slice(workflow.search(/\n  publish:\r?\n/));
-  assert.match(publishJob, /if: \$\{\{ inputs\.publish && github\.ref == 'refs\/heads\/main' \}\}/);
+  assert.match(publishJob, /needs: validate-publication/);
+  assert.match(workflow, /if: \$\{\{ inputs\.publish && github\.ref == 'refs\/heads\/main' \}\}/);
+  assert.match(workflow, /Validate authorised publication scope/);
   assert.match(publishJob, /environment: planning-geo-enrichment-production/);
   assert.match(publishJob, /if \[ "\$\{GITHUB_REF\}" != "refs\/heads\/main" \]; then/);
   assert.match(workflow, /args=\(--mode=backfill --limit=0 --batch-size="\$BATCH_SIZE" --publish --publication-mode="\$PUBLICATION_MODE" --publication-year="\$PUBLICATION_YEAR" --cohort="\$COHORT"\)/);
