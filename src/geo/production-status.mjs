@@ -147,26 +147,42 @@ async function boundaryCoverage2026() {
     existing_eligible_enrichment_rows: null,
   };
   try {
-    const apps = await paginate(() => supabase
-      .from('planning_applications')
-      .select('id, grid_easting, grid_northing')
-      .gte('registration_date', '2026-01-01')
-      .lt('registration_date', '2027-01-01')
-      .order('id', { ascending: true }));
-    const ids = apps.map((app) => String(app.id));
-    const idSet = new Set(ids);
-    const withCoords = new Set(apps.filter((app) => app.grid_easting != null && app.grid_northing != null).map((app) => String(app.id)));
-    result.total_2026 = apps.length;
+    const pageSize = 1000;
+    const listIds = async (withCoordsOnly) => {
+      const ids = [];
+      let lastId = null;
+      while (true) {
+        let query = supabase.from('planning_applications').select('id')
+          .gte('registration_date', '2026-01-01').lt('registration_date', '2027-01-01')
+          .order('id', { ascending: true }).limit(pageSize);
+        if (withCoordsOnly) query = query.not('grid_easting', 'is', null).not('grid_northing', 'is', null);
+        if (lastId) query = query.gt('id', lastId);
+        const { data, error } = await query;
+        if (error) throw new Error(`applications:${String(error.message || error).slice(0, 120)}`);
+        const rows = data || [];
+        for (const row of rows) ids.push(String(row.id));
+        if (rows.length < pageSize) break;
+        lastId = rows[rows.length - 1].id;
+      }
+      return ids;
+    };
+    const ids = await listIds(false);
+    const coordIds = await listIds(true);
+    const withCoords = new Set(coordIds);
+    result.total_2026 = ids.length;
     result.with_coordinates = withCoords.size;
     const matched = new Set();
-    for (let offset = 0; offset < ids.length; offset += 500) {
-      const chunk = ids.slice(offset, offset + 500);
-      const { data, error } = await supabase.rpc('openlist_planning_site_boundaries_source_for_applications', {
-        p_application_ids: chunk,
-      });
-      if (error) throw new Error(`boundary_rpc:${String(error.message || error).slice(0, 120)}`);
-      for (const row of data || []) matched.add(String(row.application_id));
-    }
+    const lookup = async (idList) => {
+      for (let offset = 0; offset < idList.length; offset += 500) {
+        const chunk = idList.slice(offset, offset + 500);
+        const { data, error } = await supabase.rpc('openlist_planning_site_boundaries_source_for_applications', {
+          p_application_ids: chunk,
+        });
+        if (error) throw new Error(`boundary_rpc:${String(error.message || error).slice(0, 120)}`);
+        for (const row of data || []) matched.add(String(row.application_id));
+      }
+    };
+    await lookup(ids);
     const boundaryWithCoords = new Set([...matched].filter((id) => withCoords.has(id)));
     const eligible = new Set([...withCoords, ...matched]);
     result.matched_boundary_applications = matched.size;
@@ -178,6 +194,7 @@ async function boundaryCoverage2026() {
       .select('planning_application_id')
       .order('planning_application_id', { ascending: true }));
     const enriched = new Set(enrichmentRows.map((row) => String(row.planning_application_id)));
+    const idSet = new Set(ids);
     result.existing_2026_enrichment_rows = [...enriched].filter((id) => idSet.has(id)).length;
     result.existing_eligible_enrichment_rows = [...enriched].filter((id) => eligible.has(id)).length;
   } catch (error) {
