@@ -47,6 +47,14 @@ on:
         description: "Ignore the backfill checkpoint and start from the beginning (publish only; explicit restart required for completed/different manifest)"
         type: boolean
         default: false
+      shard_index:
+        description: "National publication shard index (0-based, disjoint UUID range; use 0 when shard_count=1)"
+        type: string
+        default: "0"
+      shard_count:
+        description: "National publication shard count (1..16; parallel runners with disjoint UUID ranges)"
+        type: string
+        default: "1"
       datasets:
         description: "Dataset ids (comma-separated) or all"
         type: string
@@ -246,6 +254,8 @@ jobs:
           COHORT: ${{ inputs.cohort }}
           AUTHORITY_CODE: ${{ inputs.authority_code }}
           APPLICATION_IDS: ${{ inputs.application_ids }}
+          SHARD_INDEX: ${{ inputs.shard_index }}
+          SHARD_COUNT: ${{ inputs.shard_count }}
         run: |
           set -euo pipefail
           if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
@@ -253,6 +263,7 @@ jobs:
             exit 1
           fi
           args=(--mode=backfill --limit=0 --batch-size="$BATCH_SIZE" --publish --publication-mode="$PUBLICATION_MODE" --cohort="$COHORT")
+          args+=(--shard-index="$SHARD_INDEX" --shard-count="$SHARD_COUNT")
           if [ -n "$PILOT_LIMIT" ]; then args+=(--pilot-limit="$PILOT_LIMIT"); fi
           if [ -n "$AUTHORITY_CODE" ]; then args+=(--authority-code="$AUTHORITY_CODE"); fi
           if [ -n "$APPLICATION_IDS" ]; then args+=(--application-ids="$APPLICATION_IDS"); fi

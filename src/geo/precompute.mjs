@@ -19,6 +19,7 @@ import {
   assertPilotProcessedWithinLimit,
   assertPublicationDatasetCompleteness,
   normalizePublicationPlan,
+  publicationShardBounds,
 } from './publication-guard.mjs';
 import { mergeEnrichmentPreservingRicher, stripInternalMergeMeta } from './publication-merge.mjs';
 import {
@@ -818,6 +819,11 @@ async function fetchPublicationTargetsPage({ supabase, plan, cursor, fetchLimit 
     .not('grid_northing', 'is', null);
   if (plan.cohort === 'national') {
     let query = baseQuery().order('id', { ascending: true }).limit(fetchLimit);
+    if (plan.shardCount > 1) {
+      const bounds = publicationShardBounds(plan.shardIndex, plan.shardCount);
+      query = query.gte('id', bounds.lower);
+      if (bounds.upperExclusive) query = query.lt('id', bounds.upperExclusive);
+    }
     if (cursor.lastId) query = query.gt('id', cursor.lastId);
     const { data, error } = await query;
     if (error) throw new Error(`publication_cohort_read_failed: ${String(error.message || error).slice(0, 200)}`);
@@ -881,6 +887,8 @@ export async function runPrecompute({
   cohort = null,
   authorityCode = null,
   applicationIds = '',
+  shardIndex = 0,
+  shardCount = 1,
   log = console.log,
 } = {}) {
   const startedMs = Date.now();
@@ -892,6 +900,8 @@ export async function runPrecompute({
     cohort,
     authorityCode,
     applicationIds,
+    shardIndex,
+    shardCount,
     env: process.env,
   });
   const supabase = createProductionClient();
@@ -958,7 +968,9 @@ export async function runPrecompute({
       const manifestInfo = buildActiveDatasetManifest(datasets.active);
       const activeById = new Map(datasets.active.map((dataset) => [dataset.dataset_id, dataset]));
       const datasetVersions = compactDatasetVersions(manifestInfo, activeById);
-      const jobKey = `geo:precompute:${publicationPlan.publicationMode}`;
+      const jobKey = publicationPlan.shardCount > 1
+        ? `geo:precompute:${publicationPlan.publicationMode}:shard-${publicationPlan.shardIndex}-of-${publicationPlan.shardCount}`
+        : `geo:precompute:${publicationPlan.publicationMode}`;
       const existingCheckpoint = restart ? null : await readJobCursor(checkpointClient, jobKey);
       const resolved = resolvePublicationCheckpoint(existingCheckpoint, {
         plan: publicationPlan,
@@ -1022,6 +1034,8 @@ export async function runPrecompute({
         publication_mode: publicationPlan.publicationMode,
         cohort: publicationPlan.cohort,
         pilot_limit: publicationPlan.pilotLimit,
+        shard_index: publicationPlan.shardIndex,
+        shard_count: publicationPlan.shardCount,
         manifest_hash: manifestInfo.manifest_hash,
         dataset_count: manifestInfo.manifest.length,
         fetched_rows: fetchedTotal,
@@ -1109,6 +1123,8 @@ export function parsePrecomputeArgs(argv = process.argv.slice(2)) {
     cohort: args.cohort !== undefined ? String(args.cohort) : null,
     authorityCode: args['authority-code'] !== undefined ? String(args['authority-code']) : null,
     applicationIds: args['application-ids'] !== undefined ? String(args['application-ids']) : '',
+    shardIndex: args['shard-index'] !== undefined ? Number(args['shard-index']) : 0,
+    shardCount: args['shard-count'] !== undefined ? Number(args['shard-count']) : 1,
   };
 }
 

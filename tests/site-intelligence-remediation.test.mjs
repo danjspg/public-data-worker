@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
+  MAX_PUBLICATION_SHARDS,
   PILOT_MAX_LIMIT,
   assertPilotProcessedWithinLimit,
   assertPublicationDatasetCompleteness,
   normalizePublicationPlan,
   parseApplicationIds,
+  publicationShardBounds,
 } from '../src/geo/publication-guard.mjs';
 import { mergeEnrichmentPreservingRicher, stripInternalMergeMeta } from '../src/geo/publication-merge.mjs';
 import {
@@ -70,6 +72,34 @@ test('bounded publication guard requires explicit pilot or national mode and enf
   assert.equal(national.publicationMode, 'national');
   assert.equal(national.cohort, 'national');
   assert.equal(national.pilotLimit, null);
+  assert.equal(national.shardIndex, 0);
+  assert.equal(national.shardCount, 1);
+});
+
+test('national publication shards use disjoint contiguous UUID ranges and fail closed on invalid selection', () => {
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'national', shardIndex: 8, shardCount: 8, env: serviceEnv }), /invalid_shard_index/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'national', shardIndex: 0, shardCount: MAX_PUBLICATION_SHARDS + 1, env: serviceEnv }), /invalid_shard_count/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'national', shardIndex: 0, shardCount: 0, env: serviceEnv }), /invalid_shard_count/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'pilot', pilotLimit: 5, shardIndex: 1, shardCount: 2, env: serviceEnv }), /publication_sharding_national_only/);
+  const sharded = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'national', shardIndex: 3, shardCount: 8, env: serviceEnv });
+  assert.equal(sharded.shardIndex, 3);
+  assert.equal(sharded.shardCount, 8);
+  assert.equal(sharded.cohort, 'national');
+  const bounds = Array.from({ length: 8 }, (_, index) => publicationShardBounds(index, 8));
+  assert.equal(bounds[0].lower, '00000000-0000-0000-0000-000000000000');
+  assert.equal(bounds[7].upperExclusive, null);
+  assert.equal(bounds[1].lower, '20000000-0000-0000-0000-000000000000');
+  for (let index = 0; index < bounds.length; index += 1) {
+    assert.ok(bounds[index].lower < (bounds[index].upperExclusive || 'ffffffff-ffff-ffff-ffff-ffffffffffff'));
+    if (index > 0) assert.equal(bounds[index].lower, bounds[index - 1].upperExclusive);
+  }
+  const shardCursor = buildPublicationCheckpointCursor({
+    plan: sharded,
+    manifestInfo: buildActiveDatasetManifest([{ dataset_id: 'a', snapshot_id: 's1', source_fingerprint: 'fp', source_feature_count: 1, accepted_count: 1, rejected_count: 0, completed_at: 't' }]),
+    planSignature: 'sig',
+  });
+  assert.equal(shardCursor.shard_index, 3);
+  assert.equal(shardCursor.shard_count, 8);
 });
 
 test('publication completeness rejects missing or incomplete dataset snapshots', () => {
