@@ -2,6 +2,9 @@ import { sourceFingerprint } from './geometry.mjs';
 
 const RETRYABLE_HTTP = new Set([408, 425, 429, 500, 502, 503, 504]);
 const RETRYABLE_ARCGIS_CODES = new Set([429, 498, 503, 504]);
+// ArcGIS Online occasionally returns HTTP 400 with these messages for valid
+// paginated queries during upstream load; retrying the identical request is safe.
+const TRANSIENT_ARCGIS_400_MESSAGE = /^(invalid url|cannot perform query\. invalid query parameters\.)$/i;
 
 export class ArcGisError extends Error {
   constructor(message, { status = null, code = null, retryable = false, url = null } = {}) {
@@ -86,8 +89,10 @@ export class ArcGisClient {
         }
         if (payload.error) {
           const code = Number(payload.error.code);
-          const retryable = RETRYABLE_ARCGIS_CODES.has(code);
-          lastError = new ArcGisError(`arcgis_error_${code || 'unknown'}: ${String(payload.error.message || '').slice(0, 180)}`, { status: response.status, code, retryable, url });
+          const arcgisMessage = String(payload.error.message || '').trim();
+          const retryable = RETRYABLE_ARCGIS_CODES.has(code)
+            || (code === 400 && TRANSIENT_ARCGIS_400_MESSAGE.test(arcgisMessage));
+          lastError = new ArcGisError(`arcgis_error_${code || 'unknown'}: ${arcgisMessage.slice(0, 180)}`, { status: response.status, code, retryable, url });
           if (!retryable) throw lastError;
           if (attempt < this.maxAttempts) { await this.sleep(this.backoffMs(attempt)); continue; }
           throw lastError;
