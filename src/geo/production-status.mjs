@@ -135,6 +135,35 @@ async function pilotAudit(runId) {
   };
 }
 
+async function boundaryCoverage2026() {
+  try {
+    const rows = await paginate(() => supabase
+      .from('planning_site_boundaries')
+      .select('matched_application_id, planning_applications!inner(registration_date, grid_easting, grid_northing)')
+      .eq('is_active', true)
+      .eq('match_status', 'matched')
+      .not('matched_application_id', 'is', null)
+      .gte('planning_applications.registration_date', '2026-01-01')
+      .lt('planning_applications.registration_date', '2027-01-01')
+      .order('matched_application_id', { ascending: true }));
+    const ids = new Set();
+    const withCoords = new Set();
+    for (const row of rows) {
+      const id = String(row.matched_application_id);
+      ids.add(id);
+      if (row.planning_applications?.grid_easting != null && row.planning_applications?.grid_northing != null) withCoords.add(id);
+    }
+    return {
+      matched_boundary_rows: rows.length,
+      matched_applications_2026: ids.size,
+      with_coordinates: withCoords.size,
+      boundary_only_without_coordinates: ids.size - withCoords.size,
+    };
+  } catch (error) {
+    return { error: String(error.message || error).slice(0, 200) };
+  }
+}
+
 const report = {
   generated_at: new Date().toISOString(),
   credentials: process.env.SUPABASE_SERVICE_ROLE_KEY ? 'service_role_read_only_plus_capacity_snapshot' : 'preview_read_only',
@@ -155,13 +184,15 @@ const report = {
     rows_2026_boundary: await countEnrichment2026('boundary'),
     rows_2026_point: await countEnrichment2026('point'),
     rows_computed_2026_12_25: await count('planning_application_geo_enrichment', 'planning_application_id', (query) => query.gte('computed_at', '2026-12-25T00:00:00Z')),
+    rows_before_2026_12_25: await count('planning_application_geo_enrichment', 'planning_application_id', (query) => query.lt('computed_at', '2026-12-25T00:00:00Z')),
   },
-  boundary_coverage: null,
+  boundary_coverage_2026: null,
   database_capacity: null,
   database_pressure: null,
 };
 
 if (report.credentials.startsWith('service_role')) {
+  report.boundary_coverage_2026 = await boundaryCoverage2026();
   try {
     const { data, error } = await supabase.rpc('openlist_planning_site_boundary_coverage');
     if (error) throw error;
