@@ -141,21 +141,17 @@ async function boundaryCoverage2026() {
       .from('planning_applications')
       .select('id, grid_easting, grid_northing')
       .gte('registration_date', '2026-01-01')
-      .lt('registration_date', '2027-01-01')
-      .order('id', { ascending: true }));
+      .lt('registration_date', '2027-01-01'));
     const ids = apps.map((app) => String(app.id));
     const withCoords = new Set(apps.filter((app) => app.grid_easting != null && app.grid_northing != null).map((app) => String(app.id)));
     const matched = new Set();
     for (let offset = 0; offset < ids.length; offset += 500) {
       const chunk = ids.slice(offset, offset + 500);
-      const { data, error } = await supabase
-        .from('planning_site_boundaries')
-        .select('matched_application_id')
-        .eq('is_active', true)
-        .eq('match_status', 'matched')
-        .in('matched_application_id', chunk);
-      if (error) throw error;
-      for (const row of data || []) matched.add(String(row.matched_application_id));
+      const { data, error } = await supabase.rpc('openlist_planning_site_boundaries_source_for_applications', {
+        p_application_ids: chunk,
+      });
+      if (error) throw new Error(`boundary_rpc:${String(error.message || error).slice(0, 120)}`);
+      for (const row of data || []) matched.add(String(row.application_id));
     }
     const enriched = new Set();
     for (let offset = 0; offset < ids.length; offset += 500) {
@@ -164,7 +160,7 @@ async function boundaryCoverage2026() {
         .from('planning_application_geo_enrichment')
         .select('planning_application_id')
         .in('planning_application_id', chunk);
-      if (error) throw error;
+      if (error) throw new Error(`enrichment_read:${String(error.message || error).slice(0, 120)}`);
       for (const row of data || []) enriched.add(String(row.planning_application_id));
     }
     const boundaryWithCoords = new Set([...matched].filter((id) => withCoords.has(id)));
