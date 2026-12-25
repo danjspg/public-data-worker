@@ -26,6 +26,7 @@ test('ephemeral geo publication is main-only and requires the protected producti
   assert.match(workflow, /--shard-index="\$SHARD_INDEX" --shard-count="\$SHARD_COUNT"/);
   assert.match(workflow, /shard_index:/);
   assert.match(workflow, /shard_count:/);
+  assert.match(workflow, /format\('publish-\{0\}-\{1\}-\{2\}', inputs\.publication_mode, inputs\.shard_index \|\| '0', inputs\.shard_count \|\| '1'\)/);
   assert.match(publishJob, /DATASETS: all/);
   assert.match(publishJob, /mark-published-source\.mjs/);
   assert.match(workflow, /publication_mode:/);
