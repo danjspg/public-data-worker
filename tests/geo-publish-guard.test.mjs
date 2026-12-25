@@ -46,6 +46,10 @@ test('2026 status workflow is manual-only read-only preview-key status', () => {
   assert.match(statusWorkflow, /SUPABASE_PREVIEW_READ_KEY/);
   assert.doesNotMatch(statusWorkflow, /SUPABASE_SERVICE_ROLE_KEY|WORKER_DATABASE_URL|--publish|planning_application_geo_enrichment.*upsert/i);
   assert.match(statusWorkflow, /year-status\.mjs/);
+  const prodStatusWorkflow = fs.readFileSync(new URL('../.github/workflows/national-geo-production-status.yml', import.meta.url), 'utf8');
+  assert.match(prodStatusWorkflow, /workflow_dispatch:/);
+  assert.match(prodStatusWorkflow, /production-status\.mjs/);
+  assert.doesNotMatch(prodStatusWorkflow, /--publish|--mode=backfill|WORKER_DATABASE_URL/);
 });
 
 test('precompute refuses publication or verification without the service-role key', async () => {

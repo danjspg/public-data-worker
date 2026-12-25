@@ -1,0 +1,39 @@
+name: "[PUBLIC] National geo production status (read-only)"
+
+# Manual-only read-only production status for the 2026 Site Intelligence
+# rollout. Uses service-role SELECT/RPC reads plus the existing capacity
+# snapshot monitoring RPC; never modifies planning/enrichment rows. Logs
+# contain aggregate counts only.
+on:
+  workflow_dispatch:
+    inputs:
+      pilot_run_id:
+        description: "Optional GitHub Actions run id to audit rows with source_worker_run=github-actions:<id>"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: national-geo-production-status
+  cancel-in-progress: false
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Collect aggregate production status
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PILOT_RUN_ID: ${{ inputs.pilot_run_id }}
+        run: node src/geo/production-status.mjs
