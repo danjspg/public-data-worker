@@ -5,7 +5,9 @@ import { assertPublicationEnvironment } from './precompute-guard.mjs';
 
 export const PILOT_MAX_LIMIT = 500;
 export const MAX_PUBLICATION_SHARDS = 16;
-export const PUBLICATION_MODES = Object.freeze(['pilot', 'national']);
+export const MIN_PUBLICATION_YEAR = 2000;
+export const MAX_PUBLICATION_YEAR = 2100;
+export const PUBLICATION_MODES = Object.freeze(['pilot', 'national', 'year']);
 export const PUBLICATION_COHORTS = Object.freeze(['recent', 'authority', 'applications']);
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,6 +42,22 @@ export function publicationShardBounds(shardIndex, shardCount) {
   };
 }
 
+export function normalizePublicationYear(value) {
+  if (value === null || value === undefined || String(value).trim() === '') {
+    throw new Error('publication_year_required:explicit_four_digit_year_required');
+  }
+  const year = Number(value);
+  if (!Number.isInteger(year) || year < MIN_PUBLICATION_YEAR || year > MAX_PUBLICATION_YEAR) {
+    throw new Error(`invalid_publication_year:must_be_integer_${MIN_PUBLICATION_YEAR}_${MAX_PUBLICATION_YEAR}`);
+  }
+  return year;
+}
+
+export function publicationYearBounds(value) {
+  const year = normalizePublicationYear(value);
+  return { year, start: `${year}-01-01`, endExclusive: `${year + 1}-01-01` };
+}
+
 export function parseApplicationIds(value) {
   const raw = Array.isArray(value) ? value : String(value || '').split(/[\s,]+/);
   const ids = raw.map((item) => String(item || '').trim()).filter(Boolean);
@@ -53,6 +71,7 @@ export function normalizePublicationPlan({
   publish = false,
   mode = 'backfill',
   publicationMode = null,
+  publicationYear = null,
   pilotLimit = null,
   cohort = null,
   authorityCode = null,
@@ -68,6 +87,7 @@ export function normalizePublicationPlan({
       publicationMode: 'preview',
       mode,
       cohort: null,
+      publicationYear: null,
       authorityCode: null,
       applicationIds: [],
       pilotLimit: null,
@@ -86,6 +106,21 @@ export function normalizePublicationPlan({
       publicationMode: 'national',
       mode,
       cohort: 'national',
+      publicationYear: null,
+      authorityCode: null,
+      applicationIds: [],
+      pilotLimit: null,
+      ...shard,
+    };
+  }
+  if (publicationMode === 'year') {
+    const year = normalizePublicationYear(publicationYear);
+    return {
+      publish: true,
+      publicationMode: 'year',
+      mode,
+      cohort: 'year',
+      publicationYear: year,
       authorityCode: null,
       applicationIds: [],
       pilotLimit: null,
@@ -93,8 +128,9 @@ export function normalizePublicationPlan({
     };
   }
   if (shard.shardCount !== 1 || shard.shardIndex !== 0) {
-    throw new Error('publication_sharding_national_only');
+    throw new Error('publication_sharding_not_supported_for_pilot');
   }
+  const normalizedYear = normalizePublicationYear(publicationYear);
   const selectedCohort = cohort || 'recent';
   if (!PUBLICATION_COHORTS.includes(selectedCohort)) {
     throw new Error(`invalid_publication_cohort:${selectedCohort}`);
@@ -124,6 +160,7 @@ export function normalizePublicationPlan({
     publicationMode: 'pilot',
     mode,
     cohort: selectedCohort,
+    publicationYear: normalizedYear,
     authorityCode: selectedCohort === 'authority' ? normalizedAuthority : null,
     applicationIds: ids,
     pilotLimit: value,

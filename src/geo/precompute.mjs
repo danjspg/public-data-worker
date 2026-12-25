@@ -20,6 +20,7 @@ import {
   assertPublicationDatasetCompleteness,
   normalizePublicationPlan,
   publicationShardBounds,
+  publicationYearBounds,
 } from './publication-guard.mjs';
 import { mergeEnrichmentPreservingRicher, stripInternalMergeMeta } from './publication-merge.mjs';
 import {
@@ -812,11 +813,21 @@ async function processBatch({
 }
 
 async function fetchPublicationTargetsPage({ supabase, plan, cursor, fetchLimit }) {
-  const baseQuery = () => supabase
-    .from('planning_applications')
-    .select('id,grid_easting,grid_northing,registration_date,updated_at')
-    .not('grid_easting', 'is', null)
-    .not('grid_northing', 'is', null);
+  const yearBounds = plan.publicationYear ? publicationYearBounds(plan.publicationYear) : null;
+  const baseQuery = () => {
+    let query = supabase
+      .from('planning_applications')
+      .select('id,grid_easting,grid_northing,registration_date,updated_at')
+      .not('grid_easting', 'is', null)
+      .not('grid_northing', 'is', null);
+    if (yearBounds) {
+      query = query
+        .gte('registration_date', yearBounds.start)
+        .lt('registration_date', yearBounds.endExclusive)
+        .not('registration_date', 'is', null);
+    }
+    return query;
+  };
   if (plan.cohort === 'national') {
     let query = baseQuery().order('id', { ascending: true }).limit(fetchLimit);
     if (plan.shardCount > 1) {
@@ -826,6 +837,44 @@ async function fetchPublicationTargetsPage({ supabase, plan, cursor, fetchLimit 
     }
     if (cursor.lastId) query = query.gt('id', cursor.lastId);
     const { data, error } = await query;
+    if (error) throw new Error(`publication_cohort_read_failed: ${String(error.message || error).slice(0, 200)}`);
+    return data || [];
+  }
+  if (plan.cohort === 'year') {
+    // Newest registration_date first within each disjoint shard, with
+    // deterministic id tiebreak and split keyset queries to stay index-friendly.
+    const shardQuery = () => {
+      let query = baseQuery();
+      if (plan.shardCount > 1) {
+        const bounds = publicationShardBounds(plan.shardIndex, plan.shardCount);
+        query = query.gte('id', bounds.lower);
+        if (bounds.upperExclusive) query = query.lt('id', bounds.upperExclusive);
+      }
+      return query;
+    };
+    const dateCursor = cursor.lastRegistrationDate ? String(cursor.lastRegistrationDate).slice(0, 10) : null;
+    if (dateCursor && cursor.lastId) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateCursor)) throw new Error('invalid_checkpoint_registration_date');
+      const sameDate = await shardQuery()
+        .eq('registration_date', dateCursor)
+        .lt('id', cursor.lastId)
+        .order('id', { ascending: false })
+        .limit(fetchLimit);
+      if (sameDate.error) throw new Error(`publication_cohort_read_failed: ${String(sameDate.error.message || sameDate.error).slice(0, 200)}`);
+      const sameRows = sameDate.data || [];
+      if (sameRows.length >= fetchLimit) return sameRows;
+      const older = await shardQuery()
+        .lt('registration_date', dateCursor)
+        .order('registration_date', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(fetchLimit - sameRows.length);
+      if (older.error) throw new Error(`publication_cohort_read_failed: ${String(older.error.message || older.error).slice(0, 200)}`);
+      return [...sameRows, ...(older.data || [])].slice(0, fetchLimit);
+    }
+    const { data, error } = await shardQuery()
+      .order('registration_date', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(fetchLimit);
     if (error) throw new Error(`publication_cohort_read_failed: ${String(error.message || error).slice(0, 200)}`);
     return data || [];
   }
@@ -870,7 +919,7 @@ function cursorFromTargets(plan, targets, previous = {}) {
   const last = targets[targets.length - 1];
   return {
     lastId: last?.id || previous.lastId || null,
-    lastRegistrationDate: plan.cohort === 'recent' && last?.registration_date
+    lastRegistrationDate: (plan.cohort === 'recent' || plan.cohort === 'year') && last?.registration_date
       ? String(last.registration_date).slice(0, 10)
       : (previous.lastRegistrationDate || null),
   };
@@ -883,6 +932,7 @@ export async function runPrecompute({
   publish = false,
   restart = false,
   publicationMode = null,
+  publicationYear = null,
   pilotLimit = null,
   cohort = null,
   authorityCode = null,
@@ -896,6 +946,7 @@ export async function runPrecompute({
     publish,
     mode,
     publicationMode,
+    publicationYear,
     pilotLimit,
     cohort,
     authorityCode,
@@ -906,14 +957,20 @@ export async function runPrecompute({
   });
   const supabase = createProductionClient();
   if (mode === 'count') {
-    const { count, error } = await supabase
+    let query = supabase
       .from('planning_applications')
       .select('id', { count: 'exact', head: true })
       .not('grid_easting', 'is', null)
       .not('grid_northing', 'is', null);
+    let bounds = null;
+    if (publicationYear !== null && publicationYear !== undefined && String(publicationYear).trim() !== '') {
+      bounds = publicationYearBounds(publicationYear);
+      query = query.gte('registration_date', bounds.start).lt('registration_date', bounds.endExclusive).not('registration_date', 'is', null);
+    }
+    const { count, error } = await query;
     if (error) throw new Error(`planning_count_failed: ${String(error.message || '').slice(0, 200)}`);
-    log(`planning applications with non-null grid coordinates: ${count}`);
-    return { mode: 'count', total_with_coordinates: count };
+    log(`planning applications with non-null grid coordinates${bounds ? ` for ${bounds.year}` : ''}: ${count}`);
+    return { mode: 'count', publication_year: bounds?.year ?? null, total_with_coordinates: count };
   }
 
   if (mode === 'verify') {
@@ -968,9 +1025,7 @@ export async function runPrecompute({
       const manifestInfo = buildActiveDatasetManifest(datasets.active);
       const activeById = new Map(datasets.active.map((dataset) => [dataset.dataset_id, dataset]));
       const datasetVersions = compactDatasetVersions(manifestInfo, activeById);
-      const jobKey = publicationPlan.shardCount > 1
-        ? `geo:precompute:${publicationPlan.publicationMode}:shard-${publicationPlan.shardIndex}-of-${publicationPlan.shardCount}`
-        : `geo:precompute:${publicationPlan.publicationMode}`;
+      const jobKey = `geo:precompute:${publicationPlan.publicationMode}${publicationPlan.publicationYear ? `:${publicationPlan.publicationYear}` : ''}${publicationPlan.shardCount > 1 ? `:shard-${publicationPlan.shardIndex}-of-${publicationPlan.shardCount}` : ''}`;
       const existingCheckpoint = restart ? null : await readJobCursor(checkpointClient, jobKey);
       const resolved = resolvePublicationCheckpoint(existingCheckpoint, {
         plan: publicationPlan,
@@ -1033,6 +1088,7 @@ export async function runPrecompute({
         publish: true,
         publication_mode: publicationPlan.publicationMode,
         cohort: publicationPlan.cohort,
+        publication_year: publicationPlan.publicationYear,
         pilot_limit: publicationPlan.pilotLimit,
         shard_index: publicationPlan.shardIndex,
         shard_count: publicationPlan.shardCount,
@@ -1119,6 +1175,8 @@ export function parsePrecomputeArgs(argv = process.argv.slice(2)) {
     publish: args.publish === true || args.publish === 'true',
     restart: args.restart === true || args.restart === 'true',
     publicationMode: args['publication-mode'] !== undefined ? String(args['publication-mode']) : null,
+    publicationYear: args['publication-year'] !== undefined && String(args['publication-year']).trim() !== ''
+      ? Number(args['publication-year']) : null,
     pilotLimit: rawPilotLimit === undefined || rawPilotLimit === '' ? null : Number(rawPilotLimit),
     cohort: args.cohort !== undefined ? String(args.cohort) : null,
     authorityCode: args['authority-code'] !== undefined ? String(args['authority-code']) : null,
