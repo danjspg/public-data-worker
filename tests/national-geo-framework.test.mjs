@@ -195,6 +195,28 @@ test('ArcGIS client fails fast on non-retryable errors and never masks them', as
   assert.equal(count, 1);
 });
 
+test('ArcGIS client retries known transient ArcGIS 400 messages only', async () => {
+  for (const message of ['Invalid URL', 'Cannot perform query. Invalid query parameters.']) {
+    let count = 0;
+    const waits = [];
+    const client = new ArcGisClient({
+      fetchImpl: async () => {
+        count += 1;
+        if (count === 1) return jsonResponse({ error: { code: 400, message } }, 200);
+        return jsonResponse({ features: [] });
+      },
+      sleep: async (ms) => { waits.push(ms); },
+      maxAttempts: 4,
+      baseDelayMs: 10,
+      pageDelayMs: 0,
+    });
+    const page = await client.queryPage('https://example.test/FeatureServer/0', { offset: 0, count: 1 });
+    assert.equal(page.features.length, 0);
+    assert.equal(count, 2);
+    assert.equal(waits.length, 1);
+  }
+});
+
 test('ArcGIS client resolves the layer object id field from metadata', async () => {
   const client = new ArcGisClient({
     fetchImpl: async (url) => {
