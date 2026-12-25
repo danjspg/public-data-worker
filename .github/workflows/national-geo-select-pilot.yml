@@ -1,0 +1,39 @@
+name: "[PUBLIC] National geo select representative 2026 pilot"
+
+# Manual-only read-only selector for a stratified 2026 pilot across every
+# authority, including coordinate-bearing and matched-boundary-only samples.
+# Uses service-role SELECT read only; artifacts contain selected application ids
+# solely for triggering the protected pilot workflow. Logs contain aggregates only.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: national-geo-select-pilot
+  cancel-in-progress: false
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Select representative 2026 pilot cohort
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node src/geo/select-representative-pilot.mjs
+      - name: Upload pilot selection artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-intelligence-pilot-selection
+          path: pilot-selection.json
+          retention-days: 1
