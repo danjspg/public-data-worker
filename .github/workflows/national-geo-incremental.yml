@@ -56,6 +56,10 @@ on:
         description: "Optional bounded coverage-gap sweep page budget (default 10; max 100)"
         type: string
         default: ""
+      gap_restart:
+        description: "Restart only the coverage-gap sweep cursor from the newest applications (publish only)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -152,6 +156,7 @@ jobs:
           INCREMENTAL_PROVENANCE_PAGE: ${{ inputs.provenance_page_size }}
           INCREMENTAL_GAP_SWEEP_PAGE: ${{ inputs.gap_page_size }}
           INCREMENTAL_GAP_SWEEP_MAX_PAGES: ${{ inputs.gap_max_pages }}
+          INCREMENTAL_GAP_RESTART: ${{ inputs.gap_restart }}
           INCREMENTAL_PUBLISH_ENABLED: ${{ vars.NATIONAL_GEO_INCREMENTAL_PUBLISH_ENABLED || '' }}
         run: |
           set -euo pipefail
