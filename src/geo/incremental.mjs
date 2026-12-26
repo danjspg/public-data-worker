@@ -25,9 +25,11 @@ import {
   MIN_INCREMENTAL_REGISTRATION_DATE,
   RECONCILE_GAP_SWEEP_KEY,
   RECONCILE_POINT_ROWS_KEY,
+  RECONCILE_PROVENANCE_KEY,
   advanceIncrementalCursor,
   buildGapSweepCursor,
   buildIncrementalCursor,
+  buildProvenanceReconcileCursor,
   buildPointRowReconcileCursor,
   combineIncrementalApplicationPages,
   isEligibleIncrementalTarget,
@@ -359,7 +361,7 @@ async function resolveTargetPage({ supabase, env, publish, targets, log }) {
 async function processResolvedTargets({
   supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
   canonical, eligible, existingRows, publish, datasetVersions, env, log, totals, evaluatedAt,
-  mode = 'incremental', maxProcess = Infinity,
+  mode = 'incremental', maxProcess = Infinity, forceRecompute = false, replaceExisting = false,
 }) {
   if (!eligible.length) return { rows: [], processed: 0, skippedUnchanged: 0, skippedInvalid: 0, preserved: 0, stoppedEarly: false, consumedIndex: null };
   const targetsForHistory = eligible.map((item) => item.target);
@@ -382,12 +384,14 @@ async function processResolvedTargets({
     }
     const { target, boundary, hasBoundary } = item;
     const existing = existingRows.get(String(target.id));
-    const decision = shouldRecomputeIncrementalTarget({
-      existing,
-      targetUpdatedAt: target.updated_at,
-      manifestHash: metadata.manifestHash,
-      hasBoundary,
-    });
+    const decision = forceRecompute
+      ? { recompute: true, reason: 'provenance_mismatch' }
+      : shouldRecomputeIncrementalTarget({
+        existing,
+        targetUpdatedAt: target.updated_at,
+        manifestHash: metadata.manifestHash,
+        hasBoundary,
+      });
     if (!decision.recompute) {
       skippedUnchanged += 1;
       continue;
@@ -444,7 +448,7 @@ async function processResolvedTargets({
       ...(method === 'point' ? { screening_note: POINT_ONLY_NOTE } : {}),
       results,
     };
-    const mergedCandidate = existing ? mergeEnrichmentPreservingRicher(existing.enrichment, computed) : null;
+    const mergedCandidate = existing && !replaceExisting ? mergeEnrichmentPreservingRicher(existing.enrichment, computed) : null;
     if (mergedCandidate?._merge?.preserved_existing_results > 0) preserved += 1;
     const merged = mergedCandidate ? stripInternalMergeMeta(mergedCandidate) : computed;
     const bytes = Buffer.byteLength(JSON.stringify(merged));
@@ -462,6 +466,7 @@ async function processResolvedTargets({
     processed += 1;
     if (mode === 'reconcile-gap') totals.reconciled_gap_rows += 1;
     if (mode === 'reconcile-point') totals.reconciled_point_rows += 1;
+    if (mode === 'reconcile-provenance') totals.reconciled_provenance_rows += 1;
     if (method === 'boundary') totals.boundary_method_rows += 1;
     log(`incremental ${mode} target ${target.id}: method=${method} results=${results.length} bytes=${bytes} reason=${decision.reason}`);
   }
@@ -511,16 +516,20 @@ async function runPointRowReconciliation({
       .map((row) => applications.get(String(row.planning_application_id)))
       .filter(Boolean);
     const existingMap = new Map(rows.map((row) => [String(row.planning_application_id), row]));
+    let processedOnPage = 0;
     if (targets.length) {
       const page = await resolveTargetPage({ supabase, env, publish, targets, log });
       // Only boundary-aware re-screening is useful for point rows; without a
       // newly available boundary the existing point row is kept unchanged.
       const boundaryEligible = page.eligible.filter((item) => item.hasBoundary);
-      await processResolvedTargets({
+      const result = await processResolvedTargets({
         supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
         canonical: page.canonical, eligible: boundaryEligible, existingRows: existingMap,
         publish, datasetVersions, env, log, totals, evaluatedAt, mode: 'reconcile-point',
+        maxProcess: plan.limit - totals.processed,
       });
+      processedOnPage = result.processed;
+      totals.processed += result.processed;
     }
     const last = rows[rows.length - 1];
     const lastUpdatedAt = last.updated_at;
@@ -529,7 +538,7 @@ async function runPointRowReconciliation({
       lastUpdatedAt,
       lastId,
       scanned: Number(cursor.scanned || 0) + rows.length,
-      processed: Number(cursor.processed || 0),
+      processed: Number(cursor.processed || 0) + processedOnPage,
     };
     if (publish) {
       await writeJobCursor(checkpointClient, RECONCILE_POINT_ROWS_KEY, buildPointRowReconcileCursor({
@@ -601,17 +610,19 @@ async function runCoverageGapReconciliation({
     // In the gap sweep only fill missing rows and re-screen point-only rows
     // that now have a canonical boundary. Fresh unchanged boundary rows are
     // skipped by shouldRecomputeIncrementalTarget.
-    await processResolvedTargets({
+    const gapResult = await processResolvedTargets({
       supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
       canonical: page.canonical, eligible: page.eligible, existingRows,
       publish, datasetVersions, env, log, totals, evaluatedAt, mode: 'reconcile-gap',
+      maxProcess: plan.limit - totals.processed,
     });
+    totals.processed += gapResult.processed;
     const last = targets[targets.length - 1];
     cursor = {
       lastRegistrationDate: String(last.registration_date).slice(0, 10),
       lastId: last.id,
       scanned: Number(cursor.scanned || 0) + targets.length,
-      processed: Number(cursor.processed || 0),
+      processed: Number(cursor.processed || 0) + gapResult.processed,
       sweepsCompleted: Number(cursor.sweepsCompleted || 0),
     };
     if (publish) {
@@ -638,6 +649,97 @@ async function runCoverageGapReconciliation({
       totals.reconcile_gap_completed = 1;
       return;
     }
+  }
+}
+
+async function fetchProvenanceMismatchPage(supabase, { afterApplicationId = null, limit = 50 } = {}) {
+  const { data, error } = await supabase.rpc('openlist_site_intelligence_reconciliation_candidates', {
+    p_after_application_id: afterApplicationId,
+    p_limit: limit,
+    p_min_registration_date: MIN_INCREMENTAL_REGISTRATION_DATE,
+  });
+  if (error) throw new Error(`incremental_provenance_reconcile_read_failed: ${String(error.message || error).slice(0, 200)}`);
+  return Array.isArray(data) ? data : [];
+}
+
+async function runProvenanceReconciliation({
+  supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
+  checkpointClient, publish, datasetVersions, env, log, totals, evaluatedAt, plan, restart,
+}) {
+  if (!publish) {
+    totals.reconcile_provenance_skipped_preview = 1;
+    return;
+  }
+  if (totals.processed >= plan.limit) return;
+  const existingState = publish && !restart
+    ? await checkpointOp((client) => readJobCursor(client, RECONCILE_PROVENANCE_KEY))
+    : null;
+  const resolved = resolveReconcileCursor(existingState, { restart, key: RECONCILE_PROVENANCE_KEY });
+  let cursor = { ...(resolved.cursor || {}) };
+  if (Number.isFinite(Date.parse(cursor.completed_at || ''))) {
+    cursor = { last_application_id: null, scanned_total: 0, processed_total: 0 };
+  }
+  const pageSize = Math.max(1, Math.min(200, Number(env.INCREMENTAL_PROVENANCE_PAGE || 50) || 50));
+  const maxPages = Math.max(1, Math.min(100, Number(env.INCREMENTAL_PROVENANCE_MAX_PAGES || 20) || 20));
+  for (let pageIndex = 0; pageIndex < maxPages && totals.processed < plan.limit; pageIndex += 1) {
+    const remaining = plan.limit - totals.processed;
+    const fetchLimit = Math.max(1, Math.min(pageSize, remaining));
+    const rows = await fetchProvenanceMismatchPage(supabase, {
+      afterApplicationId: cursor.last_application_id || null,
+      limit: fetchLimit,
+    });
+    if (!rows.length) {
+      await checkpointOp((client) => writeJobCursor(client, RECONCILE_PROVENANCE_KEY, buildProvenanceReconcileCursor({
+        lastApplicationId: null,
+        scanned: Number(cursor.scanned_total || 0),
+        processed: Number(cursor.processed_total || 0),
+        completed: true,
+      }), 'completed', null, true));
+      totals.reconcile_provenance_completed = 1;
+      return;
+    }
+    const ids = rows.map((row) => String(row.application_id));
+    const applications = await loadApplicationsByIds(supabase, ids);
+    const targets = ids.map((id) => applications.get(id)).filter(Boolean);
+    let processedOnPage = 0;
+    if (targets.length) {
+      const page = await resolveTargetPage({ supabase, env, publish, targets, log });
+      const existingRows = page.eligible.length
+        ? await loadExistingPublishedRows(supabase, page.eligible.map((item) => String(item.target.id)))
+        : new Map();
+      if (page.eligible.length) {
+        const result = await processResolvedTargets({
+          supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
+          canonical: page.canonical, eligible: page.eligible, existingRows,
+          publish, datasetVersions, env, log, totals, evaluatedAt, mode: 'reconcile-provenance',
+          maxProcess: plan.limit - totals.processed, forceRecompute: true, replaceExisting: true,
+        });
+        processedOnPage = result.processed;
+        totals.processed += result.processed;
+      }
+    }
+    const lastId = String(rows[rows.length - 1].application_id);
+    const next = {
+      last_application_id: lastId,
+      scanned_total: Number(cursor.scanned_total || 0) + rows.length,
+      processed_total: Number(cursor.processed_total || 0) + processedOnPage,
+    };
+    cursor = next;
+    if (rows.length < fetchLimit) {
+      await checkpointOp((client) => writeJobCursor(client, RECONCILE_PROVENANCE_KEY, buildProvenanceReconcileCursor({
+        lastApplicationId: null,
+        scanned: next.scanned_total,
+        processed: next.processed_total,
+        completed: true,
+      }), 'completed', null, true));
+      totals.reconcile_provenance_completed = 1;
+      return;
+    }
+    await checkpointOp((client) => writeJobCursor(client, RECONCILE_PROVENANCE_KEY, buildProvenanceReconcileCursor({
+      lastApplicationId: lastId,
+      scanned: next.scanned_total,
+      processed: next.processed_total,
+    }), 'in_progress'));
   }
 }
 
@@ -702,6 +804,7 @@ export async function runIncremental({
       boundary_method_rows: 0,
       reconciled_point_rows: 0,
       reconciled_gap_rows: 0,
+      reconciled_provenance_rows: 0,
       source_manifest_hash: metadata.manifestHash,
       source_count: metadata.manifest.length,
     };
@@ -764,6 +867,13 @@ export async function runIncremental({
         completed: true,
       }), 'completed', null, true));
     }
+    if (reconcile && publish && totals.processed < plan.limit) {
+      await runProvenanceReconciliation({
+        supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
+        checkpointClient, publish, datasetVersions: metadata.datasetVersions, env, log, totals,
+        evaluatedAt: new Date().toISOString(), plan, restart,
+      });
+    }
     if (reconcile && totals.processed < plan.limit) {
       await runPointRowReconciliation({
         supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
@@ -816,7 +926,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (process.env.GITHUB_STEP_SUMMARY) {
       const lines = ['### National geo incremental refresh', '', `Publish: **${summary.publish}** | Limit: **${summary.limit}** | Processed: **${summary.processed}** | Runtime: ${Math.round((summary.runtime_ms || 0) / 1000)}s`, ''];
       if (summary.average_payload_bytes) lines.push(`Average payload: ${summary.average_payload_bytes} bytes; max: ${summary.max_payload_bytes} bytes; preserved richer rows: ${summary.preserved_richer_rows}.`);
-      lines.push(`Scope: ${summary.scope}; scanned: ${summary.scanned}; skipped unchanged: ${summary.skipped_unchanged}; skipped no geometry: ${summary.skipped_no_geometry}; reconciled point rows: ${summary.reconciled_point_rows}; reconciled gaps: ${summary.reconciled_gap_rows}.`);
+      lines.push(`Scope: ${summary.scope}; scanned: ${summary.scanned}; skipped unchanged: ${summary.skipped_unchanged}; skipped no geometry: ${summary.skipped_no_geometry}; reconciled provenance rows: ${summary.reconciled_provenance_rows}; reconciled point rows: ${summary.reconciled_point_rows}; reconciled gaps: ${summary.reconciled_gap_rows}.`);
       lines.push(`Source manifest: ${summary.source_manifest_hash} (${summary.source_count} sources).`);
       import('node:fs').then(({ appendFileSync }) => { try { appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`); } catch { /* non-fatal */ } });
     }

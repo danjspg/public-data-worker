@@ -12,6 +12,7 @@ export const MIN_INCREMENTAL_REGISTRATION_DATE = '2024-01-01';
 export const INCREMENTAL_SCOPE = 'registration_date>=2024-01-01';
 export const RECONCILE_POINT_ROWS_KEY = 'geo:precompute:incremental:reconcile-point-rows';
 export const RECONCILE_GAP_SWEEP_KEY = 'geo:precompute:incremental:reconcile-gaps';
+export const RECONCILE_PROVENANCE_KEY = 'geo:precompute:incremental:reconcile-provenance';
 
 function isoOrThrow(value, field) {
   if (!value) return null;
@@ -215,6 +216,24 @@ export function buildGapSweepCursor({
     scanned_total: scanned,
     processed_total: processed,
     sweeps_completed: sweepsCompleted,
+    updated_at: now,
+    ...(completed ? { completed_at: now } : {}),
+  };
+}
+
+export function buildProvenanceReconcileCursor({
+  lastApplicationId = null,
+  scanned = 0,
+  processed = 0,
+  completed = false,
+  now = new Date().toISOString(),
+}) {
+  return {
+    version: 1,
+    scope: INCREMENTAL_SCOPE,
+    last_application_id: lastApplicationId,
+    scanned_total: scanned,
+    processed_total: processed,
     updated_at: now,
     ...(completed ? { completed_at: now } : {}),
   };
