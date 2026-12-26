@@ -69,6 +69,8 @@ for (const profile of profiles) {
   const payload = profile.payload
   payloadBytes += Buffer.byteLength(JSON.stringify(payload))
   assert(payload?.version === 1 && payload?.scopeType === profile.scope_type, `invalid payload header ${profile.scope_type}:${profile.scope_key}`)
+  const serialised = JSON.stringify(payload)
+  assert(!/"address_raw"|"address_normalised"|"eircode"|"property_key"/.test(serialised), `private sale fields leaked in profile ${profile.scope_type}:${profile.scope_key}`)
   for (const period of [payload?.period12, payload?.period36]) {
     assert(period && (period.months === 12 || period.months === 36), `invalid period ${profile.scope_type}:${profile.scope_key}`)
     const min = period.minComparable
@@ -102,10 +104,29 @@ const neighborCount = await count("ppr_hyperlocal_neighbors?select=*&limit=1")
 const neighborRows = await fetchRange(
   "ppr_hyperlocal_neighbors?select=scope_type,scope_key,neighbor_type,neighbor_key,distance_m&order=scope_type.asc,scope_key.asc,neighbor_type.asc,neighbor_key.asc",
 )
+const rad = value => value * Math.PI / 180
+function haversineMetres(lat1, lng1, lat2, lng2) {
+  const dLat = rad(lat2 - lat1)
+  const dLng = rad(lng2 - lng1)
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2
+  return 6371000 * 2 * Math.asin(Math.sqrt(Math.min(1, a)))
+}
+const reliableBases = new Set(["sale_coordinates_reliable", "independent_geography_reviewed"])
 for (const row of neighborRows) {
-  assert(byRef.has(`${row.scope_type}:${row.scope_key}`), `neighbor source missing ${row.scope_type}:${row.scope_key}`)
-  assert(byRef.has(`${row.neighbor_type}:${row.neighbor_key}`), `neighbor target missing ${row.neighbor_type}:${row.neighbor_key}`)
+  const sourceRef = `${row.scope_type}:${row.scope_key}`
+  const targetRef = `${row.neighbor_type}:${row.neighbor_key}`
+  const source = byRef.get(sourceRef)
+  const target = byRef.get(targetRef)
+  assert(Boolean(source), `neighbor source missing ${sourceRef}`)
+  assert(Boolean(target), `neighbor target missing ${targetRef}`)
+  assert(sourceRef !== targetRef, `neighbor self reference ${sourceRef}`)
   assert(row.distance_m > 0 && row.distance_m <= 4000, `neighbor distance ${row.distance_m}`)
+  if (source && target) {
+    assert(reliableBases.has(source.coordinate_basis) && reliableBases.has(target.coordinate_basis), `neighbor unreliable centre ${sourceRef} -> ${targetRef}`)
+    assert(source.latitude !== null && source.longitude !== null && target.latitude !== null && target.longitude !== null, `neighbor missing coordinates ${sourceRef} -> ${targetRef}`)
+    const computed = Math.max(1, Math.round(haversineMetres(source.latitude, source.longitude, target.latitude, target.longitude)))
+    assert(Math.abs(computed - row.distance_m) <= 1, `neighbor distance mismatch ${sourceRef} -> ${targetRef}: ${row.distance_m} vs ${computed}`)
+  }
 }
 
 const comparisonRows = await get("ppr_hyperlocal_comparison_snapshots?select=slug,county,parent_slug,label,as_of,payload&limit=1000")
@@ -145,7 +166,7 @@ const cohort = {
   urban: topBy(["town"], profile => ["Dublin", "Cork", "Galway", "Limerick", "Waterford"].includes(profile.county) && profile.payload.period12.registeredCount >= 100, profile => profile.payload.period12.registeredCount),
   suburban: topBy(["street", "estate"], profile => ["Cork", "Dublin", "Kildare", "Meath", "Wicklow"].includes(profile.county) && profile.payload.period12.registeredCount >= 8, profile => profile.payload.period12.registeredCount),
   ruralOrLowTransaction: topBy(["town", "locality"], profile => !["Dublin", "Cork", "Galway", "Limerick", "Waterford"].includes(profile.county) && profile.payload.period36.registeredCount >= 1 && profile.payload.period36.registeredCount <= 12, profile => profile.payload.period36.registeredCount),
-  apartmentHeavySample: topBy(["town"], profile => ["Dublin 1", "Dublin 2", "Dublin 7", "Dublin 8", "Dublin 6", "Dublin 4"].some(label => profile.label === label), profile => profile.payload.period12.registeredCount),
+  denseUrbanTowns: topBy(["town"], profile => ["Ballymun", "Cabra", "Coolock", "Crumlin", "Rathmines", "Ringsend", "Phibsborough", "Stoneybatter"].includes(profile.label), profile => profile.payload.period12.registeredCount),
   newBuildHeavy: topBy(["town", "estate"], profile => profile.payload.period36.newBuildShare !== null && profile.payload.period36.newBuildShare >= 0.4 && (profile.payload.period36.newBuild.registeredCount + profile.payload.period36.secondHand.registeredCount) >= 24, profile => profile.payload.period36.newBuildShare ?? 0),
 }
 

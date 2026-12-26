@@ -8,13 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "incremental, full or audit"
+        description: "incremental, full, neighbors or audit"
         required: true
         default: "incremental"
         type: choice
         options:
           - incremental
           - full
+          - neighbors
           - audit
       counties:
         description: "Optional comma-separated county scope for a bounded full run (e.g. Cork,Dublin)"
