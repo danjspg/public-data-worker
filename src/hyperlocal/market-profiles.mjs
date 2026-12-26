@@ -118,29 +118,43 @@ async function fetchPaged({ table, select, filters = [], order, keyset, limit = 
 }
 
 async function fetchCountySales(county, asOf, onRows) {
-  // Use the (county, date_of_sale desc) index with a composite keyset on
-  // (date_of_sale, id) to avoid sorting a whole county for each page.
+  // Use the (county, date_of_sale) index directly. A page can end in the
+  // middle of one date, so finish that date with a tiny id-ordered remainder
+  // query before continuing with strictly later dates. No OR predicate is used.
   let lastDate = null
-  let lastId = null
+  let remainder = null
   let total = 0
-  for (let page = 0; page < 4000; page += 1) {
+  for (let page = 0; page < 8000; page += 1) {
     const params = new URLSearchParams()
     params.set("select", "id,county,area_slug,address_raw,verified_parent_slug,date_of_sale,price_eur,not_full_market_price,vat_exclusive,is_new_dwelling,property_key,property_sale_count")
-    params.set("order", "date_of_sale.asc,id.asc")
     params.set("limit", String(PAGE_SIZE))
     params.append("county", `eq.${county}`)
-    params.append("date_of_sale", "gte.2010-01-01")
-    params.append("date_of_sale", `lte.${asOf}`)
-    if (lastDate !== null) params.append("or", `(date_of_sale.gt.${lastDate},and(date_of_sale.eq.${lastDate},id.gt.${lastId}))`)
+    if (remainder) {
+      params.set("order", "id.asc")
+      params.append("date_of_sale", `eq.${remainder.date}`)
+      params.append("id", `gt.${remainder.id}`)
+    } else {
+      params.set("order", "date_of_sale.asc,id.asc")
+      params.append("date_of_sale", lastDate === null ? "gte.2010-01-01" : `gt.${lastDate}`)
+      params.append("date_of_sale", `lte.${asOf}`)
+    }
     const rows = await restJson(`ppr_sales?${params.toString()}`)
     if (!Array.isArray(rows)) throw new Error("Expected ppr_sales array")
     total += rows.length
     if (rows.length) await onRows(rows, total)
+    if (remainder) {
+      if (rows.length < PAGE_SIZE) {
+        remainder = null
+        continue
+      }
+      remainder = { date: remainder.date, id: rows[rows.length - 1].id }
+      continue
+    }
     if (rows.length < PAGE_SIZE) return total
     const last = rows[rows.length - 1]
+    if (!last.date_of_sale || !last.id) throw new Error("Missing ppr_sales keyset value")
     lastDate = last.date_of_sale
-    lastId = last.id
-    if (!lastDate || !lastId) throw new Error("Missing ppr_sales keyset value")
+    remainder = { date: last.date_of_sale, id: last.id }
   }
   throw new Error("Excessive pages on ppr_sales")
 }

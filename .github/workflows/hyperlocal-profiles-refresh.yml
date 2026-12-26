@@ -27,7 +27,9 @@ on:
   push:
     branches: [feat/hyperlocal-sold-prices]
     paths:
-      - "src/hyperlocal/**"
+      - "src/hyperlocal/market-profiles.mjs"
+      - "src/hyperlocal/market-metrics.mjs"
+      - "src/hyperlocal/market-scopes.json"
       - ".github/workflows/hyperlocal-profiles-refresh.yml"
 
 permissions:
