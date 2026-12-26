@@ -203,7 +203,7 @@ test('zoning feature geometry query validates rounded output and rejects zero-ar
 });
 
 test('zoning overview rows are published in bounded batches to stay within RPC statement budgets', async () => {
-  assert.equal(ZONING_OVERVIEW_BATCH_SIZE, 25);
+  assert.equal(ZONING_OVERVIEW_BATCH_SIZE, 10);
   assert.deepEqual(chunkRows([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
   const authorities = [
     'Carlow County Council', 'Cavan County Council', 'Clare County Council',
@@ -216,6 +216,7 @@ test('zoning overview rows are published in bounded batches to stay within RPC s
     authority_name,
     zone_group,
     feature_count: 10,
+    area_m2: 12345.5,
     geometry: JSON.stringify({ type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] }),
   })));
   const client = {
@@ -271,8 +272,8 @@ test('zoning overview rows are published in bounded batches to stay within RPC s
   });
   assert.equal(result.published, true);
   assert.equal(result.overviewRows, 26);
-  assert.deepEqual(overviewBatches, [25, 1]);
-  assert.ok(logs.some((line) => line.includes('overview batch 1/2 rows=25')));
+  assert.deepEqual(overviewBatches, [10, 10, 6]);
+  assert.ok(logs.some((line) => line.includes('overview batch 1/3 rows=10')));
   assert.ok(rpcCalls.includes('openlist_planning_zoning_finalize'));
 });
 
