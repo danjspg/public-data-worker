@@ -5,6 +5,7 @@ import {
   buildPublicationMetadata,
   normaliseFeatureRow,
   publicationGeneration,
+  publishFeatureBatches,
   runZoningPublish,
   summaryKey,
   withSharePercent,
@@ -169,6 +170,33 @@ test('zoning summaries compute stable keys and layer-local share percentages', (
   assert.equal(rows[1].share_percent, 25);
   assert.equal(rows[2].share_percent, 100);
   assert.match(rows[0].summary_key, /^authority:CORKCOCO:all:gzt:residential:all$/);
+});
+
+test('zoning feature geometry query validates rounded output and rejects zero-area snapped polygons', async () => {
+  const queries = [];
+  const client = {
+    query: async (sql, params) => {
+      queries.push({ sql, params });
+      return { rows: [] };
+    },
+  };
+  const result = await publishFeatureBatches({
+    client,
+    layer: 'gzt',
+    snapshot: { snapshot_id: 'snapshot-1', source_version: 'GZT 2026-09-01' },
+    generation: 'zoning-display-v1-gzt-test',
+    publish: false,
+  });
+  assert.equal(result.processed, 0);
+  assert.equal(queries.length, 1);
+  const { sql, params } = queries[0];
+  assert.match(sql, /st_snaptogrid\(simple_wgs84, 0\.000001\)/);
+  assert.match(sql, /st_geomfromgeojson\(st_asgeojson\(snapped_raw, 9\)\)/);
+  assert.match(sql, /st_geomfromgeojson\(st_asgeojson\(plain_raw, 9\)\)/);
+  assert.match(sql, /st_geomfromgeojson\(st_asgeojson\(raw_wgs84, 9\)\)/);
+  assert.match(sql, /st_area\(snapped_geom\) > 0/);
+  assert.match(sql, /st_area\(plain_geom\) > 0/);
+  assert.deepEqual(params.slice(0, 4), ['snapshot-1', '', 8, 200]);
 });
 
 test('zoning publish runner fails closed before connecting when preview/publish or ephemeral guard is invalid', async () => {
