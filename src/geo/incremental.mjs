@@ -37,6 +37,7 @@ import {
   resolveIncrementalCursor,
   resolveReconcileCursor,
   shouldRecomputeIncrementalTarget,
+  shouldReconcileGapTarget,
 } from './incremental-state.mjs';
 import {
   ensureOnDemandWorkspace,
@@ -386,12 +387,14 @@ async function processResolvedTargets({
     const existing = existingRows.get(String(target.id));
     const decision = forceRecompute
       ? { recompute: true, reason: 'provenance_mismatch' }
-      : shouldRecomputeIncrementalTarget({
-        existing,
-        targetUpdatedAt: target.updated_at,
-        manifestHash: metadata.manifestHash,
-        hasBoundary,
-      });
+      : mode === 'reconcile-gap'
+        ? shouldReconcileGapTarget({ existing, hasBoundary })
+        : shouldRecomputeIncrementalTarget({
+          existing,
+          targetUpdatedAt: target.updated_at,
+          manifestHash: metadata.manifestHash,
+          hasBoundary,
+        });
     if (!decision.recompute) {
       skippedUnchanged += 1;
       continue;
@@ -609,8 +612,8 @@ async function runCoverageGapReconciliation({
       ? await loadExistingPublishedRows(supabase, page.eligible.map((item) => String(item.target.id)))
       : new Map();
     // In the gap sweep only fill missing rows and re-screen point-only rows
-    // that now have a canonical boundary. Fresh unchanged boundary rows are
-    // skipped by shouldRecomputeIncrementalTarget.
+    // that now have a canonical boundary. Existing rows are otherwise skipped
+    // so updated-application backlog cannot starve genuine coverage gaps.
     const gapResult = await processResolvedTargets({
       supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
       canonical: page.canonical, eligible: page.eligible, existingRows,

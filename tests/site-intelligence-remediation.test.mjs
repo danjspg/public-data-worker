@@ -52,6 +52,7 @@ import {
   resolveIncrementalCursor,
   resolveReconcileCursor,
   shouldRecomputeIncrementalTarget,
+  shouldReconcileGapTarget,
 } from '../src/geo/incremental-state.mjs';
 import {
   buildDatasetQueryUrl,
@@ -180,6 +181,12 @@ test('incremental scope excludes pre-2024 and skip logic avoids unchanged work w
   const point = { method: 'point', updated_at: '2026-12-26T00:00:00Z', dataset_versions: { manifest_hash: 'm1', datasets: [] } };
   assert.equal(shouldRecomputeIncrementalTarget({ existing: point, targetUpdatedAt: '2026-12-25T00:00:00Z', manifestHash: 'm1', hasBoundary: false }).recompute, false);
   assert.equal(shouldRecomputeIncrementalTarget({ existing: point, targetUpdatedAt: '2026-12-25T00:00:00Z', manifestHash: 'm1', hasBoundary: true }).reason, 'canonical_boundary_available');
+  // Gap sweep only fills missing rows / boundary upgrades; it ignores mere
+  // application updates so the updated_at backlog cannot starve real gaps.
+  assert.equal(shouldReconcileGapTarget({ existing: freshBoundary, hasBoundary: true }).recompute, false);
+  assert.equal(shouldReconcileGapTarget({ existing: point, hasBoundary: false }).recompute, false);
+  assert.equal(shouldReconcileGapTarget({ existing: point, hasBoundary: true }).reason, 'canonical_boundary_available');
+  assert.equal(shouldReconcileGapTarget({ existing: null, hasBoundary: false }).reason, 'missing_enrichment');
   assert.equal(existingEnrichmentMethod(point), 'point');
   const reconcile = resolveReconcileCursor({ cursor: buildPointRowReconcileCursor({ lastUpdatedAt: '2026-12-26T00:00:00Z', lastApplicationId: 'a', scanned: 4, processed: 1 }) }, {});
   assert.equal(reconcile.resume, true);
