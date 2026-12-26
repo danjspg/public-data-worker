@@ -480,6 +480,12 @@ test('incremental refresh crosses the 2026 to 2027 boundary with daily bounded s
   assert.match(workflow, /planning-geo-incremental-production/);
   assert.match(workflow, /issues: write/);
   assert.match(workflow, /report-outcome:/);
+  assert.match(workflow, /provenance_page_size:/);
+  assert.match(workflow, /gap_page_size:/);
+  assert.match(workflow, /gap_max_pages:/);
+  assert.match(workflow, /INCREMENTAL_PROVENANCE_PAGE: \$\{\{ inputs\.provenance_page_size \}\}/);
+  assert.match(workflow, /INCREMENTAL_GAP_SWEEP_PAGE: \$\{\{ inputs\.gap_page_size \}\}/);
+  assert.match(workflow, /INCREMENTAL_GAP_SWEEP_MAX_PAGES: \$\{\{ inputs\.gap_max_pages \}\}/);
 });
 
 test('encyclopedia neighbourhood RPC helper paginates, dedupes and marks incomplete chunks', async () => {
