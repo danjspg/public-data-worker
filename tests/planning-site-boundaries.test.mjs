@@ -332,3 +332,31 @@ test("ArcGIS client fails closed on non-retryable API errors and redacts nothing
     (error) => error instanceof ArcGisRequestError && /Invalid query/.test(error.message) && error.retryable === false
   )
 })
+
+test("ArcGIS client retries known transient ArcGIS 400 responses before succeeding", async () => {
+  const transientResponses = [
+    {
+      ok: true,
+      status: 200,
+      json: async () => ({ error: { code: 400, message: "", details: ["Unable to perform query. Please check your parameters."] } }),
+    },
+    {
+      ok: false,
+      status: 400,
+      text: async () => '[{"code":400,"message":"","details":["Unable to perform query. Please check your parameters."]}]',
+    },
+  ]
+  for (const transient of transientResponses) {
+    let calls = 0
+    const waits = []
+    const fetchImpl = async () => {
+      calls += 1
+      if (calls === 1) return transient
+      return { ok: true, status: 200, json: async () => ({ features: [{ attributes: { OBJECTID: 1 } }] }) }
+    }
+    const data = await fetchArcGisJson("https://example.test/query", { fetchImpl, sleepImpl: async (ms) => { waits.push(ms) }, attempts: 3, baseDelayMs: 10 })
+    assert.equal(data.features.length, 1)
+    assert.equal(calls, 2)
+    assert.equal(waits.length, 1)
+  }
+})
