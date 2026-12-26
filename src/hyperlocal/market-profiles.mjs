@@ -132,21 +132,21 @@ async function fetchCountySales(county, asOf, onRows) {
     await onRows(rows, total)
   }
   const fetchWholeDate = async date => {
-    let lastId = null
-    for (let page = 0; page < 200; page += 1) {
+    // No explicit ORDER BY: ordering by random UUID id would make the planner
+    // scan the primary key for a small date slice and time out. The county-date
+    // index already limits the range; Range paging covers an unusually busy
+    // single date without changing the query plan.
+    for (let offset = 0; offset < 5000; offset += PAGE_SIZE) {
       const params = new URLSearchParams()
       params.set("select", select)
-      params.set("order", "id.asc")
-      params.set("limit", String(PAGE_SIZE))
       params.append("county", `eq.${county}`)
       params.append("date_of_sale", `eq.${date}`)
-      if (lastId !== null) params.append("id", `gt.${lastId}`)
-      const rows = await restJson(`ppr_sales?${params.toString()}`)
+      const rows = await restJson(`ppr_sales?${params.toString()}`, {
+        extraHeaders: { Range: `${offset}-${offset + PAGE_SIZE - 1}` },
+      })
       if (!Array.isArray(rows)) throw new Error("Expected ppr_sales array")
       await deliver(rows)
       if (rows.length < PAGE_SIZE) return
-      lastId = rows[rows.length - 1].id
-      if (!lastId) throw new Error("Missing ppr_sales id keyset value")
     }
     throw new Error("Excessive pages for a single ppr_sales date")
   }
