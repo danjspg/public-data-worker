@@ -1,0 +1,187 @@
+name: "[PUBLIC] Planning zoning explorer publication"
+
+# Manual-dispatch-only heavy spatial processing in a throwaway PostGIS service
+# container on standard GitHub-hosted runners. Preview is the default, uses no
+# production write credentials and writes nothing to production or worker Neon.
+# Publish is main-only, gated by repository variable
+# PLANNING_ZONING_PUBLISH_ENABLED=true and the protected environment
+# planning-zoning-publication-production (required reviewers), and writes only
+# through service-role snapshot RPCs. No artifacts are uploaded; logs contain
+# aggregate counts only.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish compact zoning layers to OpenList production (false = read-only preview default; true requires main + protected approval)"
+        type: boolean
+        default: false
+      layer:
+        description: "Zoning layer to build (gzt, rzlt, both, or all)"
+        type: choice
+        options: [both, gzt, rzlt, all]
+        default: both
+      batch_size:
+        description: "Feature rows per publication batch (1..250)"
+        type: string
+        default: "200"
+      locality_limit:
+        description: "Maximum locality summaries to compute from production locality targets (1..500)"
+        type: string
+        default: "250"
+      preview_limit:
+        description: "Optional preview feature-row limit for smoke validation (empty = all; publish ignores this limit)"
+        type: string
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: planning-zoning-${{ inputs.publish && 'publish' || format('preview-{0}', github.run_id) }}
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: ${{ !inputs.publish }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: geo
+        ports:
+          - 5432:5432
+        options: >-
+          --shm-size=1g
+          --health-cmd "pg_isready -U postgres -d geo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TZ: UTC
+      LOCAL_GEO_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_EPHEMERAL_WORKSPACE: "1"
+      WORKER_STORAGE_LIMIT_MB: "12288"
+      LAYER: ${{ inputs.layer }}
+      BATCH_SIZE: ${{ inputs.batch_size }}
+      LOCALITY_LIMIT: ${{ inputs.locality_limit }}
+      PREVIEW_LIMIT: ${{ inputs.preview_limit }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Initialise throwaway local PostGIS workspace schema
+        env:
+          NODE_NO_WARNINGS: "1"
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import pg from 'pg'
+          const client = new pg.Client({ connectionString: process.env.LOCAL_GEO_DATABASE_URL })
+          await client.connect()
+          try {
+            await client.query(fs.readFileSync('sql/001_worker_schema.sql', 'utf8'))
+            await client.query(fs.readFileSync('sql/geo/001_geo_schema.sql', 'utf8'))
+            await client.query("alter database geo set geo.storage_limit_mb = '12288'")
+            await client.query("alter database geo set geo.max_vertices = '500000'")
+          } finally {
+            await client.end()
+          }
+          NODE
+      - name: Migrate throwaway geo schema
+        env:
+          WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+        run: node src/geo/operator.mjs --command=migrate --dataset=all
+      - name: Fetch official zoning datasets into throwaway PostGIS
+        env:
+          WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+          DATASETS: ${{ inputs.layer == 'gzt' && 'gzt_current_zoning' || inputs.layer == 'rzlt' && 'rzlt_final_map' || 'gzt_current_zoning,rzlt_final_map' }}
+        run: |
+          set -euo pipefail
+          node src/geo/operator.mjs --command=ingest --mode=apply --limit=0 --restart --dataset="$DATASETS"
+      - name: Build and validate compact zoning publication preview
+        env:
+          WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+          ZONING_BATCH_SIZE: ${{ inputs.batch_size }}
+          ZONING_LOCALITY_TARGET_LIMIT: ${{ inputs.locality_limit }}
+          ZONING_PREVIEW_LIMIT: ${{ inputs.preview_limit }}
+        run: |
+          set -euo pipefail
+          node src/geo/zoning-publish.mjs --preview --layer="${LAYER:all}" --batch-size="$BATCH_SIZE" --locality-limit="$LOCALITY_LIMIT" ${PREVIEW_LIMIT:+--limit="$PREVIEW_LIMIT"}
+  publish:
+    if: ${{ inputs.publish && github.ref == 'refs/heads/main' && vars.PLANNING_ZONING_PUBLISH_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment: planning-zoning-publication-production
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: geo
+        ports:
+          - 5432:5432
+        options: >-
+          --shm-size=1g
+          --health-cmd "pg_isready -U postgres -d geo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TZ: UTC
+      LOCAL_GEO_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_EPHEMERAL_WORKSPACE: "1"
+      WORKER_STORAGE_LIMIT_MB: "12288"
+      LAYER: ${{ inputs.layer }}
+      BATCH_SIZE: ${{ inputs.batch_size }}
+      LOCALITY_LIMIT: ${{ inputs.locality_limit }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Initialise throwaway local PostGIS workspace schema
+        env:
+          NODE_NO_WARNINGS: "1"
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import pg from 'pg'
+          const client = new pg.Client({ connectionString: process.env.LOCAL_GEO_DATABASE_URL })
+          await client.connect()
+          try {
+            await client.query(fs.readFileSync('sql/001_worker_schema.sql', 'utf8'))
+            await client.query(fs.readFileSync('sql/geo/001_geo_schema.sql', 'utf8'))
+            await client.query("alter database geo set geo.storage_limit_mb = '12288'")
+            await client.query("alter database geo set geo.max_vertices = '500000'")
+          } finally {
+            await client.end()
+          }
+          NODE
+      - name: Migrate throwaway geo schema
+        env:
+          WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+        run: node src/geo/operator.mjs --command=migrate --dataset=all
+      - name: Fetch official zoning datasets into throwaway PostGIS
+        env:
+          WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+          DATASETS: ${{ inputs.layer == 'gzt' && 'gzt_current_zoning' || inputs.layer == 'rzlt' && 'rzlt_final_map' || 'gzt_current_zoning,rzlt_final_map' }}
+        run: |
+          set -euo pipefail
+          node src/geo/operator.mjs --command=ingest --mode=apply --limit=0 --restart --dataset="$DATASETS"
+      - name: Publish compact zoning layers with snapshot swap
+        env:
+          WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ZONING_BATCH_SIZE: ${{ inputs.batch_size }}
+          ZONING_LOCALITY_TARGET_LIMIT: ${{ inputs.locality_limit }}
+        run: |
+          set -euo pipefail
+          node src/geo/zoning-publish.mjs --publish --layer="${LAYER:all}" --batch-size="$BATCH_SIZE" --locality-limit="$LOCALITY_LIMIT"
