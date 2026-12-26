@@ -1,0 +1,872 @@
+{
+  "generated_at": "2026-12-26T09:17:33.750Z",
+  "mode": "read_only_site_intelligence_production_status",
+  "scope": {
+    "authorised_min_registration_year": 2024,
+    "authorised_min_registration_date": "2024-01-01",
+    "coverage_years_evaluated": [
+      2024,
+      2025,
+      2026
+    ],
+    "pre_2024_explicitly_excluded": true
+  },
+  "database": {
+    "database": "postgres",
+    "server_version": "17.6",
+    "database_size_bytes": "8800971923",
+    "database_size": "8393 MB",
+    "connections": 16,
+    "max_connections": "60",
+    "lock_waiters": 0,
+    "longest_transaction_s": 52,
+    "longest_active_query_s": 0
+  },
+  "activity": [
+    {
+      "state": "idle",
+      "count": 13
+    },
+    {
+      "state": "unknown",
+      "count": 2
+    },
+    {
+      "state": "active",
+      "count": 1
+    }
+  ],
+  "wal": {
+    "wal_bytes": "1073742197",
+    "wal_size": "1024 MB"
+  },
+  "table_sizes": [
+    {
+      "table_name": "planning_applications",
+      "total_bytes": "1657905152",
+      "total_size": "1581 MB",
+      "heap_bytes": "592805888",
+      "index_bytes": "1060945920",
+      "toast_and_other_bytes": "4153344",
+      "estimated_rows": "539197"
+    },
+    {
+      "table_name": "planning_site_boundaries",
+      "total_bytes": "828456960",
+      "total_size": "790 MB",
+      "heap_bytes": "632717312",
+      "index_bytes": "164782080",
+      "toast_and_other_bytes": "30957568",
+      "estimated_rows": "524079"
+    },
+    {
+      "table_name": "planning_application_geo_enrichment",
+      "total_bytes": "321609728",
+      "total_size": "307 MB",
+      "heap_bytes": "70991872",
+      "index_bytes": "2318336",
+      "toast_and_other_bytes": "248299520",
+      "estimated_rows": "42493"
+    },
+    {
+      "table_name": "planning_site_boundary_quarantine",
+      "total_bytes": "9969664",
+      "total_size": "9736 kB",
+      "heap_bytes": "3145728",
+      "index_bytes": "409600",
+      "toast_and_other_bytes": "6414336",
+      "estimated_rows": "2128"
+    },
+    {
+      "table_name": "planning_site_boundary_authority_status",
+      "total_bytes": "32768",
+      "total_size": "32 kB",
+      "heap_bytes": "8192",
+      "index_bytes": "16384",
+      "toast_and_other_bytes": "8192",
+      "estimated_rows": "-1"
+    }
+  ],
+  "coverage_by_registration_year": [
+    {
+      "registration_year": 2024,
+      "total_applications": 38080,
+      "with_coordinates": 3290,
+      "with_matched_boundary": 37863,
+      "boundary_without_coordinates": 34578,
+      "boundary_and_coordinates": 3285,
+      "eligible_any_geometry": 37868,
+      "excluded_no_geometry": 212,
+      "enriched_total": 120,
+      "enriched_eligible": 120,
+      "enriched_boundary": 18,
+      "enriched_point": 102,
+      "point_rows_with_boundary_available": 102,
+      "enriched_without_geometry": 0,
+      "outstanding_eligible": 37748,
+      "boundary_rows_without_active_boundary": 0,
+      "earliest_computed_at": "2026-12-24T19:58:35.346Z",
+      "latest_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": 2025,
+      "total_applications": 39847,
+      "with_coordinates": 3533,
+      "with_matched_boundary": 39447,
+      "boundary_without_coordinates": 36035,
+      "boundary_and_coordinates": 3412,
+      "eligible_any_geometry": 39568,
+      "excluded_no_geometry": 279,
+      "enriched_total": 131,
+      "enriched_eligible": 131,
+      "enriched_boundary": 24,
+      "enriched_point": 107,
+      "point_rows_with_boundary_available": 105,
+      "enriched_without_geometry": 0,
+      "outstanding_eligible": 39437,
+      "boundary_rows_without_active_boundary": 2,
+      "earliest_computed_at": "2026-12-24T19:58:35.346Z",
+      "latest_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": 2026,
+      "total_applications": 38881,
+      "with_coordinates": 4516,
+      "with_matched_boundary": 34860,
+      "boundary_without_coordinates": 32161,
+      "boundary_and_coordinates": 2699,
+      "eligible_any_geometry": 36677,
+      "excluded_no_geometry": 2204,
+      "enriched_total": 36677,
+      "enriched_eligible": 36677,
+      "enriched_boundary": 35620,
+      "enriched_point": 1057,
+      "point_rows_with_boundary_available": 0,
+      "enriched_without_geometry": 0,
+      "outstanding_eligible": 0,
+      "boundary_rows_without_active_boundary": 760,
+      "earliest_computed_at": "2026-12-25T06:33:46.979Z",
+      "latest_computed_at": "2026-12-25T14:21:23.265Z"
+    }
+  ],
+  "coverage_2024_2026_summary": {
+    "years": [
+      2024,
+      2025,
+      2026
+    ],
+    "total_applications": 116808,
+    "with_coordinates": 11339,
+    "with_matched_boundary": 112170,
+    "boundary_without_coordinates": 102774,
+    "boundary_and_coordinates": 9396,
+    "eligible_any_geometry": 114113,
+    "excluded_no_geometry": 2695,
+    "enriched_total": 36928,
+    "enriched_eligible": 36928,
+    "enriched_boundary": 35662,
+    "enriched_point": 1266,
+    "point_rows_with_boundary_available": 207,
+    "enriched_without_geometry": 0,
+    "outstanding_eligible": 77185
+  },
+  "excluded_before_2024": {
+    "total_applications": 401444,
+    "undated_applications": 0,
+    "with_coordinates": 153400,
+    "existing_enrichment_rows": 5565
+  },
+  "enrichment_coverage_2026": {
+    "total_2026": "38881",
+    "with_coords": "4516",
+    "without_coords": "34365",
+    "with_matched_boundary": "34860",
+    "boundary_without_coords": "32161",
+    "enrichable_any_geometry": "36677",
+    "with_both_geometry": "2699",
+    "enriched_rows": "36677",
+    "enriched_enrichable": "36677",
+    "enriched_without_geometry": "0",
+    "enriched_boundary": "35620",
+    "enriched_point": "1057",
+    "enriched_valid_results_shape": "36677",
+    "enriched_with_mapped_findings": "36677",
+    "enriched_without_mapped_findings": "0"
+  },
+  "by_authority_2026": [
+    {
+      "local_authority_code": "CARLOW",
+      "total_2026": 432,
+      "with_coords": 0,
+      "with_matched_boundary": 432,
+      "enriched": 432
+    },
+    {
+      "local_authority_code": "CAVAN",
+      "total_2026": 789,
+      "with_coords": 0,
+      "with_matched_boundary": 788,
+      "enriched": 788
+    },
+    {
+      "local_authority_code": "CLARE",
+      "total_2026": 1208,
+      "with_coords": 0,
+      "with_matched_boundary": 1193,
+      "enriched": 1193
+    },
+    {
+      "local_authority_code": "CORKCITY",
+      "total_2026": 772,
+      "with_coords": 633,
+      "with_matched_boundary": 0,
+      "enriched": 633
+    },
+    {
+      "local_authority_code": "CORKCOCO",
+      "total_2026": 3215,
+      "with_coords": 2378,
+      "with_matched_boundary": 2860,
+      "enriched": 2869
+    },
+    {
+      "local_authority_code": "DLR",
+      "total_2026": 1884,
+      "with_coords": 38,
+      "with_matched_boundary": 1866,
+      "enriched": 1877
+    },
+    {
+      "local_authority_code": "DONEGAL",
+      "total_2026": 2515,
+      "with_coords": 0,
+      "with_matched_boundary": 2513,
+      "enriched": 2513
+    },
+    {
+      "local_authority_code": "DUBLINCITY",
+      "total_2026": 3338,
+      "with_coords": 1150,
+      "with_matched_boundary": 1663,
+      "enriched": 2771
+    },
+    {
+      "local_authority_code": "FINGAL",
+      "total_2026": 1759,
+      "with_coords": 178,
+      "with_matched_boundary": 1513,
+      "enriched": 1552
+    },
+    {
+      "local_authority_code": "GALWAYCITY",
+      "total_2026": 436,
+      "with_coords": 0,
+      "with_matched_boundary": 343,
+      "enriched": 343
+    },
+    {
+      "local_authority_code": "GALWAYCOCO",
+      "total_2026": 1996,
+      "with_coords": 0,
+      "with_matched_boundary": 1915,
+      "enriched": 1915
+    },
+    {
+      "local_authority_code": "KERRY",
+      "total_2026": 1298,
+      "with_coords": 0,
+      "with_matched_boundary": 1215,
+      "enriched": 1215
+    },
+    {
+      "local_authority_code": "KILDARE",
+      "total_2026": 1497,
+      "with_coords": 0,
+      "with_matched_boundary": 1462,
+      "enriched": 1462
+    },
+    {
+      "local_authority_code": "KILKENNY",
+      "total_2026": 922,
+      "with_coords": 0,
+      "with_matched_boundary": 918,
+      "enriched": 918
+    },
+    {
+      "local_authority_code": "LAOIS",
+      "total_2026": 984,
+      "with_coords": 0,
+      "with_matched_boundary": 982,
+      "enriched": 982
+    },
+    {
+      "local_authority_code": "LEITRIM",
+      "total_2026": 263,
+      "with_coords": 0,
+      "with_matched_boundary": 239,
+      "enriched": 239
+    },
+    {
+      "local_authority_code": "LIMERICK",
+      "total_2026": 1445,
+      "with_coords": 0,
+      "with_matched_boundary": 1343,
+      "enriched": 1343
+    },
+    {
+      "local_authority_code": "LONGFORD",
+      "total_2026": 343,
+      "with_coords": 0,
+      "with_matched_boundary": 299,
+      "enriched": 299
+    },
+    {
+      "local_authority_code": "LOUTH",
+      "total_2026": 1018,
+      "with_coords": 0,
+      "with_matched_boundary": 1016,
+      "enriched": 1016
+    },
+    {
+      "local_authority_code": "MAYO",
+      "total_2026": 1236,
+      "with_coords": 0,
+      "with_matched_boundary": 1223,
+      "enriched": 1223
+    },
+    {
+      "local_authority_code": "MEATH",
+      "total_2026": 1766,
+      "with_coords": 0,
+      "with_matched_boundary": 1760,
+      "enriched": 1760
+    },
+    {
+      "local_authority_code": "MONAGHAN",
+      "total_2026": 668,
+      "with_coords": 0,
+      "with_matched_boundary": 658,
+      "enriched": 658
+    },
+    {
+      "local_authority_code": "OFFALY",
+      "total_2026": 757,
+      "with_coords": 0,
+      "with_matched_boundary": 755,
+      "enriched": 755
+    },
+    {
+      "local_authority_code": "ROSCOMMON",
+      "total_2026": 685,
+      "with_coords": 1,
+      "with_matched_boundary": 670,
+      "enriched": 670
+    },
+    {
+      "local_authority_code": "SLIGO",
+      "total_2026": 484,
+      "with_coords": 0,
+      "with_matched_boundary": 483,
+      "enriched": 483
+    },
+    {
+      "local_authority_code": "SOUTHDUBLIN",
+      "total_2026": 1191,
+      "with_coords": 36,
+      "with_matched_boundary": 1123,
+      "enriched": 1123
+    },
+    {
+      "local_authority_code": "TIPPERARY",
+      "total_2026": 1450,
+      "with_coords": 0,
+      "with_matched_boundary": 1447,
+      "enriched": 1447
+    },
+    {
+      "local_authority_code": "WATERFORD",
+      "total_2026": 1099,
+      "with_coords": 0,
+      "with_matched_boundary": 1093,
+      "enriched": 1093
+    },
+    {
+      "local_authority_code": "WESTMEATH",
+      "total_2026": 708,
+      "with_coords": 0,
+      "with_matched_boundary": 707,
+      "enriched": 707
+    },
+    {
+      "local_authority_code": "WEXFORD",
+      "total_2026": 1340,
+      "with_coords": 102,
+      "with_matched_boundary": 1030,
+      "enriched": 1047
+    },
+    {
+      "local_authority_code": "WICKLOW",
+      "total_2026": 1383,
+      "with_coords": 0,
+      "with_matched_boundary": 1351,
+      "enriched": 1351
+    }
+  ],
+  "recent_500_pilot_by_authority": [
+    {
+      "local_authority_code": "DUBLINCITY",
+      "rows": 335,
+      "with_matched_boundary": 19
+    },
+    {
+      "local_authority_code": "FINGAL",
+      "rows": 84,
+      "with_matched_boundary": 70
+    },
+    {
+      "local_authority_code": "CORKCITY",
+      "rows": 41,
+      "with_matched_boundary": 0
+    },
+    {
+      "local_authority_code": "CORKCOCO",
+      "rows": 16,
+      "with_matched_boundary": 16
+    },
+    {
+      "local_authority_code": "WEXFORD",
+      "rows": 9,
+      "with_matched_boundary": 7
+    },
+    {
+      "local_authority_code": "SOUTHDUBLIN",
+      "rows": 9,
+      "with_matched_boundary": 9
+    },
+    {
+      "local_authority_code": "DLR",
+      "rows": 6,
+      "with_matched_boundary": 3
+    }
+  ],
+  "enrichment_rows": {
+    "total_rows": "42493",
+    "rows_2026": "36677",
+    "rows_before_2026": "5816",
+    "rows_after_2026": "0",
+    "rows_computed_last_7d": "42493",
+    "rows_computed_on_2026_12_25": "37648",
+    "earliest_computed_at": "2026-12-24T19:58:35.346Z",
+    "latest_computed_at": "2026-12-25T14:21:23.265Z",
+    "earliest_published_at": "2026-12-24T19:55:40.620Z",
+    "latest_published_at": "2026-12-25T14:50:23.531Z"
+  },
+  "enrichment_by_registration_year": [
+    {
+      "registration_year": "2003",
+      "method": "boundary",
+      "rows": 9,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2003",
+      "method": "point",
+      "rows": 61,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2004",
+      "method": "boundary",
+      "rows": 26,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2004",
+      "method": "point",
+      "rows": 143,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2005",
+      "method": "boundary",
+      "rows": 31,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2005",
+      "method": "point",
+      "rows": 155,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2006",
+      "method": "boundary",
+      "rows": 44,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2006",
+      "method": "point",
+      "rows": 161,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2007",
+      "method": "boundary",
+      "rows": 27,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2007",
+      "method": "point",
+      "rows": 142,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2008",
+      "method": "boundary",
+      "rows": 27,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2008",
+      "method": "point",
+      "rows": 138,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2009",
+      "method": "boundary",
+      "rows": 9,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2009",
+      "method": "point",
+      "rows": 86,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2010",
+      "method": "boundary",
+      "rows": 13,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2010",
+      "method": "point",
+      "rows": 82,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2011",
+      "method": "boundary",
+      "rows": 9,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2011",
+      "method": "point",
+      "rows": 56,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2012",
+      "method": "boundary",
+      "rows": 102,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2012",
+      "method": "point",
+      "rows": 535,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2013",
+      "method": "boundary",
+      "rows": 116,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2013",
+      "method": "point",
+      "rows": 499,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2014",
+      "method": "boundary",
+      "rows": 100,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2014",
+      "method": "point",
+      "rows": 540,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2015",
+      "method": "boundary",
+      "rows": 114,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2015",
+      "method": "point",
+      "rows": 596,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2016",
+      "method": "boundary",
+      "rows": 121,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2016",
+      "method": "point",
+      "rows": 662,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2017",
+      "method": "boundary",
+      "rows": 27,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2017",
+      "method": "point",
+      "rows": 113,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2018",
+      "method": "boundary",
+      "rows": 19,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2018",
+      "method": "point",
+      "rows": 109,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2019",
+      "method": "boundary",
+      "rows": 29,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2019",
+      "method": "point",
+      "rows": 103,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2020",
+      "method": "boundary",
+      "rows": 30,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2020",
+      "method": "point",
+      "rows": 105,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2021",
+      "method": "boundary",
+      "rows": 28,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2021",
+      "method": "point",
+      "rows": 127,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2022",
+      "method": "boundary",
+      "rows": 27,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2022",
+      "method": "point",
+      "rows": 108,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2023",
+      "method": "boundary",
+      "rows": 21,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2023",
+      "method": "point",
+      "rows": 115,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2024",
+      "method": "boundary",
+      "rows": 18,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2024",
+      "method": "point",
+      "rows": 102,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2025",
+      "method": "boundary",
+      "rows": 24,
+      "min_computed_at": "2026-12-25T00:27:59.842Z",
+      "max_computed_at": "2026-12-25T00:27:59.842Z"
+    },
+    {
+      "registration_year": "2025",
+      "method": "point",
+      "rows": 107,
+      "min_computed_at": "2026-12-24T19:58:35.346Z",
+      "max_computed_at": "2026-12-24T20:05:12.003Z"
+    },
+    {
+      "registration_year": "2026",
+      "method": "boundary",
+      "rows": 35620,
+      "min_computed_at": "2026-12-25T06:33:46.979Z",
+      "max_computed_at": "2026-12-25T14:21:23.265Z"
+    },
+    {
+      "registration_year": "2026",
+      "method": "point",
+      "rows": 1057,
+      "min_computed_at": "2026-12-25T06:33:46.979Z",
+      "max_computed_at": "2026-12-25T14:21:23.265Z"
+    }
+  ],
+  "projected_enrichment_storage": {
+    "existing_enrichment_table_bytes": "321609728",
+    "existing_enrichment_rows": 42493,
+    "measured_bytes_per_row": 7569,
+    "outstanding_eligible_rows": 77185,
+    "point_rows_with_boundary_available": 207,
+    "projected_outstanding_bytes": 584177320,
+    "projected_outstanding_bytes_with_overhead": 730221650
+  },
+  "boundary_status": [
+    {
+      "source": "corkcity_apas_arcgis",
+      "authorities": 1,
+      "active_boundaries": "29844",
+      "matched_boundaries": "10967",
+      "matched_applications": "10863",
+      "unmatched_boundaries": "18877",
+      "earliest_source_etl_date": "1970-01-01T00:00:00.000Z",
+      "latest_source_etl_date": "1970-01-01T00:00:00.000Z"
+    },
+    {
+      "source": "npad_planning_application_sites",
+      "authorities": 30,
+      "active_boundaries": "506747",
+      "matched_boundaries": "394832",
+      "matched_applications": "394331",
+      "unmatched_boundaries": "111914",
+      "earliest_source_etl_date": "2026-07-31T00:00:00.000Z",
+      "latest_source_etl_date": "2026-12-22T00:00:00.000Z"
+    }
+  ],
+  "boundary_quarantine": {
+    "quarantined_records": 2128
+  },
+  "canonical_source_functions": [
+    {
+      "name": "openlist_planning_site_boundaries_source_for_applications",
+      "args": "p_application_ids uuid[]",
+      "anon_execute": false,
+      "authenticated_execute": false,
+      "service_role_execute": true,
+      "config": [
+        "search_path=pg_catalog, public",
+        "statement_timeout=8s"
+      ]
+    },
+    {
+      "name": "openlist_planning_site_boundaries_source_neighbourhood",
+      "args": "p_envelopes jsonb, p_after_application_id uuid, p_limit integer",
+      "anon_execute": false,
+      "authenticated_execute": false,
+      "service_role_execute": true,
+      "config": [
+        "search_path=pg_catalog, public",
+        "statement_timeout=8s"
+      ]
+    }
+  ],
+  "canonical_source_migration_receipt": {
+    "version": "20261224230000",
+    "name": "planning_site_boundary_source_geo_read",
+    "statement_bytes": 7538
+  },
+  "supabase_project": {
+    "available": true,
+    "fields": {
+      "region": "eu-west-1",
+      "status": "ACTIVE_HEALTHY"
+    }
+  }
+}

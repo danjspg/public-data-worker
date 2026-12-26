@@ -341,13 +341,14 @@ async function resolveTargetPage({ supabase, env, publish, targets, log }) {
   const boundaryMap = new Map((canonical.boundaries || []).map((boundary) => [String(boundary.application_id), boundary]));
   const eligible = [];
   let skippedNoGeometry = 0;
-  for (const target of targets) {
+  for (let targetIndex = 0; targetIndex < targets.length; targetIndex += 1) {
+    const target = targets[targetIndex];
     const hasBoundary = boundaryMap.has(String(target.id));
     if (!isEligibleIncrementalTarget(target, hasBoundary)) {
       skippedNoGeometry += 1;
       continue;
     }
-    eligible.push({ target, boundary: boundaryMap.get(String(target.id)) || null, hasBoundary });
+    eligible.push({ target, boundary: boundaryMap.get(String(target.id)) || null, hasBoundary, index: targetIndex });
   }
   const existingRows = publish && eligible.length
     ? await loadExistingPublishedRows(supabase, eligible.map((item) => String(item.target.id)))
@@ -358,9 +359,9 @@ async function resolveTargetPage({ supabase, env, publish, targets, log }) {
 async function processResolvedTargets({
   supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
   canonical, eligible, existingRows, publish, datasetVersions, env, log, totals, evaluatedAt,
-  mode = 'incremental',
+  mode = 'incremental', maxProcess = Infinity,
 }) {
-  if (!eligible.length) return { rows: [], processed: 0, skippedUnchanged: 0, skippedInvalid: 0, preserved: 0 };
+  if (!eligible.length) return { rows: [], processed: 0, skippedUnchanged: 0, skippedInvalid: 0, preserved: 0, stoppedEarly: false, consumedIndex: null };
   const targetsForHistory = eligible.map((item) => item.target);
   const siteHistory = await resolveSiteHistoryForChunk({
     supabase, workerClient: geometryClient, canonical, targets: targetsForHistory,
@@ -371,7 +372,14 @@ async function processResolvedTargets({
   let skippedUnchanged = 0;
   let skippedInvalid = 0;
   let preserved = 0;
+  let stoppedEarly = false;
+  let consumedIndex = null;
   for (const item of eligible) {
+    if (processed >= maxProcess) {
+      stoppedEarly = true;
+      consumedIndex = Number.isInteger(item.index) ? item.index - 1 : null;
+      break;
+    }
     const { target, boundary, hasBoundary } = item;
     const existing = existingRows.get(String(target.id));
     const decision = shouldRecomputeIncrementalTarget({
@@ -458,7 +466,7 @@ async function processResolvedTargets({
     log(`incremental ${mode} target ${target.id}: method=${method} results=${results.length} bytes=${bytes} reason=${decision.reason}`);
   }
   if (publish && rows.length) await upsertRows(supabase, rows, log);
-  return { rows, processed, skippedUnchanged, skippedInvalid, preserved };
+  return { rows, processed, skippedUnchanged, skippedInvalid, preserved, stoppedEarly, consumedIndex };
 }
 
 async function runPointRowReconciliation({
@@ -704,7 +712,7 @@ export async function runIncremental({
     const maxScanPages = Math.max(1, Number(env.INCREMENTAL_MAX_SCAN_PAGES || DEFAULT_MAX_SCAN_PAGES) || DEFAULT_MAX_SCAN_PAGES);
     for (let scanPage = 0; scanPage < maxScanPages && totals.processed < plan.limit; scanPage += 1) {
       const remaining = plan.limit - totals.processed;
-      const fetchLimit = Math.min(Math.max(1, Math.min(25, Number(batchSize) || 10)), remaining);
+      const fetchLimit = Math.min(Math.max(1, Math.min(25, Number(batchSize) || 10)), Math.max(1, plan.limit));
       const targets = await fetchChangedApplicationsPage(supabase, {
         cursor: { lastUpdatedAt, lastId, initialSince: cursorState.initialSince },
         fetchLimit,
@@ -719,13 +727,17 @@ export async function runIncremental({
         supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
         canonical: page.canonical, eligible: page.eligible, existingRows: page.existingRows,
         publish, datasetVersions: metadata.datasetVersions, env, log, totals, evaluatedAt: new Date().toISOString(),
-        mode: 'incremental',
+        mode: 'incremental', maxProcess: remaining,
       });
       totals.processed += result.processed;
       totals.skipped_unchanged += result.skippedUnchanged;
       totals.skipped_invalid_coords += result.skippedInvalid;
       totals.preserved_richer_rows += result.preserved;
-      const nextCursor = advanceIncrementalCursor({ lastUpdatedAt, lastId, processedTotal }, targets);
+      const consumedTargets = result.stoppedEarly
+        ? (result.consumedIndex >= 0 ? targets.slice(0, result.consumedIndex + 1) : [])
+        : targets;
+      if (!consumedTargets.length) break;
+      const nextCursor = advanceIncrementalCursor({ lastUpdatedAt, lastId, processedTotal }, consumedTargets);
       lastUpdatedAt = nextCursor.lastUpdatedAt;
       lastId = nextCursor.lastId;
       processedTotal = nextCursor.processedTotal;
@@ -739,7 +751,7 @@ export async function runIncremental({
           processedTotal,
         }), 'in_progress'));
       }
-      if (targets.length < fetchLimit) break;
+      if (result.stoppedEarly || targets.length < fetchLimit) break;
     }
     if (publish) {
       await checkpointOp((client) => writeJobCursor(client, INCREMENTAL_JOB_KEY, buildIncrementalCursor({

@@ -1,8 +1,19 @@
 # National geographic enrichment
 
-Status: **ephemeral PostGIS architecture implemented — Neon staging removed;
-production publication and Site Intelligence activation stopped pending separate
-approval** (24 December 2026).
+Status: **2024+ Site Intelligence increment and historical backfill
+implemented; permanent daily incremental pipeline ready (26 December 2026).**
+See `docs/SITE_INTELLIGENCE_2024_INCREMENTAL.md` for P0 production coverage,
+capacity/cost assessment, 2024–2025 backfill controls, the daily scheduled
+pipeline and 2027+ continuity. Production 2026 coverage is complete
+(36,677/36,677 eligible); the 25 December 2026 architecture/benchmark details
+below remain the authoritative source-inventory and staging record.
+
+The earlier ephemeral PostGIS architecture is implemented — Neon staging removed;
+production publication and Site Intelligence activation now run under the
+separate reviewed controls described in the new document. Heavy geographic
+staging still runs only in a throwaway PostgreSQL/PostGIS service container on
+public GitHub-hosted Actions runners (`national-geo-ephemeral-backfill.yml`;
+preview default, protected production environment for publication).
 
 Heavy geographic staging now runs only in a throwaway PostgreSQL/PostGIS
 service container on public GitHub-hosted Actions runners
