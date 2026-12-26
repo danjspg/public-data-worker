@@ -167,6 +167,19 @@ export function shouldRecomputeIncrementalTarget({
   return { recompute: false, reason: 'unchanged' };
 }
 
+// Coverage-gap sweep only fills missing rows and upgrades point-only rows
+// when a canonical boundary is now available. Existing rows are otherwise left
+// to the changed-application cursor so a large updated_at backlog cannot starve
+// genuine coverage gaps.
+export function shouldReconcileGapTarget({ existing = null, hasBoundary = false } = {}) {
+  if (!existing) return { recompute: true, reason: 'missing_enrichment' };
+  const existingMethod = existingEnrichmentMethod(existing);
+  if (hasBoundary && existingMethod !== 'boundary') {
+    return { recompute: true, reason: 'canonical_boundary_available' };
+  }
+  return { recompute: false, reason: 'gap_sweep_existing' };
+}
+
 export function isEligibleIncrementalTarget(target, hasBoundary = false) {
   const hasCoordinates = target?.grid_easting !== null && target?.grid_easting !== undefined
     && target?.grid_northing !== null && target?.grid_northing !== undefined
