@@ -2,6 +2,11 @@ name: Hyperlocal Sold Prices audit (read-only)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/hyperlocal-sold-prices]
+    paths:
+      - 'src/hyperlocal-audit.mjs'
+      - '.github/workflows/hyperlocal-audit.yml'
 
 permissions:
   contents: read
