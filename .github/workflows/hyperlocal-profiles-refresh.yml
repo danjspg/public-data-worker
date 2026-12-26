@@ -24,13 +24,6 @@ on:
   schedule:
     - cron: "22 6 * * 4"
     - cron: "15 4 1 * *"
-  push:
-    branches: [feat/hyperlocal-sold-prices]
-    paths:
-      - "src/hyperlocal/market-profiles.mjs"
-      - "src/hyperlocal/market-metrics.mjs"
-      - "src/hyperlocal/market-scopes.json"
-      - ".github/workflows/hyperlocal-profiles-refresh.yml"
 
 permissions:
   contents: read
