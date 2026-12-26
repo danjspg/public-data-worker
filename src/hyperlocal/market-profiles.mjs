@@ -117,6 +117,34 @@ async function fetchPaged({ table, select, filters = [], order, keyset, limit = 
   throw new Error(`Excessive pages on ${table}`)
 }
 
+async function fetchCountySales(county, asOf, onRows) {
+  // Use the (county, date_of_sale desc) index with a composite keyset on
+  // (date_of_sale, id) to avoid sorting a whole county for each page.
+  let lastDate = null
+  let lastId = null
+  let total = 0
+  for (let page = 0; page < 4000; page += 1) {
+    const params = new URLSearchParams()
+    params.set("select", "id,county,area_slug,address_raw,verified_parent_slug,date_of_sale,price_eur,not_full_market_price,vat_exclusive,is_new_dwelling,property_key,property_sale_count")
+    params.set("order", "date_of_sale.asc,id.asc")
+    params.set("limit", String(PAGE_SIZE))
+    params.append("county", `eq.${county}`)
+    params.append("date_of_sale", "gte.2010-01-01")
+    params.append("date_of_sale", `lte.${asOf}`)
+    if (lastDate !== null) params.append("or", `(date_of_sale.gt.${lastDate},and(date_of_sale.eq.${lastDate},id.gt.${lastId}))`)
+    const rows = await restJson(`ppr_sales?${params.toString()}`)
+    if (!Array.isArray(rows)) throw new Error("Expected ppr_sales array")
+    total += rows.length
+    if (rows.length) await onRows(rows, total)
+    if (rows.length < PAGE_SIZE) return total
+    const last = rows[rows.length - 1]
+    lastDate = last.date_of_sale
+    lastId = last.id
+    if (!lastDate || !lastId) throw new Error("Missing ppr_sales keyset value")
+  }
+  throw new Error("Excessive pages on ppr_sales")
+}
+
 async function fetchInChunks(table, select, column, values, extraFilters = []) {
   const rows = []
   for (let index = 0; index < values.length; index += 25) {
@@ -531,22 +559,15 @@ async function fullBuild() {
     const scopeSales = Array.from({ length: matcher.list.length }, () => [])
     const nestedSales = Array.from({ length: countyNested.length }, () => [])
     let countySales = 0
-    await fetchPaged({
-      table: "ppr_sales",
-      select: "id,county,area_slug,address_raw,verified_parent_slug,date_of_sale,price_eur,not_full_market_price,vat_exclusive,is_new_dwelling,property_key,property_sale_count",
-      filters: [["county", `eq.${county}`], ["date_of_sale", "gte.2010-01-01"], ["date_of_sale", `lte.${asOf}`]],
-      order: "id.asc",
-      keyset: "id",
-      onPage: rows => {
-        countySales += rows.length
-        for (const row of rows) {
-          const matched = matcher.match(row)
-          if (!matched.size && !nestedBySaleId.has(row.id)) continue
-          const sale = compactSale(row)
-          for (const index of matched) scopeSales[index].push(sale)
-          for (const index of nestedBySaleId.get(row.id) || []) nestedSales[index].push(sale)
-        }
-      },
+    await fetchCountySales(county, asOf, (rows, total) => {
+      countySales = total
+      for (const row of rows) {
+        const matched = matcher.match(row)
+        if (!matched.size && !nestedBySaleId.has(row.id)) continue
+        const sale = compactSale(row)
+        for (const index of matched) scopeSales[index].push(sale)
+        for (const index of nestedBySaleId.get(row.id) || []) nestedSales[index].push(sale)
+      }
     })
     let produced = 0
     const samplesRows = []
