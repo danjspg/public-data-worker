@@ -117,61 +117,54 @@ async function fetchPaged({ table, select, filters = [], order, keyset, limit = 
   throw new Error(`Excessive pages on ${table}`)
 }
 
+function addDays(dateText, days) {
+  const date = new Date(`${dateText}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + days)
+  return date.toISOString().slice(0, 10)
+}
+function addMonths(dateText, months) {
+  const date = new Date(`${dateText}T00:00:00Z`)
+  date.setUTCMonth(date.getUTCMonth() + months)
+  return date.toISOString().slice(0, 10)
+}
 async function fetchCountySales(county, asOf, onRows) {
-  // Order only by date_of_sale so the (county, date_of_sale) index can satisfy
-  // the page directly. Ordering by id as well forces a whole-county sort and
-  // hits statement timeouts on large counties. A page can end mid-date, so
-  // fetch the complete boundary date separately (id keyset, small range) and
-  // continue from strictly earlier dates, processing each sale exactly once.
+  // Scan in independent six-month windows. Earlier approaches that ordered a
+  // whole county (or a single boundary date by random UUID id) could exceed the
+  // REST statement timeout on large counties. Each window is small enough for
+  // an in-window (date_of_sale, id) sort, and Range paging reads every row once.
   const select = "id,county,area_slug,address_raw,verified_parent_slug,date_of_sale,price_eur,not_full_market_price,vat_exclusive,is_new_dwelling,property_key,property_sale_count"
-  let cursorDate = null
   let total = 0
-  const deliver = async rows => {
-    if (!rows.length) return
-    total += rows.length
-    await onRows(rows, total)
-  }
-  const fetchWholeDate = async date => {
-    // No explicit ORDER BY: ordering by random UUID id would make the planner
-    // scan the primary key for a small date slice and time out. The county-date
-    // index already limits the range; Range paging covers an unusually busy
-    // single date without changing the query plan.
-    for (let offset = 0; offset < 5000; offset += PAGE_SIZE) {
+  let windowStart = "2010-01-01"
+  let pages = 0
+  while (windowStart <= asOf) {
+    const nextStart = addMonths(windowStart, 6)
+    const windowEnd = nextStart > asOf ? asOf : addDays(nextStart, -1)
+    let windowRows = 0
+    for (let offset = 0; offset < 50000; offset += PAGE_SIZE) {
       const params = new URLSearchParams()
       params.set("select", select)
+      params.set("order", "date_of_sale.asc,id.asc")
       params.append("county", `eq.${county}`)
-      params.append("date_of_sale", `eq.${date}`)
+      params.append("date_of_sale", `gte.${windowStart}`)
+      params.append("date_of_sale", `lte.${windowEnd}`)
       const rows = await restJson(`ppr_sales?${params.toString()}`, {
         extraHeaders: { Range: `${offset}-${offset + PAGE_SIZE - 1}` },
       })
       if (!Array.isArray(rows)) throw new Error("Expected ppr_sales array")
-      await deliver(rows)
-      if (rows.length < PAGE_SIZE) return
+      pages += 1
+      if (pages > 8000) throw new Error("Excessive pages on ppr_sales")
+      if (!rows.length) break
+      total += rows.length
+      windowRows += rows.length
+      await onRows(rows, total)
+      if (rows.length < PAGE_SIZE) break
     }
-    throw new Error("Excessive pages for a single ppr_sales date")
+    if (windowRows > 0 && windowRows % 10000 < PAGE_SIZE) {
+      console.log(JSON.stringify({ event: "county_scan_progress", county, through: windowEnd, sales: total }))
+    }
+    windowStart = nextStart
   }
-  for (let page = 0; page < 8000; page += 1) {
-    const params = new URLSearchParams()
-    params.set("select", select)
-    params.set("order", "date_of_sale.desc")
-    params.set("limit", String(PAGE_SIZE))
-    params.append("county", `eq.${county}`)
-    params.append("date_of_sale", cursorDate === null ? `lte.${asOf}` : `lt.${cursorDate}`)
-    params.append("date_of_sale", "gte.2010-01-01")
-    const rows = await restJson(`ppr_sales?${params.toString()}`)
-    if (!Array.isArray(rows)) throw new Error("Expected ppr_sales array")
-    if (!rows.length) return total
-    const boundary = rows[rows.length - 1].date_of_sale
-    if (!boundary) throw new Error("Missing ppr_sales boundary date")
-    // Only process rows strictly newer than the boundary date; the full
-    // boundary date is read below so partial same-date pages cannot skip rows.
-    const complete = rows.filter(row => row.date_of_sale && row.date_of_sale > boundary)
-    await deliver(complete)
-    await fetchWholeDate(boundary)
-    if (rows.length < PAGE_SIZE) return total
-    cursorDate = boundary
-  }
-  throw new Error("Excessive pages on ppr_sales")
+  return total
 }
 
 async function fetchInChunks(table, select, column, values, extraFilters = []) {
