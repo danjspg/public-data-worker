@@ -1,13 +1,15 @@
 # Site Intelligence 2024+ incremental enrichment and historical backfill
 
-Status: **implemented and validated (26 December 2026).** 2026 production
-coverage is complete (36,677/36,677 eligible); 2024 and 2025 are authorised for
-bounded historical backfill; the daily incremental pipeline continues into
-2027+ without annual code changes. Pre-2024 applications remain explicitly
-excluded. All heavy processing remains on standard free GitHub-hosted runners
-in throwaway PostGIS service containers; worker Neon holds only lightweight
-`worker_jobs` checkpoints; production Supabase receives only compact validated
-enrichment JSON.
+Status: **implemented, validated and completed (26 December 2026).**
+Final production coverage is **114,245 / 114,245 eligible 2024+
+applications** (2024 37,868; 2025 39,568; 2026 36,809) with **0 outstanding
+eligible** and **0 provenance mismatches**; 401,444 pre-2024 applications and
+their 5,565 existing rows remain preserved and excluded. The daily incremental
+pipeline is enabled at `47 8 * * *` UTC and continues into 2027+ without annual
+code changes. All heavy processing remains on standard free GitHub-hosted
+runners in throwaway PostGIS service containers; worker Neon holds only
+lightweight `worker_jobs` checkpoints; production Supabase receives only
+compact validated enrichment JSON.
 
 ## P0 read-only production assessment
 
@@ -48,6 +50,47 @@ statement timeout; aggregate artifact stored at
   runners/artifacts/storage/AI/API; Neon checkpoint rows negligible in existing
   `worker_jobs`; Supabase fits existing plan. **Confirmed additional monthly
   cost: €0.**
+
+## Final completed rollout (26 December 2026)
+
+Final read-only production status run `danjspg/openlist` **`51992036041`**
+(evidence archived in OpenList `docs/evidence/site-intelligence-2024/coverage-status-51992036041.json`):
+
+| Registration year | Applications | Matched canonical boundary | Eligible | Excluded no geometry | Enriched | Boundary method | Point method | Outstanding eligible |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2024 | 38,080 | 37,863 | 37,868 | 212 | 37,868 | 37,863 | 5 | 0 |
+| 2025 | 39,847 | 39,541 | 39,568 | 279 | 39,568 | 39,541 | 27 | 0 |
+| 2026 | 38,881 | 35,532 | 36,809 | 2,072 | 36,809 | 35,532 | 1,277 | 0 |
+| **2024–2026** | **116,808** | **112,936** | **114,245** | **2,563** | **114,245** | **112,936** | **1,309** | **0** |
+
+- 2025 protected pilot run **`51932659824`**: 500 fetched, 495 valid/published
+  (476 boundary / 19 point), 5 invalid coordinates skipped, 1 richer row
+  preserved, average payload 11,169 B, verification OK.
+- 2025: 16 disjoint year-scoped shards all succeeded; shard 3 retried from
+  `51940067328` (`arcgis_http_304`) to successful `51946378564`. 2024: all 16
+  disjoint shards succeeded. Full shard run mapping is recorded in OpenList
+  `docs/evidence/site-intelligence-2024/backfill-shards-2025-2024.json`.
+- 2026 gap recovery: bounded incremental run `51974994552` followed by run
+  **`51984050186`** on worker main `034ae54` (after PR #153 restricted gap
+  sweeps to true missing rows/boundary upgrades), which filled the remaining 82
+  missing rows (all boundary, average 10,991 B, max 15,434 B) in 56.4 minutes
+  without recomputing existing rows.
+- Final provenance integrity: 0 `boundary_without_active_boundary`, 0
+  `boundary_without_boundary_screening_items`, 0 `stored_payload_method_mismatch`
+  across 2024–2026; 0 point rows with boundary available; 5,565 pre-2024 rows
+  preserved untouched.
+- Final storage: production database 9,928,297,619 bytes (9,468 MB, ~9.25 GiB);
+  enrichment table 878,469,120 bytes (838 MB) for 119,810 rows (7,332 bytes/row
+  all-in); WAL 1,073,742,197 bytes. No paid capacity upgrade or 16 GB expansion
+  was activated; headroom remains ~2.5 GB on the existing 12 GB plan.
+- Final daily-health run `51992654536` showed the Site Intelligence section clean
+  (latest incremental success, 0 provenance mismatches, checkpoints completed);
+  overall report warnings were pre-existing unrelated Agile/ePlan/popular-page
+  source-block items.
+- OpenList activation PR #726 merged as `b86457bc` and shipped in exact
+  production main `bdc4c5dc` (deployment `727bd995-4561-4e9d-b329-a4982f304d38`
+  at 100%); release record:
+  `danjspg/openlist docs/releases/2026-12-26-site-intelligence-2024-coverage.md`.
 
 ## P1 permanent incremental pipeline
 
@@ -102,14 +145,20 @@ authorise explicit years 2024+ (2024/2025 accepted; pre-2024 rejected;
 `national` mode still rejected). Controlled sequence (protected environment,
 explicit year, disjoint shards/resumable checkpoint):
 
-1. Verify separate 2026 production release health (completed 26 Dec 2026:
-   exact marker `2293c26604326278008294286decf5f6af8040dd`, release run
-   `51926555966`, key pages 200).
-2. Representative 2025 protected pilot (bounded ≤500); validate counts,
-   boundary/point split, payload/storage and no richer-row downgrade.
-3. Complete 2025 in controlled resumable shards, then 2024; exclude pre-2024.
-4. Reconcile outstanding 2026 (none outstanding) and point-row boundaries.
-5. Enable daily scheduled incremental publication and verify first runs.
+All steps completed on 26 December 2026:
+
+1. Verified separate 2026 production release health (exact marker
+   `2293c26604326278008294286decf5f6af8040dd`, release run `51926555966`, key
+   pages 200).
+2. Completed representative 2025 protected pilot (run `51932659824`, 495
+   published, verification OK).
+3. Completed 2025 and 2024 in controlled disjoint year-scoped shards (16 each,
+   including shard 3 retry `51946378564`); none processed pre-2024 records.
+4. Reconciled outstanding 2026 gaps with bounded incremental run `51984050186`
+   (82 missing rows filled; final outstanding 0) and verified provenance 0
+   mismatches.
+5. Enabled and verified daily scheduled incremental publication and health
+   monitoring; first scheduled run after activation is 27 December 2026 08:47 UTC.
 
 ## P2 operational assurance
 
@@ -127,6 +176,11 @@ explicit year, disjoint shards/resumable checkpoint):
   `51926549359` (1 target, 9,300 B) and `51926711226` (2 eligible among 402
   reviewed 2025+ items, 9,293 B average; pre-2024 rows excluded and no
   writes).
-- Tests: worker suite 283 pass; OpenList monitoring/guard tests updated;
-  workflows remain read-only preview by default and logs contain aggregate
+- Tests: worker offline regression and syntax checks cover 2024+ incremental
+  scope, skip-unchanged/boundary upgrades, gap-sweep-only-gaps (PR #153),
+  richer-row merge protection, year guards and workflow controls. OpenList
+  monitoring/guard tests passed (18/18 targeted Site Intelligence tests in the
+  activation change); final production verification is recorded in OpenList
+  `docs/evidence/site-intelligence-2024/live-verification-2026-12-26.json`.
+  Workflows remain read-only preview by default and logs contain aggregate
   counts only.
