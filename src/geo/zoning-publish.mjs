@@ -300,22 +300,30 @@ export async function publishFeatureBatches({
     const { rows } = await client.query(`
       with base as (
         select f.feature_key, f.attributes, f.feature_hash,
-               st_transform(st_simplifypreservetopology(f.geom, $3), 4326) as geom_wgs84
+               st_transform(f.geom, 4326) as raw_wgs84,
+               st_transform(st_simplifypreservetopology(f.geom, $3), 4326) as simple_wgs84
         from geo.features f
         where f.snapshot_id = $1
           and f.feature_key > $2
         order by f.feature_key
         limit $4
+      ),
+      prepared as (
+        select base.*,
+               st_collectionextract(st_makevalid(st_snaptogrid(simple_wgs84, 0.000001)), 3) as snapped_geom,
+               st_collectionextract(st_makevalid(simple_wgs84), 3) as plain_geom
+        from base
       )
       select feature_key, attributes, feature_hash,
              st_asgeojson(
-               st_collectionextract(
-                 case when st_isvalid(geom_wgs84) then geom_wgs84 else st_makevalid(geom_wgs84) end,
-                 3
-               ),
-               7
+               case
+                 when not coalesce(st_isempty(snapped_geom), true) and st_isvalid(snapped_geom) then snapped_geom
+                 when not coalesce(st_isempty(plain_geom), true) and st_isvalid(plain_geom) then plain_geom
+                 else st_collectionextract(st_makevalid(raw_wgs84), 3)
+               end,
+               9
              )::jsonb as geometry
-      from base
+      from prepared
       order by feature_key
     `, [snapshot.snapshot_id, lastKey, tolerance, remaining]);
     if (!rows.length) break;
@@ -346,7 +354,22 @@ export async function publishFeatureBatches({
     lastKey = String(rows[rows.length - 1].feature_key);
     batches += 1;
     log(`zoning ${layer}: feature batch ${batches} rows=${rows.length} prepared=${normalised.length} rejected=${batchRejected}`);
-    if (batchRejected > 0) throw new Error(`zoning_${layer}_feature_batch_rejected:${batches}:${batchRejected}`);
+    if (batchRejected > 0) {
+      const rejectedKeys = [];
+      if (publish && supabase) {
+        for (const row of normalised) {
+          const { data: singleData, error: singleError } = await supabase.rpc('openlist_planning_zoning_publish_features', {
+            p_layer: layer,
+            p_generation: generation,
+            p_rows: [row],
+          });
+          const single = Array.isArray(singleData) ? singleData[0] : singleData;
+          if (singleError || Number(single?.rejected || 0) > 0) rejectedKeys.push(row.feature_key);
+        }
+      }
+      log(`zoning ${layer}: rejected feature keys ${rejectedKeys.slice(0, 10).join(',')}`);
+      throw new Error(`zoning_${layer}_feature_batch_rejected:${batches}:${batchRejected}`);
+    }
     if (rows.length < remaining) break;
     if (maxRows !== null && processed >= maxRows) break;
   }
