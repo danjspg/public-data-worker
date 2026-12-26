@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ZONING_SOURCE_METADATA,
+  ZONING_OVERVIEW_BATCH_SIZE,
   buildPublicationMetadata,
+  chunkRows,
   normaliseFeatureRow,
   publicationGeneration,
   publishFeatureBatches,
+  publishLayer,
   runZoningPublish,
   summaryKey,
   withSharePercent,
@@ -197,6 +200,80 @@ test('zoning feature geometry query validates rounded output and rejects zero-ar
   assert.match(sql, /st_area\(snapped_geom\) > 0/);
   assert.match(sql, /st_area\(plain_geom\) > 0/);
   assert.deepEqual(params.slice(0, 4), ['snapshot-1', '', 8, 200]);
+});
+
+test('zoning overview rows are published in bounded batches to stay within RPC statement budgets', async () => {
+  assert.equal(ZONING_OVERVIEW_BATCH_SIZE, 25);
+  assert.deepEqual(chunkRows([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  const authorities = [
+    'Carlow County Council', 'Cavan County Council', 'Clare County Council',
+    'Cork City Council', 'Cork County Council', 'Donegal County Council',
+    'Dublin City Council', 'Fingal County Council', 'Galway City Council',
+    'Galway County Council', 'Kerry County Council', 'Kildare County Council',
+    'Kilkenny County Council',
+  ];
+  const overviewRows = authorities.flatMap((authority_name) => ['residential', 'commercial'].map((zone_group) => ({
+    authority_name,
+    zone_group,
+    feature_count: 10,
+    geometry: JSON.stringify({ type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] }),
+  })));
+  const client = {
+    query: async (sql) => {
+      if (sql.includes('from geo.datasets d')) {
+        return { rows: [{
+          dataset_id: 'gzt_current_zoning',
+          title: 'Generalised Zoning Types',
+          publisher: 'DHLGH',
+          licence: 'CC BY 4.0',
+          licence_url: 'https://creativecommons.org/licenses/by/4.0/',
+          attribution: 'DHLGH / MyPlan.ie',
+          coverage_notes: '30 of 31 authorities',
+          snapshot_id: 'snapshot-1',
+          source_version: 'GZT 2026-09-01',
+          source_fingerprint: 'fp-1',
+          content_hash: 'hash-1',
+          accepted_count: 100,
+          rejected_count: 0,
+          completed_at: '2026-09-01T00:00:00Z',
+          status: 'completed',
+        }] };
+      }
+      if (sql.includes('and f.feature_key > $2')) return { rows: [] };
+      if (sql.includes('st_simplifypreservetopology(st_union(geom), $2)')) return { rows: overviewRows };
+      if (sql.includes('sum(area_m2)::double precision as area_m2')) return { rows: [] };
+      throw new Error(`unexpected query ${sql.slice(0, 80)}`);
+    },
+  };
+  const overviewBatches = [];
+  const rpcCalls = [];
+  const supabase = {
+    rpc: async (name, params) => {
+      rpcCalls.push(name);
+      if (name === 'openlist_planning_zoning_publication') return { data: [], error: null };
+      if (name === 'openlist_planning_zoning_locality_targets') return { data: [], error: null };
+      if (name === 'openlist_planning_zoning_publish_overview') {
+        overviewBatches.push(params.p_rows.length);
+        return { data: [{ upserted: params.p_rows.length, rejected: 0 }], error: null };
+      }
+      if (name === 'openlist_planning_zoning_finalize') return { data: [{ generation: params.p_generation }], error: null };
+      throw new Error(`unexpected rpc ${name}`);
+    },
+  };
+  const logs = [];
+  const result = await publishLayer({
+    client,
+    supabase,
+    layer: 'gzt',
+    publish: true,
+    localityTargets: [],
+    log: (line) => logs.push(line),
+  });
+  assert.equal(result.published, true);
+  assert.equal(result.overviewRows, 26);
+  assert.deepEqual(overviewBatches, [25, 1]);
+  assert.ok(logs.some((line) => line.includes('overview batch 1/2 rows=25')));
+  assert.ok(rpcCalls.includes('openlist_planning_zoning_finalize'));
 });
 
 test('zoning publish runner fails closed before connecting when preview/publish or ephemeral guard is invalid', async () => {
