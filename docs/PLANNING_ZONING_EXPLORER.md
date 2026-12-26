@@ -1,6 +1,6 @@
 # National planning zoning explorer — worker publication architecture
 
-Status: **release-ready draft (26 December 2026), not merged, applied or published.** Companion OpenList branch: `feat/planning-zoning-explorer-20261226`. The production schema is parked in OpenList `supabase/proposed-migrations/20261226134000_planning_zoning_explorer.sql` until independently reviewed and applied through the approved migration process.
+Status: **merged to `main` and published to OpenList production on 26 December 2026.** Companion OpenList release: PR #713, exact production release `044f736ba0e62b89da2682c8c2d0ffa8f5a912f2`. Production migrations applied through the guarded process: `20261226134000_planning_zoning_explorer`, `20261226135500_planning_zoning_sequence_grants`, `20261226165500_planning_zoning_publish_repair` and `20261226181000_planning_zoning_overview_area_timeout` (verified receipts recorded in OpenList `supabase/migration-history-audit.json`).
 
 ## 1. Reuse and architecture
 
@@ -9,9 +9,10 @@ framework (`src/geo/config.mjs`, `src/geo/ingest.mjs`, `src/geo/sources.mjs`,
 `src/geo/store.mjs`) and its two already-validated, enabled, CC BY 4.0 datasets:
 
 - `gzt_current_zoning` — DHLGH / MyPlan.ie Generalised Zoning Types (86,686
-  source polygons; 30 of 31 local-authority areas).
+  source polygons; 30 of 31 local-authority areas; Donegal absent).
 - `rzlt_final_map` — DHLGH Residential Zoned Land Tax Final Map 2026 (296,293
-  source polygons; 30 of 31 local-authority areas).
+  source polygons; all 31 local-authority areas, including 2,226 Donegal
+  parcels).
 
 No new source registry, scraper, map provider, paid API, database or persistent
 spatial store is introduced. No experimental Neon/worker `geo` schema is
@@ -26,12 +27,18 @@ service-role-only snapshot RPCs. Source/authoritative geometry remains in the
 ephemeral container and is discarded when the job ends. OpenList production
 receives only:
 
-- `planning_zoning_features` — simplified display GeoJSON (GZT simplified to 8 m,
-  RZLT to 2 m in ITM before WGS84 transformation and 5-decimal rounding), zone
+- `planning_zoning_features` — 9-decimal simplified display GeoJSON (GZT
+  simplified to 8 m, RZLT to 2 m in ITM before WGS84 transformation), zone
   classification, plan context, authority, source attribution and generation.
+  Rounded geometry is roundtrip validated/repaired and must be valid with
+  positive area; degenerate grid-snapped polygons fall back to plain or raw
+  geometry.
 - `planning_zoning_overview` — low-zoom generalised overview polygons grouped by
   authority and zone group (ST_Union + 150 m simplification), used for zoom
-  levels 6–10.
+  levels 6–10. Rounded 6-decimal overview geometry is roundtrip validated and
+  carries precomputed `area_m2`; publication batches are bounded to 10 rows per
+  RPC to keep very large RZLT authority summaries within the guarded statement
+  budget.
 - `planning_zoning_summaries` — precomputed authority and eligible-locality area
   breakdowns (feature count, mapped area, share, plan name, source version).
 - `planning_zoning_publication` — one small metadata row per layer (generation,
@@ -82,26 +89,25 @@ approved in `src/geo/config.mjs` with explicit attribution:
   Government and Heritage (CC BY 4.0),
   `https://data.gov.ie/dataset/residential-zoned-land-tax-final-map-for-20261`.
 
-Coverage: both layers omit Donegal; publication uses 30 of 31 authorities. The
-OpenList `/zoning` and council pages state this, keep Donegal planning pages,
-and never present a missing feature as proof that land is outside scope.
-OpenList disclaimers distinguish generalised non-statutory zoning from statutory
-development-plan zoning, zoning from granted permission, and RZLT mapped
-identification from a definitive tax liability determination. No unlicensed
-dataset (e.g. OPW flood mapping) is used.
+Coverage: GZT covers 30 of 31 authorities (Donegal absent); RZLT 2026 covers
+all 31 authorities including 2,226 Donegal parcels. OpenList `/zoning`,
+`/zoning/donegal` and `/data-sources` state this accurately, keep Donegal
+planning pages, open its RZLT layer and never present a missing feature as proof
+that land is outside scope. OpenList disclaimers distinguish generalised
+non-statutory zoning from statutory development-plan zoning, zoning from
+granted permission, and RZLT mapped identification from a definitive tax
+liability determination. No unlicensed dataset (e.g. OPW flood mapping) is used.
 
 ## 4. Storage, query load, R2 / Durable Object and cost assessment
 
-- **Supabase storage growth:** only simplified display geometry is retained.
-  Using the measured staging payloads (GZT source 147.5 MB and RZLT source
-  200.2 MB incl. PostGIS overhead), 8 m/2 m simplification plus 5-decimal
-  quantisation and removal of source/duplicate columns is expected to add
-  roughly **150–300 MB** plus small indexes, overview (a few hundred merged
-  polygons, ~1–5 MB) and summaries (well under 2 MB for 250 localities). Final
-  size must be verified after the first approved publication. This is a small
-  fraction of the existing 12 GB Supabase plan projected headroom; no paid
-  storage upgrade is introduced. If headroom tightens, RZLT unmatched/unused
-  geometry could be archived without changing the API.
+- **Supabase storage growth (measured after production publication):** 3,367
+  summary rows (1,613 authority + 1,754 locality), 260 overview rows and 381,753
+  display features total. Production `planning_zoning_*` tables occupy **445 MB**
+  (`features` 430 MB, `overview` 13 MB, `summaries` 1.75 MB, `publication` 32 kB);
+  total Supabase database size rose from 9,033.5 MB pre-publication to 9,480.8 MB
+  (**+447.3 MB**), well above the original 150–300 MB estimate but still small
+  against the existing ~12 GB plan headroom. No paid storage upgrade was added.
+  Worker Neon remained unchanged at 650.2 MB (no persistent staging database).
 - **Production query load:** map requests use one bounded RPC per visible layer
   (`openlist_planning_zoning_map`, GiST envelope index, ≤600–1000 rows,
   zoom-dependent tolerance, max viewport span guard). Low zoom reads the small
@@ -171,29 +177,47 @@ Intelligence activation-year controls or trigger unrelated production backfills.
 
 - `node --import ./test/offline-setup.mjs --test tests/zoning-publish.test.mjs`
   — classification mirror, GZT/RZLT feature normalisation, deterministic
-  generation/metadata, summary keys/share percentages and fail-closed preview/
-  publish + ephemeral guard tests (5/5 pass).
-- `npm.cmd test` — full worker offline suite **292/292 passed** including the
-  five new zoning tests.
-- `node scripts/check-syntax.mjs` — passed (168 files).
+  generation/metadata, summary keys/share percentages, rounded geometry
+  validation/zero-area fallback, bounded overview batching (10 rows) and
+  fail-closed preview/publish + ephemeral guard tests (**8/8 pass**).
+- `npm.cmd test` — worker offline suite passed in CI on PRs #140/#144/#146/#147/#149/#150/#151/#154; `node scripts/check-syntax.mjs` — passed (172 files).
 - The companion OpenList branch adds `tests/planning-zoning.test.ts` covering
-  classification, 30/31 coverage, SQL service-role/RLS/generation guards, API
-  bounds/cache, canonical/indexable pages, sitemap/robots/Nav/footer/data-sources
-  and mobile-first explorer controls.
-- Live PostGIS/worker run and screenshot capture remain required before
-  publication/release; the workflow preview mode is the intended validation
-  path (aggregate-only logs).
+  classification, all-31 coverage, SQL service-role/RLS/sequence/generation
+  guards, overview area budget migration, API bounds/cache, canonical/indexable
+  pages, sitemap/robots/Nav/footer/data-sources and mobile-first explorer
+  controls.
+- **Production publication evidence (26 December 2026):** preview run
+  `51966576032` passed (GZT 86,686 features / 84,144,489 bytes / 229 overview /
+  1,582 authority summary rows; RZLT 295,841 accepted features / 289,890,101
+  bytes / 31 overview / 31 authority summary rows). Final production publication
+  run `51988217173` succeeded: GZT generation
+  `zoning-display-v1-gzt-1915fb31653d545ddb80` (86,686 features, 30 authorities,
+  1,582 authority summary rows, 1,574 locality summary rows across 216
+  localities; published 17:47:09Z; the later run reported `already_current`),
+  RZLT generation `zoning-display-v1-rzlt-7217432630ffc79c4938` (295,841
+  features across all 31 authorities including 2,226 Donegal rows, 31 overview,
+  31 authority summary rows, 180 locality summary rows across 173 localities;
+  published 18:51:23Z, `removed_old_rows: 0`). Failures fixed forward along the
+  way: shell parameter expansion PR #144, authority-name resolution PR #146,
+  geometry validation/discard fix PR #147, zero-area snapped polygon fallback
+  PR #150, overview RPC batch budget PR #151 and precomputed overview
+  area/roundtrip repair PR #154.
+- Read-only post-publication baseline `51993237951` verified the two active
+  generations, 0 empty geometries, 0 invalid in a bounded 3,691-row validity
+  sample, all 31 RZLT authorities (Donegal 2,226), 30 GZT authorities, least
+  privilege grants (service-role only; no anon/authenticated sequence usage) and
+  `migrationCount=428` max version `20261226181000`.
 
 ## 7. Outstanding limitations
 
-- First publication is not yet run/applied; coverage and actual PostGIS
-  storage/runtime must be recorded in the release PR after an approved preview
-  and pilot publication.
+- First production publication is complete and verified; incremental refresh
+  uses the same manual protected workflow and skips unchanged generations.
 - GZT is a harmonised, non-statutory generalisation; statutory council
   development-plan maps remain authoritative and local zonal detail is a mapped
   summary, not a parcel determination.
 - RZLT mapped area does not determine tax liability; annual maps can change.
-- Donegal absent from both national layers; council statutory maps required.
+- GZT (Donegal absent) covers 30 of 31 authorities; RZLT 2026 covers all 31
+  authorities including Donegal. Council statutory maps remain authoritative.
 - Locality summaries use a bounded 2.5 km local area and only eligible
   localities with published summaries have indexable local pages; arbitrary
   coordinates/filter combinations are deliberately not indexable.
