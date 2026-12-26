@@ -1,11 +1,23 @@
 name: "[PUBLIC] National geo incremental refresh"
 
-# Reliable bounded refresh for newly added or amended planning applications
-# even when external geographic datasets are unchanged. Uses official-source
-# on-demand envelope queries and throwaway PostGIS; preview is default. Any
-# publication requires explicit bounded limit, main only, and the protected
-# production environment. No production geometry/Neon geometry is stored.
+# Reliable bounded refresh for newly added, late-arriving or amended planning
+# applications registered from 1 January 2024 onwards (including the 2026->2027
+# transition and later years), even when external geographic datasets are
+# unchanged. Uses official-source on-demand envelope queries and throwaway
+# PostGIS; preview is the manual default. The daily scheduled publication is
+# main-only, gated by repository variable NATIONAL_GEO_INCREMENTAL_PUBLISH_ENABLED
+# and uses the narrowly scoped unattended environment
+# planning-geo-incremental-production (branch policy main only). Manual
+# historical publication keeps the existing required-reviewer environment
+# planning-geo-enrichment-production. Any publication requires an explicit
+# bounded limit and the protected production environment. No production
+# geometry or Neon geometry is stored; planning_development_links is never
+# modified.
 on:
+  schedule:
+    # Daily low-traffic incremental enrichment after morning planning ingestion
+    # and before the daily health monitor. UTC.
+    - cron: "47 8 * * *"
   workflow_dispatch:
     inputs:
       publish:
@@ -13,7 +25,7 @@ on:
         type: boolean
         default: false
       limit:
-        description: "Maximum applications to process (REQUIRED positive integer for publish; max 500; preview defaults to 25)"
+        description: "Maximum applications to process (REQUIRED positive integer for manual publish; max 500; scheduled default 250; preview defaults to 25)"
         type: string
         default: ""
       since:
@@ -28,17 +40,22 @@ on:
         description: "Ignore incremental checkpoint and start from since/lookback (publish only)"
         type: boolean
         default: false
+      reconcile:
+        description: "Also reconcile point-only rows when boundaries become available and recent coverage gaps"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: national-geo-${{ inputs.publish && 'publish' || format('incremental-preview-{0}', github.run_id) }}
+  # Never run overlapping publications; preview runs remain isolated per run.
+  group: national-geo-${{ github.event_name == 'schedule' && 'incremental-publish' || (inputs.publish && 'publish' || format('incremental-preview-{0}', github.run_id)) }}
   cancel-in-progress: false
 
 jobs:
   preview:
-    if: ${{ !inputs.publish }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -72,18 +89,20 @@ jobs:
           LIMIT: ${{ inputs.limit }}
           SINCE: ${{ inputs.since }}
           BATCH_SIZE: ${{ inputs.batch_size }}
+          RECONCILE: ${{ inputs.reconcile }}
         run: |
           set -euo pipefail
           args=(--batch-size="${BATCH_SIZE:-10}")
           if [ -n "$LIMIT" ]; then args+=(--limit="$LIMIT"); fi
           if [ -n "$SINCE" ]; then args+=(--since="$SINCE"); fi
+          if [ "$RECONCILE" = "false" ]; then args+=(--reconcile=false); fi
           node src/geo/incremental.mjs "${args[@]}"
 
   publish:
-    if: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+    if: ${{ github.ref == 'refs/heads/main' && ((github.event_name == 'schedule' && vars.NATIONAL_GEO_INCREMENTAL_PUBLISH_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    environment: planning-geo-enrichment-production
+    environment: ${{ github.event_name == 'schedule' && 'planning-geo-incremental-production' || 'planning-geo-enrichment-production' }}
     env:
       TZ: UTC
       GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
@@ -117,14 +136,65 @@ jobs:
           SINCE: ${{ inputs.since }}
           BATCH_SIZE: ${{ inputs.batch_size }}
           RESTART: ${{ inputs.restart }}
+          RECONCILE: ${{ inputs.reconcile }}
+          INCREMENTAL_PUBLISH_ENABLED: ${{ vars.NATIONAL_GEO_INCREMENTAL_PUBLISH_ENABLED || '' }}
         run: |
           set -euo pipefail
           if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
             echo "Incremental geo publication is only allowed from main." >&2
             exit 1
           fi
-          args=(--publish --batch-size="${BATCH_SIZE:-10}")
-          if [ -n "$LIMIT" ]; then args+=(--limit="$LIMIT"); fi
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ] && [ "${INCREMENTAL_PUBLISH_ENABLED}" != "true" ]; then
+            echo "Scheduled incremental geo publication is disabled by NATIONAL_GEO_INCREMENTAL_PUBLISH_ENABLED." >&2
+            exit 1
+          fi
+          effective_limit="${LIMIT:-}"
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+            effective_limit="${effective_limit:-250}"
+          fi
+          if [ -z "$effective_limit" ]; then
+            echo "Incremental publication requires an explicit bounded limit (max 500)." >&2
+            exit 1
+          fi
+          args=(--publish --batch-size="${BATCH_SIZE:-10}" --limit="$effective_limit")
           if [ -n "$SINCE" ]; then args+=(--since="$SINCE"); fi
           if [ "$RESTART" = "true" ]; then args+=(--restart); fi
+          if [ "$RECONCILE" = "false" ]; then args+=(--reconcile=false); fi
           node src/geo/incremental.mjs "${args[@]}"
+
+  report-outcome:
+    needs: [publish]
+    if: ${{ always() && github.event_name != 'push' && github.ref == 'refs/heads/main' && needs.publish.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Create or close durable incremental enrichment alert
+        uses: actions/github-script@v7
+        env:
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+        with:
+          script: |
+            const owner = context.repo.owner
+            const repo = context.repo.repo
+            const title = '[Automated] National geo incremental enrichment failed'
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`
+            const { data: issues } = await github.rest.issues.listForRepo({ owner, repo, state: 'open', per_page: 100 })
+            const existing = issues.find(issue => !issue.pull_request && issue.title === title)
+            if (process.env.PUBLISH_RESULT !== 'success') {
+              const body = [
+                'The bounded incremental Site Intelligence enrichment run failed.',
+                '',
+                `Workflow run: ${runUrl}`,
+                `Publish job result: ${process.env.PUBLISH_RESULT || 'unknown'}`,
+                '',
+                'The durable checkpoint is preserved; the next scheduled run resumes automatically from the last successful batch. Inspect aggregate run logs for the failing dataset/source and no secrets. This issue closes automatically after a successful run.',
+              ].join('\n')
+              if (existing) await github.rest.issues.update({ owner, repo, issue_number: existing.number, body })
+              else await github.rest.issues.create({ owner, repo, title, body, assignees: [owner] })
+            } else if (existing) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body: `Incremental enrichment succeeded again in run ${context.runId}. Closing automatically.` })
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' })
+            }

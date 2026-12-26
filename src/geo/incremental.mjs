@@ -1,9 +1,12 @@
 // Reliable incremental refresh for newly added or amended planning
-// applications even when external geographic datasets are unchanged. Fetches
-// bounded official-source subsets on demand into throwaway PostGIS, computes
-// compact enrichment (with canonical boundaries/site history when available)
-// and optionally publishes bounded, protected results. No production geometry
-// or Neon geometry is stored; planning_development_links is never modified.
+// applications registered from 1 January 2024 onwards, even when external
+// geographic datasets are unchanged. Fetches bounded official-source subsets
+// on demand into throwaway PostGIS, computes compact enrichment (with canonical
+// boundaries/site history when available) and optionally publishes bounded,
+// protected results. Also performs bounded reconciliation of point-only rows
+// when canonical boundaries become available and recent coverage gaps.
+// No production geometry or Neon geometry is stored; planning_development_links
+// is never modified.
 import { createClient } from '@supabase/supabase-js';
 import { pathToFileURL } from 'node:url';
 import { DATASETS, ENABLED_DATASETS } from './config.mjs';
@@ -18,11 +21,20 @@ import {
 } from './precompute.mjs';
 import { siteHistoryResultForApplication } from './site-history.mjs';
 import {
+  INCREMENTAL_SCOPE,
+  MIN_INCREMENTAL_REGISTRATION_DATE,
+  RECONCILE_GAP_SWEEP_KEY,
+  RECONCILE_POINT_ROWS_KEY,
   advanceIncrementalCursor,
+  buildGapSweepCursor,
   buildIncrementalCursor,
+  buildPointRowReconcileCursor,
   combineIncrementalApplicationPages,
+  isEligibleIncrementalTarget,
   normalizeIncrementalPlan,
   resolveIncrementalCursor,
+  resolveReconcileCursor,
+  shouldRecomputeIncrementalTarget,
 } from './incremental-state.mjs';
 import {
   ensureOnDemandWorkspace,
@@ -40,6 +52,11 @@ const DISCLAIMER = 'Geographic screening only. Results show mapped dataset inter
 const POINT_ONLY_NOTE = 'Point-only screening from the recorded application coordinate; no canonical OpenList site boundary was available for this run. Overlap percentages and boundary intersections are not reported.';
 const INCREMENTAL_JOB_KEY = 'geo:precompute:incremental';
 const PUBLISH_CHUNK_SIZE = 100;
+const DEFAULT_MAX_SCAN_PAGES = 400;
+const DEFAULT_POINT_RECONCILE_PAGE = 50;
+const DEFAULT_GAP_SWEEP_PAGE = 100;
+const DEFAULT_MAX_GAP_SCAN_PAGES = 10;
+const POINT_RECONCILE_REPEAT_DAYS = 7;
 
 const DATASET_CAVEATS = {
   niah_buildings: ['NIAH inclusion is an inventory record and is not the statutory Record of Protected Structures.'],
@@ -133,8 +150,8 @@ function changedApplicationsQuery(supabase) {
   return supabase
     .from('planning_applications')
     .select('id,grid_easting,grid_northing,registration_date,updated_at,local_authority_code,reference')
-    .not('grid_easting', 'is', null)
-    .not('grid_northing', 'is', null)
+    .gte('registration_date', MIN_INCREMENTAL_REGISTRATION_DATE)
+    .not('registration_date', 'is', null)
     .not('updated_at', 'is', null);
 }
 
@@ -166,6 +183,89 @@ async function fetchChangedApplicationsPage(supabase, { cursor, fetchLimit }) {
     .limit(limit);
   if (first.error) throw new Error(`incremental_application_read_failed: ${String(first.error.message || first.error).slice(0, 200)}`);
   return first.data || [];
+}
+
+async function fetchPointRowsPage(supabase, { cursor, fetchLimit }) {
+  const limit = Math.max(1, Number(fetchLimit) || 50);
+  const base = () => supabase
+    .from('planning_application_geo_enrichment')
+    .select('planning_application_id,method,enrichment,computed_at,updated_at,dataset_versions')
+    .eq('method', 'point');
+  if (cursor.lastUpdatedAt && cursor.lastId) {
+    const same = await base()
+      .eq('updated_at', cursor.lastUpdatedAt)
+      .gt('planning_application_id', cursor.lastId)
+      .order('planning_application_id', { ascending: true })
+      .limit(limit);
+    if (same.error) throw new Error(`incremental_reconcile_read_failed: ${String(same.error.message || same.error).slice(0, 200)}`);
+    const sameRows = same.data || [];
+    if (sameRows.length >= limit) return sameRows;
+    const newer = await base()
+      .gt('updated_at', cursor.lastUpdatedAt)
+      .order('updated_at', { ascending: true })
+      .order('planning_application_id', { ascending: true })
+      .limit(limit - sameRows.length);
+    if (newer.error) throw new Error(`incremental_reconcile_read_failed: ${String(newer.error.message || newer.error).slice(0, 200)}`);
+    return combineIncrementalApplicationPages(sameRows, newer.data || [], limit);
+  }
+  const first = await base()
+    .order('updated_at', { ascending: true })
+    .order('planning_application_id', { ascending: true })
+    .limit(limit);
+  if (first.error) throw new Error(`incremental_reconcile_read_failed: ${String(first.error.message || first.error).slice(0, 200)}`);
+  return first.data || [];
+}
+
+const APP_FIELDS = 'id,grid_easting,grid_northing,registration_date,updated_at,local_authority_code,reference';
+
+async function loadApplicationsByIds(supabase, ids) {
+  const map = new Map();
+  for (let offset = 0; offset < ids.length; offset += 50) {
+    const chunk = ids.slice(offset, offset + 50);
+    const { data, error } = await supabase
+      .from('planning_applications')
+      .select(APP_FIELDS)
+      .in('id', chunk)
+      .gte('registration_date', MIN_INCREMENTAL_REGISTRATION_DATE)
+      .not('registration_date', 'is', null);
+    if (error) throw new Error(`incremental_reconcile_application_read_failed: ${String(error.message || error).slice(0, 200)}`);
+    for (const row of data || []) map.set(String(row.id), row);
+  }
+  return map;
+}
+
+async function fetchGapApplicationsPage(supabase, { cursor, fetchLimit }) {
+  const limit = Math.max(1, Number(fetchLimit) || 100);
+  const base = () => supabase
+    .from('planning_applications')
+    .select(APP_FIELDS)
+    .gte('registration_date', MIN_INCREMENTAL_REGISTRATION_DATE)
+    .not('registration_date', 'is', null);
+  const dateCursor = cursor.lastRegistrationDate ? String(cursor.lastRegistrationDate).slice(0, 10) : null;
+  if (dateCursor && cursor.lastId) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateCursor)) throw new Error('invalid_reconcile_checkpoint_registration_date');
+    const sameDate = await base()
+      .eq('registration_date', dateCursor)
+      .lt('id', cursor.lastId)
+      .order('id', { ascending: false })
+      .limit(limit);
+    if (sameDate.error) throw new Error(`incremental_gap_sweep_read_failed: ${String(sameDate.error.message || sameDate.error).slice(0, 200)}`);
+    const sameRows = sameDate.data || [];
+    if (sameRows.length >= limit) return sameRows;
+    const older = await base()
+      .lt('registration_date', dateCursor)
+      .order('registration_date', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(limit - sameRows.length);
+    if (older.error) throw new Error(`incremental_gap_sweep_read_failed: ${String(older.error.message || older.error).slice(0, 200)}`);
+    return combineIncrementalApplicationPages(sameRows, older.data || [], limit);
+  }
+  const fresh = await base()
+    .order('registration_date', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit);
+  if (fresh.error) throw new Error(`incremental_gap_sweep_read_failed: ${String(fresh.error.message || fresh.error).slice(0, 200)}`);
+  return fresh.data || [];
 }
 
 async function gridToLonLat(client, target) {
@@ -232,12 +332,314 @@ function unavailableDatasetResults() {
     }));
 }
 
+async function resolveTargetPage({ supabase, env, publish, targets, log }) {
+  const ids = targets.map((target) => String(target.id));
+  const canonical = await loadCanonicalBoundaries({ supabase, applicationIds: ids, env, log });
+  if (publish && !canonical.available) {
+    throw new Error(`incremental_canonical_boundary_path_unavailable:${canonical.reason || 'unavailable'}`);
+  }
+  const boundaryMap = new Map((canonical.boundaries || []).map((boundary) => [String(boundary.application_id), boundary]));
+  const eligible = [];
+  let skippedNoGeometry = 0;
+  for (const target of targets) {
+    const hasBoundary = boundaryMap.has(String(target.id));
+    if (!isEligibleIncrementalTarget(target, hasBoundary)) {
+      skippedNoGeometry += 1;
+      continue;
+    }
+    eligible.push({ target, boundary: boundaryMap.get(String(target.id)) || null, hasBoundary });
+  }
+  const existingRows = publish && eligible.length
+    ? await loadExistingPublishedRows(supabase, eligible.map((item) => String(item.target.id)))
+    : new Map();
+  return { canonical, boundaryMap, eligible, skippedNoGeometry, existingRows };
+}
+
+async function processResolvedTargets({
+  supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
+  canonical, eligible, existingRows, publish, datasetVersions, env, log, totals, evaluatedAt,
+  mode = 'incremental',
+}) {
+  if (!eligible.length) return { rows: [], processed: 0, skippedUnchanged: 0, skippedInvalid: 0, preserved: 0 };
+  const targetsForHistory = eligible.map((item) => item.target);
+  const siteHistory = await resolveSiteHistoryForChunk({
+    supabase, workerClient: geometryClient, canonical, targets: targetsForHistory,
+    siteHistoryProvider, fixtureBoundaries: null, env, log,
+  });
+  const rows = [];
+  let processed = 0;
+  let skippedUnchanged = 0;
+  let skippedInvalid = 0;
+  let preserved = 0;
+  for (const item of eligible) {
+    const { target, boundary, hasBoundary } = item;
+    const existing = existingRows.get(String(target.id));
+    const decision = shouldRecomputeIncrementalTarget({
+      existing,
+      targetUpdatedAt: target.updated_at,
+      manifestHash: metadata.manifestHash,
+      hasBoundary,
+    });
+    if (!decision.recompute) {
+      skippedUnchanged += 1;
+      continue;
+    }
+    const method = boundary ? 'boundary' : 'point';
+    let lonLat = null;
+    if (!boundary) {
+      lonLat = await gridToLonLat(geometryClient, target);
+      if (!lonLat) {
+        skippedInvalid += 1;
+        continue;
+      }
+    }
+    const targetArea = boundary
+      ? await setOnDemandTarget(geometryClient, { geometry: boundary.geometry })
+      : await setOnDemandTarget(geometryClient, { point: lonLat });
+    const bbox = boundary
+      ? geometryBBox(boundary.geometry)
+      : { west: lonLat.longitude, south: lonLat.latitude, east: lonLat.longitude, north: lonLat.latitude };
+    const results = [];
+    const queryResults = await mapWithConcurrency(ENABLED_DATASETS, 4, (dataset) => queryOfficialDataset(dataset, bbox, ON_DEMAND_RADIUS_M));
+    for (let datasetIndex = 0; datasetIndex < ENABLED_DATASETS.length; datasetIndex += 1) {
+      const dataset = ENABLED_DATASETS[datasetIndex];
+      const meta = metadata.info.get(dataset.id);
+      const query = queryResults[datasetIndex];
+      if (!query.ok) throw new Error(`incremental_source_query_failed:${dataset.id}:${query.error}`);
+      if (query.truncated) throw new Error(`incremental_source_query_truncated:${dataset.id}:possible_dense_area`);
+      await loadOnDemandFeatures(geometryClient, dataset, query.features);
+      const screen = await screenOnDemandDataset(geometryClient, {
+        dataset,
+        method,
+        targetAreaM2: targetArea.area_m2,
+        radiusM: ON_DEMAND_RADIUS_M,
+      });
+      results.push(buildDatasetResult(dataset, meta, method, screen, evaluatedAt));
+    }
+    for (const itemResult of staticUnavailable) results.push({ ...itemResult });
+    if (siteHistory) {
+      results.push(siteHistoryResultForApplication({
+        applicationId: String(target.id),
+        available: siteHistory.available,
+        boundaryIds: siteHistory.boundaryIds,
+        incompleteApplicationIds: siteHistory.incompleteApplicationIds,
+        historyMap: siteHistory.historyMap,
+        unavailableReason: siteHistory.unavailableReason,
+      }));
+    }
+    const computed = {
+      version: 2,
+      method,
+      evaluated_at: evaluatedAt,
+      disclaimer: DISCLAIMER,
+      nearby_radius_m: ON_DEMAND_RADIUS_M,
+      ...(method === 'point' ? { screening_note: POINT_ONLY_NOTE } : {}),
+      results,
+    };
+    const mergedCandidate = existing ? mergeEnrichmentPreservingRicher(existing.enrichment, computed) : null;
+    if (mergedCandidate?._merge?.preserved_existing_results > 0) preserved += 1;
+    const merged = mergedCandidate ? stripInternalMergeMeta(mergedCandidate) : computed;
+    const bytes = Buffer.byteLength(JSON.stringify(merged));
+    totals.payload_bytes += bytes;
+    if (bytes > totals.max_payload_bytes) totals.max_payload_bytes = bytes;
+    rows.push({
+      planning_application_id: target.id,
+      enrichment: merged,
+      method: merged.method === 'boundary' ? 'boundary' : 'point',
+      computed_at: evaluatedAt,
+      updated_at: evaluatedAt,
+      source_worker_run: process.env.GITHUB_RUN_ID ? `github-actions:${process.env.GITHUB_RUN_ID}` : null,
+      ...(publish ? { dataset_versions: datasetVersions } : {}),
+    });
+    processed += 1;
+    if (mode === 'reconcile-gap') totals.reconciled_gap_rows += 1;
+    if (mode === 'reconcile-point') totals.reconciled_point_rows += 1;
+    if (method === 'boundary') totals.boundary_method_rows += 1;
+    log(`incremental ${mode} target ${target.id}: method=${method} results=${results.length} bytes=${bytes} reason=${decision.reason}`);
+  }
+  if (publish && rows.length) await upsertRows(supabase, rows, log);
+  return { rows, processed, skippedUnchanged, skippedInvalid, preserved };
+}
+
+async function runPointRowReconciliation({
+  supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
+  checkpointClient, publish, datasetVersions, env, log, totals, evaluatedAt, plan, restart,
+}) {
+  if (totals.processed >= plan.limit) return;
+  const existingState = publish && !restart ? await readJobCursor(checkpointClient, RECONCILE_POINT_ROWS_KEY) : null;
+  const resolved = resolveReconcileCursor(existingState, { restart, key: RECONCILE_POINT_ROWS_KEY });
+  let cursor = { ...(resolved.cursor || {}) };
+  let completedAt = cursor.completed_at ? Date.parse(cursor.completed_at) : null;
+  if (Number.isFinite(completedAt) && Date.now() - completedAt < POINT_RECONCILE_REPEAT_DAYS * 86_400_000) {
+    totals.reconcile_point_skipped_recent = 1;
+    return;
+  }
+  if (Number.isFinite(completedAt)) cursor = { lastUpdatedAt: null, lastId: null, scanned: Number(cursor.scanned_total || 0), processed: Number(cursor.processed_total || 0), sweepsCompleted: 0 };
+  const pageSize = Math.max(1, Math.min(100, Number(env.INCREMENTAL_POINT_RECONCILE_PAGE || DEFAULT_POINT_RECONCILE_PAGE) || DEFAULT_POINT_RECONCILE_PAGE));
+  const maxPages = Math.max(1, Math.min(100, Number(env.INCREMENTAL_POINT_RECONCILE_MAX_PAGES || 20) || 20));
+  for (let pageIndex = 0; pageIndex < maxPages && totals.processed < plan.limit; pageIndex += 1) {
+    const remaining = plan.limit - totals.processed;
+    const fetchLimit = Math.max(1, Math.min(pageSize, remaining));
+    const rows = await fetchPointRowsPage(supabase, {
+      cursor: { lastUpdatedAt: cursor.lastUpdatedAt || cursor.last_updated_at || null, lastId: cursor.lastId || cursor.last_application_id || null },
+      fetchLimit,
+    });
+    if (!rows.length) {
+      if (publish) {
+        await writeJobCursor(checkpointClient, RECONCILE_POINT_ROWS_KEY, buildPointRowReconcileCursor({
+          lastUpdatedAt: null,
+          lastApplicationId: null,
+          scanned: Number(cursor.scanned || 0),
+          processed: Number(cursor.processed || 0),
+          completed: true,
+        }), 'completed', null, true);
+      }
+      totals.reconcile_point_completed = 1;
+      return;
+    }
+    const ids = rows.map((row) => String(row.planning_application_id));
+    const applications = await loadApplicationsByIds(supabase, ids);
+    const targets = rows
+      .map((row) => applications.get(String(row.planning_application_id)))
+      .filter(Boolean);
+    const existingMap = new Map(rows.map((row) => [String(row.planning_application_id), row]));
+    if (targets.length) {
+      const page = await resolveTargetPage({ supabase, env, publish, targets, log });
+      // Only boundary-aware re-screening is useful for point rows; without a
+      // newly available boundary the existing point row is kept unchanged.
+      const boundaryEligible = page.eligible.filter((item) => item.hasBoundary);
+      await processResolvedTargets({
+        supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
+        canonical: page.canonical, eligible: boundaryEligible, existingRows: existingMap,
+        publish, datasetVersions, env, log, totals, evaluatedAt, mode: 'reconcile-point',
+      });
+    }
+    const last = rows[rows.length - 1];
+    const lastUpdatedAt = last.updated_at;
+    const lastId = String(last.planning_application_id);
+    cursor = {
+      lastUpdatedAt,
+      lastId,
+      scanned: Number(cursor.scanned || 0) + rows.length,
+      processed: Number(cursor.processed || 0),
+    };
+    if (publish) {
+      await writeJobCursor(checkpointClient, RECONCILE_POINT_ROWS_KEY, buildPointRowReconcileCursor({
+        lastUpdatedAt,
+        lastApplicationId: lastId,
+        scanned: cursor.scanned,
+        processed: cursor.processed,
+      }), 'in_progress');
+    }
+    if (rows.length < fetchLimit) {
+      if (publish) {
+        await writeJobCursor(checkpointClient, RECONCILE_POINT_ROWS_KEY, buildPointRowReconcileCursor({
+          lastUpdatedAt: null,
+          lastApplicationId: null,
+          scanned: cursor.scanned,
+          processed: cursor.processed,
+          completed: true,
+        }), 'completed', null, true);
+      }
+      totals.reconcile_point_completed = 1;
+      return;
+    }
+  }
+}
+
+async function runCoverageGapReconciliation({
+  supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
+  checkpointClient, publish, datasetVersions, env, log, totals, evaluatedAt, plan, restart,
+}) {
+  if (totals.processed >= plan.limit) return;
+  const existingState = publish && !restart ? await readJobCursor(checkpointClient, RECONCILE_GAP_SWEEP_KEY) : null;
+  const resolved = resolveReconcileCursor(existingState, { restart, key: RECONCILE_GAP_SWEEP_KEY });
+  let cursor = { ...(resolved.cursor || {}) };
+  if (Number.isFinite(Date.parse(cursor.completed_at || ''))) {
+    cursor = { sweepsCompleted: Number(cursor.sweeps_completed || 0), scanned: Number(cursor.scanned_total || 0), processed: Number(cursor.processed_total || 0) };
+  }
+  const pageSize = Math.max(1, Math.min(250, Number(env.INCREMENTAL_GAP_SWEEP_PAGE || DEFAULT_GAP_SWEEP_PAGE) || DEFAULT_GAP_SWEEP_PAGE));
+  const maxPages = Math.max(1, Math.min(100, Number(env.INCREMENTAL_GAP_SWEEP_MAX_PAGES || DEFAULT_MAX_GAP_SCAN_PAGES) || DEFAULT_MAX_GAP_SCAN_PAGES));
+  for (let pageIndex = 0; pageIndex < maxPages && totals.processed < plan.limit; pageIndex += 1) {
+    const remaining = plan.limit - totals.processed;
+    const fetchLimit = Math.max(1, Math.min(pageSize, remaining));
+    const targets = await fetchGapApplicationsPage(supabase, {
+      cursor: {
+        lastRegistrationDate: cursor.lastRegistrationDate || cursor.last_registration_date || null,
+        lastId: cursor.lastId || cursor.last_id || null,
+      },
+      fetchLimit,
+    });
+    if (!targets.length) {
+      const sweeps = Number(cursor.sweepsCompleted || cursor.sweeps_completed || 0) + 1;
+      if (publish) {
+        await writeJobCursor(checkpointClient, RECONCILE_GAP_SWEEP_KEY, buildGapSweepCursor({
+          lastRegistrationDate: null,
+          lastId: null,
+          scanned: Number(cursor.scanned || 0),
+          processed: Number(cursor.processed || 0),
+          sweepsCompleted: sweeps,
+          completed: false,
+        }), 'completed', null, true);
+      }
+      totals.reconcile_gap_sweeps = sweeps;
+      totals.reconcile_gap_completed = 1;
+      return;
+    }
+    const page = await resolveTargetPage({ supabase, env, publish, targets, log });
+    const existingRows = publish && page.eligible.length
+      ? await loadExistingPublishedRows(supabase, page.eligible.map((item) => String(item.target.id)))
+      : new Map();
+    // In the gap sweep only fill missing rows and re-screen point-only rows
+    // that now have a canonical boundary. Fresh unchanged boundary rows are
+    // skipped by shouldRecomputeIncrementalTarget.
+    await processResolvedTargets({
+      supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
+      canonical: page.canonical, eligible: page.eligible, existingRows,
+      publish, datasetVersions, env, log, totals, evaluatedAt, mode: 'reconcile-gap',
+    });
+    const last = targets[targets.length - 1];
+    cursor = {
+      lastRegistrationDate: String(last.registration_date).slice(0, 10),
+      lastId: last.id,
+      scanned: Number(cursor.scanned || 0) + targets.length,
+      processed: Number(cursor.processed || 0),
+      sweepsCompleted: Number(cursor.sweepsCompleted || 0),
+    };
+    if (publish) {
+      await writeJobCursor(checkpointClient, RECONCILE_GAP_SWEEP_KEY, buildGapSweepCursor({
+        lastRegistrationDate: cursor.lastRegistrationDate,
+        lastId: cursor.lastId,
+        scanned: cursor.scanned,
+        processed: cursor.processed,
+        sweepsCompleted: cursor.sweepsCompleted,
+      }), 'in_progress');
+    }
+    if (targets.length < fetchLimit) {
+      if (publish) {
+        await writeJobCursor(checkpointClient, RECONCILE_GAP_SWEEP_KEY, buildGapSweepCursor({
+          lastRegistrationDate: null,
+          lastId: null,
+          scanned: cursor.scanned,
+          processed: cursor.processed,
+          sweepsCompleted: cursor.sweepsCompleted + 1,
+          completed: false,
+        }), 'completed', null, true);
+      }
+      totals.reconcile_gap_sweeps = cursor.sweepsCompleted + 1;
+      totals.reconcile_gap_completed = 1;
+      return;
+    }
+  }
+}
+
 export async function runIncremental({
   publish = false,
   limit = 0,
   since = '',
   restart = false,
   batchSize = 10,
+  reconcile = true,
   log = console.log,
   env = process.env,
 } = {}) {
@@ -249,15 +651,21 @@ export async function runIncremental({
   if (!geometryUrl) throw new Error('GEO_GEOMETRY_DATABASE_URL is required');
   const geometryClient = createWorkerClient(geometryUrl);
   await geometryClient.connect();
-  const checkpointClient = publish
-    ? (geometryUrl === env.WORKER_DATABASE_URL ? geometryClient : createWorkerClient(env.WORKER_DATABASE_URL))
+  const checkpointClient = publish && env.WORKER_DATABASE_URL
+    ? createWorkerClient(env.WORKER_DATABASE_URL)
     : null;
-  if (checkpointClient && checkpointClient !== geometryClient) await checkpointClient.connect();
+  // Publication checkpoints are short-lived connections so an idle pooler
+  // connection during long compute batches cannot break the next checkpoint.
+  const checkpointOp = async (operation) => {
+    if (!checkpointClient) throw new Error('incremental_publication_requires_worker_checkpoint');
+    await checkpointClient.connect();
+    try { return await operation(checkpointClient); } finally { await checkpointClient.end().catch(() => {}); }
+  };
   try {
     await ensureOnDemandWorkspace(geometryClient);
     const metadata = await loadDatasetMetadata(ENABLED_DATASETS);
     let existingCheckpoint = null;
-    if (publish && !restart) existingCheckpoint = await readJobCursor(checkpointClient, INCREMENTAL_JOB_KEY);
+    if (publish && !restart) existingCheckpoint = await checkpointOp((client) => readJobCursor(client, INCREMENTAL_JOB_KEY));
     const cursorState = resolveIncrementalCursor(existingCheckpoint, {
       manifestHash: metadata.manifestHash,
       since: plan.since,
@@ -268,15 +676,24 @@ export async function runIncremental({
     const staticUnavailable = unavailableDatasetResults();
     const totals = {
       mode: 'incremental',
+      scope: INCREMENTAL_SCOPE,
+      min_registration_date: MIN_INCREMENTAL_REGISTRATION_DATE,
       publish: plan.publish,
       limit: plan.limit,
       processed: 0,
+      scanned: 0,
+      eligible_targets: 0,
+      skipped_unchanged: 0,
+      skipped_no_geometry: 0,
+      skipped_invalid_coords: 0,
       preserved_richer_rows: 0,
       batches: 0,
       payload_bytes: 0,
       average_payload_bytes: 0,
       max_payload_bytes: 0,
       boundary_method_rows: 0,
+      reconciled_point_rows: 0,
+      reconciled_gap_rows: 0,
       source_manifest_hash: metadata.manifestHash,
       source_count: metadata.manifest.length,
     };
@@ -284,7 +701,8 @@ export async function runIncremental({
     let lastId = cursorState.lastId;
     let processedTotal = cursorState.processedTotal;
     const evalStarted = Date.now();
-    while (totals.processed < plan.limit) {
+    const maxScanPages = Math.max(1, Number(env.INCREMENTAL_MAX_SCAN_PAGES || DEFAULT_MAX_SCAN_PAGES) || DEFAULT_MAX_SCAN_PAGES);
+    for (let scanPage = 0; scanPage < maxScanPages && totals.processed < plan.limit; scanPage += 1) {
       const remaining = plan.limit - totals.processed;
       const fetchLimit = Math.min(Math.max(1, Math.min(25, Number(batchSize) || 10)), remaining);
       const targets = await fetchChangedApplicationsPage(supabase, {
@@ -293,110 +711,38 @@ export async function runIncremental({
       });
       if (!targets.length) break;
       totals.batches += 1;
-      const canonical = await loadCanonicalBoundaries({
-        supabase,
-        applicationIds: targets.map((target) => String(target.id)),
-        env,
-        log,
+      totals.scanned += targets.length;
+      const page = await resolveTargetPage({ supabase, env, publish, targets, log });
+      totals.skipped_no_geometry += page.skippedNoGeometry;
+      totals.eligible_targets += page.eligible.length;
+      const result = await processResolvedTargets({
+        supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
+        canonical: page.canonical, eligible: page.eligible, existingRows: page.existingRows,
+        publish, datasetVersions: metadata.datasetVersions, env, log, totals, evaluatedAt: new Date().toISOString(),
+        mode: 'incremental',
       });
-      if (publish && !canonical.available) {
-        throw new Error(`incremental_canonical_boundary_path_unavailable:${canonical.reason || 'unavailable'}`);
-      }
-      const boundaryMap = new Map((canonical.boundaries || []).map((boundary) => [String(boundary.application_id), boundary]));
-      const siteHistory = await resolveSiteHistoryForChunk({
-        supabase, workerClient: geometryClient, canonical, targets,
-        siteHistoryProvider, fixtureBoundaries: null, env, log,
-      });
-      const existingRows = publish ? await loadExistingPublishedRows(supabase, targets.map((target) => target.id)) : new Map();
-      const rows = [];
-      const now = new Date().toISOString();
-      for (const target of targets) {
-        const boundary = boundaryMap.get(String(target.id)) || null;
-        const lonLat = await gridToLonLat(geometryClient, target);
-        if (!boundary && !lonLat) throw new Error(`incremental_target_coordinates_invalid:${target.id}`);
-        const method = boundary ? 'boundary' : 'point';
-        const targetArea = boundary
-          ? await setOnDemandTarget(geometryClient, { geometry: boundary.geometry })
-          : await setOnDemandTarget(geometryClient, { point: lonLat });
-        const bbox = boundary
-          ? geometryBBox(boundary.geometry)
-          : { west: lonLat.longitude, south: lonLat.latitude, east: lonLat.longitude, north: lonLat.latitude };
-        const results = [];
-        const queryResults = await mapWithConcurrency(ENABLED_DATASETS, 4, (dataset) => queryOfficialDataset(dataset, bbox, ON_DEMAND_RADIUS_M));
-        for (let datasetIndex = 0; datasetIndex < ENABLED_DATASETS.length; datasetIndex += 1) {
-          const dataset = ENABLED_DATASETS[datasetIndex];
-          const meta = metadata.info.get(dataset.id);
-          const query = queryResults[datasetIndex];
-          if (!query.ok) throw new Error(`incremental_source_query_failed:${dataset.id}:${query.error}`);
-          if (query.truncated) throw new Error(`incremental_source_query_truncated:${dataset.id}:possible_dense_area`);
-          await loadOnDemandFeatures(geometryClient, dataset, query.features);
-          const screen = await screenOnDemandDataset(geometryClient, {
-            dataset,
-            method,
-            targetAreaM2: targetArea.area_m2,
-            radiusM: ON_DEMAND_RADIUS_M,
-          });
-          results.push(buildDatasetResult(dataset, meta, method, screen, now));
-        }
-        for (const item of staticUnavailable) results.push({ ...item });
-        if (siteHistory) {
-          results.push(siteHistoryResultForApplication({
-            applicationId: String(target.id),
-            available: siteHistory.available,
-            boundaryIds: siteHistory.boundaryIds,
-            incompleteApplicationIds: siteHistory.incompleteApplicationIds,
-            historyMap: siteHistory.historyMap,
-            unavailableReason: siteHistory.unavailableReason,
-          }));
-        }
-        const computed = {
-          version: 2,
-          method,
-          evaluated_at: now,
-          disclaimer: DISCLAIMER,
-          nearby_radius_m: ON_DEMAND_RADIUS_M,
-          ...(method === 'point' ? { screening_note: POINT_ONLY_NOTE } : {}),
-          results,
-        };
-        const existing = existingRows.get(String(target.id));
-        const mergedCandidate = existing ? mergeEnrichmentPreservingRicher(existing.enrichment, computed) : null;
-        if (mergedCandidate?._merge?.preserved_existing_results > 0) totals.preserved_richer_rows += 1;
-        const merged = mergedCandidate ? stripInternalMergeMeta(mergedCandidate) : computed;
-        const bytes = Buffer.byteLength(JSON.stringify(merged));
-        totals.payload_bytes += bytes;
-        if (bytes > totals.max_payload_bytes) totals.max_payload_bytes = bytes;
-        rows.push({
-          planning_application_id: target.id,
-          enrichment: merged,
-          method: merged.method === 'boundary' ? 'boundary' : 'point',
-          computed_at: now,
-          updated_at: now,
-          source_worker_run: process.env.GITHUB_RUN_ID ? `github-actions:${process.env.GITHUB_RUN_ID}` : null,
-          ...(publish ? { dataset_versions: metadata.datasetVersions } : {}),
-        });
-        totals.processed += 1;
-        if (method === 'boundary') totals.boundary_method_rows += 1;
-        log(`incremental target ${target.id}: method=${method} results=${results.length} bytes=${bytes}`);
-      }
-      if (publish) await upsertRows(supabase, rows, log);
+      totals.processed += result.processed;
+      totals.skipped_unchanged += result.skippedUnchanged;
+      totals.skipped_invalid_coords += result.skippedInvalid;
+      totals.preserved_richer_rows += result.preserved;
       const nextCursor = advanceIncrementalCursor({ lastUpdatedAt, lastId, processedTotal }, targets);
       lastUpdatedAt = nextCursor.lastUpdatedAt;
       lastId = nextCursor.lastId;
       processedTotal = nextCursor.processedTotal;
       if (publish) {
-        await writeJobCursor(checkpointClient, INCREMENTAL_JOB_KEY, buildIncrementalCursor({
+        await checkpointOp((client) => writeJobCursor(client, INCREMENTAL_JOB_KEY, buildIncrementalCursor({
           manifestHash: metadata.manifestHash,
           manifest: metadata.manifest,
           lastUpdatedAt,
           lastId,
           initialSince: cursorState.initialSince,
           processedTotal,
-        }), 'in_progress');
+        }), 'in_progress'));
       }
       if (targets.length < fetchLimit) break;
     }
     if (publish) {
-      await writeJobCursor(checkpointClient, INCREMENTAL_JOB_KEY, buildIncrementalCursor({
+      await checkpointOp((client) => writeJobCursor(client, INCREMENTAL_JOB_KEY, buildIncrementalCursor({
         manifestHash: metadata.manifestHash,
         manifest: metadata.manifest,
         lastUpdatedAt,
@@ -404,7 +750,21 @@ export async function runIncremental({
         initialSince: cursorState.initialSince,
         processedTotal,
         completed: true,
-      }), 'completed', null, true);
+      }), 'completed', null, true));
+    }
+    if (reconcile && totals.processed < plan.limit) {
+      await runPointRowReconciliation({
+        supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
+        checkpointClient, publish, datasetVersions: metadata.datasetVersions, env, log, totals,
+        evaluatedAt: new Date().toISOString(), plan, restart,
+      });
+    }
+    if (reconcile && totals.processed < plan.limit) {
+      await runCoverageGapReconciliation({
+        supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
+        checkpointClient, publish, datasetVersions: metadata.datasetVersions, env, log, totals,
+        evaluatedAt: new Date().toISOString(), plan, restart,
+      });
     }
     if (totals.processed) totals.average_payload_bytes = Math.round(totals.payload_bytes / totals.processed);
     const summary = {
@@ -417,7 +777,6 @@ export async function runIncremental({
     return summary;
   } finally {
     await geometryClient.end().catch(() => {});
-    if (checkpointClient && checkpointClient !== geometryClient) await checkpointClient.end().catch(() => {});
   }
 }
 
@@ -434,6 +793,7 @@ export function parseIncrementalArgs(argv = process.argv.slice(2)) {
     limit: args.limit === undefined ? 0 : Number(args.limit),
     since: args.since !== undefined ? String(args.since) : '',
     restart: args.restart === true || args.restart === 'true',
+    reconcile: args.reconcile === undefined ? true : !(args.reconcile === false || args.reconcile === 'false'),
     batchSize: Math.max(1, Math.min(25, Number(args['batch-size'] || 10) || 10)),
   };
 }
@@ -444,6 +804,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (process.env.GITHUB_STEP_SUMMARY) {
       const lines = ['### National geo incremental refresh', '', `Publish: **${summary.publish}** | Limit: **${summary.limit}** | Processed: **${summary.processed}** | Runtime: ${Math.round((summary.runtime_ms || 0) / 1000)}s`, ''];
       if (summary.average_payload_bytes) lines.push(`Average payload: ${summary.average_payload_bytes} bytes; max: ${summary.max_payload_bytes} bytes; preserved richer rows: ${summary.preserved_richer_rows}.`);
+      lines.push(`Scope: ${summary.scope}; scanned: ${summary.scanned}; skipped unchanged: ${summary.skipped_unchanged}; skipped no geometry: ${summary.skipped_no_geometry}; reconciled point rows: ${summary.reconciled_point_rows}; reconciled gaps: ${summary.reconciled_gap_rows}.`);
       lines.push(`Source manifest: ${summary.source_manifest_hash} (${summary.source_count} sources).`);
       import('node:fs').then(({ appendFileSync }) => { try { appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`); } catch { /* non-fatal */ } });
     }

@@ -32,11 +32,18 @@ import {
 } from '../src/geo/publication-checkpoint.mjs';
 import {
   INCREMENTAL_MAX_LIMIT,
+  MIN_INCREMENTAL_REGISTRATION_DATE,
   advanceIncrementalCursor,
   buildIncrementalCursor,
+  buildPointRowReconcileCursor,
+  buildGapSweepCursor,
   combineIncrementalApplicationPages,
+  existingEnrichmentMethod,
+  isEligibleIncrementalTarget,
   normalizeIncrementalPlan,
   resolveIncrementalCursor,
+  resolveReconcileCursor,
+  shouldRecomputeIncrementalTarget,
 } from '../src/geo/incremental-state.mjs';
 import {
   buildDatasetQueryUrl,
@@ -81,7 +88,10 @@ test('bounded publication guard requires explicit pilot or year scope and enforc
   assert.equal(national.shardIndex, 0);
   assert.equal(national.shardCount, 1);
   assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', env: serviceEnv }), /publication_year_required/);
-  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', publicationYear: 1999, env: serviceEnv }), /invalid_publication_year/);
+  assert.throws(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', publicationYear: 2023, env: serviceEnv }), /invalid_publication_year/);
+  assert.doesNotThrow(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', publicationYear: 2024, env: serviceEnv }));
+  assert.doesNotThrow(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', publicationYear: 2025, env: serviceEnv }));
+  assert.doesNotThrow(() => normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', publicationYear: 2027, env: serviceEnv }));
   const yearPlan = normalizePublicationPlan({ publish: true, mode: 'backfill', publicationMode: 'year', publicationYear: 2026, shardIndex: 2, shardCount: 8, env: serviceEnv });
   assert.equal(yearPlan.publicationMode, 'year');
   assert.equal(yearPlan.publicationYear, 2026);
@@ -145,6 +155,31 @@ test('publication completeness rejects missing or incomplete dataset snapshots',
   assert.throws(() => assertPublicationDatasetCompleteness(active, ['a', 'b', 'c']), /missing=c/);
 });
 
+test('incremental scope excludes pre-2024 and skip logic avoids unchanged work while re-enriching boundaries', () => {
+  assert.equal(MIN_INCREMENTAL_REGISTRATION_DATE, '2024-01-01');
+  const plan = normalizeIncrementalPlan({ publish: true, limit: 25, env: { SUPABASE_SERVICE_ROLE_KEY: 's', WORKER_DATABASE_URL: 'postgres://x' } });
+  assert.equal(plan.minRegistrationDate, '2024-01-01');
+  assert.equal(isEligibleIncrementalTarget({ grid_easting: null, grid_northing: null }, false), false);
+  assert.equal(isEligibleIncrementalTarget({ grid_easting: null, grid_northing: null }, true), true);
+  assert.equal(isEligibleIncrementalTarget({ grid_easting: 579652, grid_northing: 578000 }, false), true);
+  const freshBoundary = {
+    method: 'boundary',
+    updated_at: '2026-12-26T00:00:00Z',
+    dataset_versions: { manifest_hash: 'm1', datasets: [] },
+  };
+  assert.equal(shouldRecomputeIncrementalTarget({ existing: freshBoundary, targetUpdatedAt: '2026-12-25T00:00:00Z', manifestHash: 'm1', hasBoundary: true }).recompute, false);
+  assert.equal(shouldRecomputeIncrementalTarget({ existing: freshBoundary, targetUpdatedAt: '2026-12-27T00:00:00Z', manifestHash: 'm1', hasBoundary: true }).reason, 'application_updated');
+  const point = { method: 'point', updated_at: '2026-12-26T00:00:00Z', dataset_versions: { manifest_hash: 'm1', datasets: [] } };
+  assert.equal(shouldRecomputeIncrementalTarget({ existing: point, targetUpdatedAt: '2026-12-25T00:00:00Z', manifestHash: 'm1', hasBoundary: false }).recompute, false);
+  assert.equal(shouldRecomputeIncrementalTarget({ existing: point, targetUpdatedAt: '2026-12-25T00:00:00Z', manifestHash: 'm1', hasBoundary: true }).reason, 'canonical_boundary_available');
+  assert.equal(existingEnrichmentMethod(point), 'point');
+  const reconcile = resolveReconcileCursor({ cursor: buildPointRowReconcileCursor({ lastUpdatedAt: '2026-12-26T00:00:00Z', lastApplicationId: 'a', scanned: 4, processed: 1 }) }, {});
+  assert.equal(reconcile.resume, true);
+  assert.equal(reconcile.cursor.last_application_id, 'a');
+  const gap = buildGapSweepCursor({ lastRegistrationDate: '2026-12-25', lastId: 'b', scanned: 10 });
+  assert.equal(gap.last_registration_date, '2026-12-25');
+});
+
 test('merge preserves richer existing enrichment instead of unavailable or missing results', () => {
   const existing = {
     version: 2,
@@ -171,6 +206,27 @@ test('merge preserves richer existing enrichment instead of unavailable or missi
   assert.equal(merged.method, 'boundary');
   const stripped = stripInternalMergeMeta(merged);
   assert.equal('_merge' in stripped, false);
+  // A point-only run must never downgrade an existing boundary-based result.
+  const boundaryExisting = {
+    version: 2,
+    method: 'boundary',
+    results: [
+      { dataset_id: 'rzlt_final_map', relation: 'intersects', match_count: 1, matches: [{ key: 'p' }], method: 'boundary' },
+    ],
+  };
+  const pointComputed = {
+    version: 2,
+    method: 'point',
+    screening_note: 'point only',
+    results: [
+      { dataset_id: 'rzlt_final_map', relation: 'no_match', match_count: 0, matches: [], method: 'point' },
+      { dataset_id: 'gzt_current_zoning', relation: 'no_match', match_count: 0, matches: [], method: 'point' },
+    ],
+  };
+  const preservedMethod = mergeEnrichmentPreservingRicher(boundaryExisting, pointComputed);
+  assert.equal(preservedMethod.method, 'boundary');
+  assert.equal(preservedMethod.results.find((item) => item.dataset_id === 'rzlt_final_map').relation, 'intersects');
+  assert.equal(preservedMethod._merge.preserved_existing_results, 1);
 });
 
 test('dataset coverage normalisation exposes enabled datasets without active snapshots and quarantine counts', () => {
@@ -283,12 +339,14 @@ test('incremental guard and cursor enforce bounded publication and outstanding f
   assert.deepEqual(combined.map((row) => row.id), ['s1', 's2', 'n1']);
 });
 
-test('incremental refresh crosses the 2026 to 2027 boundary and stays unscheduled', async () => {
+test('incremental refresh crosses the 2026 to 2027 boundary with daily bounded scheduled publication controls', async () => {
   const cursor = buildIncrementalCursor({
     manifestHash: 'm1', manifest: [],
     lastUpdatedAt: '2026-12-31T23:59:59Z', lastId: '2026-last',
     initialSince: '2026-12-30T00:00:00.000Z', processedTotal: 10,
   });
+  assert.equal(cursor.scope, 'registration_date>=2024-01-01');
+  assert.equal(cursor.min_registration_date, '2024-01-01');
   const resumed = resolveIncrementalCursor({ last_status: 'in_progress', cursor }, { manifestHash: 'm1' });
   assert.equal(resumed.resume, true);
   assert.equal(resumed.lastUpdatedAt, '2026-12-31T23:59:59Z');
@@ -310,8 +368,12 @@ test('incremental refresh crosses the 2026 to 2027 boundary and stays unschedule
   assert.deepEqual(combined.map((row) => row.id), ['2026-12-31', '2027-01-01']);
   const workflow = await readFile(new URL('../.github/workflows/national-geo-incremental.yml', import.meta.url), 'utf8');
   assert.match(workflow, /workflow_dispatch:/);
-  assert.doesNotMatch(workflow, /\n\s*schedule:/);
-  assert.match(workflow, /environment: planning-geo-enrichment-production/);
+  assert.match(workflow, /\n\s*schedule:/);
+  assert.match(workflow, /cron: "47 8 \* \* \*"/);
+  assert.match(workflow, /NATIONAL_GEO_INCREMENTAL_PUBLISH_ENABLED/);
+  assert.match(workflow, /planning-geo-incremental-production/);
+  assert.match(workflow, /issues: write/);
+  assert.match(workflow, /report-outcome:/);
 });
 
 test('encyclopedia neighbourhood RPC helper paginates, dedupes and marks incomplete chunks', async () => {
@@ -409,8 +471,10 @@ test('workflows enforce protected read-only canonical validation, preview defaul
   assert.match(incrementalWorkflow, /publish:\s*\n\s*description:[^\n]*\n\s*type: boolean\s*\n\s*default: false/);
   const previewJob = incrementalWorkflow.slice(incrementalWorkflow.indexOf('\n  preview:\n'), incrementalWorkflow.indexOf('\n  publish:\n'));
   assert.doesNotMatch(previewJob, /SUPABASE_SERVICE_ROLE_KEY|WORKER_DATABASE_URL|--publish/);
-  assert.match(incrementalWorkflow, /environment: planning-geo-enrichment-production/);
-  assert.match(incrementalWorkflow, /if: \$\{\{ inputs\.publish && github\.ref == 'refs\/heads\/main' \}\}/);
+  assert.match(incrementalWorkflow, /environment: \$\{\{ github\.event_name == 'schedule' && 'planning-geo-incremental-production' \|\| 'planning-geo-enrichment-production' \}\}/);
+  assert.match(incrementalWorkflow, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(incrementalWorkflow, /github\.event_name == 'schedule' && vars\.NATIONAL_GEO_INCREMENTAL_PUBLISH_ENABLED == 'true'/);
+  assert.match(incrementalWorkflow, /needs\.publish\.result != 'skipped'/);
   const benchmarkWorkflow = await readFile(new URL('../.github/workflows/national-geo-precompute-benchmark.yml', import.meta.url), 'utf8');
   assert.doesNotMatch(benchmarkWorkflow, /SUPABASE_SERVICE_ROLE_KEY|secrets\.WORKER_DATABASE_URL|--publish/);
   assert.match(benchmarkWorkflow, /SUPABASE_PREVIEW_READ_KEY/);

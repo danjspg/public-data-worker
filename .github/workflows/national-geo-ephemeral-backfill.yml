@@ -27,7 +27,7 @@ on:
         options: [pilot, year]
         default: pilot
       publication_year:
-        description: "Registration year for pilot/year publication (explicit four-digit year; currently 2026 only)"
+        description: "Registration year for pilot/year publication (explicit four-digit year; 2024 or later; pre-2024 excluded)"
         type: string
         default: "2026"
       pilot_limit:
@@ -270,15 +270,15 @@ jobs:
             exit 1
           fi
           if [ "$PUBLICATION_MODE" = "national" ]; then
-            echo "National historical Site Intelligence enrichment publication is not authorised; use publication_mode=year with publication_year=2026." >&2
+            echo "National historical Site Intelligence enrichment publication is not authorised; use publication_mode=year with an explicit publication_year from 2024 onwards." >&2
             exit 1
           fi
           if [ "$PUBLICATION_MODE" != "pilot" ] && [ "$PUBLICATION_MODE" != "year" ]; then
             echo "Unsupported publication mode: $PUBLICATION_MODE" >&2
             exit 1
           fi
-          if [ "$PUBLICATION_YEAR" != "2026" ]; then
-            echo "Only 2026 planning application enrichment is authorised (got publication_year=$PUBLICATION_YEAR)." >&2
+          if ! [[ "$PUBLICATION_YEAR" =~ ^[0-9]{4}$ ]] || [ "$PUBLICATION_YEAR" -lt 2024 ] || [ "$PUBLICATION_YEAR" -gt 2100 ]; then
+            echo "Only planning application enrichment from 2024 onwards is authorised; pre-2024 applications are explicitly excluded (got publication_year=$PUBLICATION_YEAR)." >&2
             exit 1
           fi
           args=(--mode=backfill --limit=0 --batch-size="$BATCH_SIZE" --publish --publication-mode="$PUBLICATION_MODE" --publication-year="$PUBLICATION_YEAR" --cohort="$COHORT")
@@ -315,15 +315,15 @@ jobs:
             exit 1
           fi
           if [ "$PUBLICATION_MODE" = "national" ]; then
-            echo "National historical Site Intelligence enrichment publication is not authorised; use publication_mode=year with publication_year=2026." >&2
+            echo "National historical Site Intelligence enrichment publication is not authorised; use publication_mode=year with an explicit publication_year from 2024 onwards." >&2
             exit 1
           fi
           if [ "$PUBLICATION_MODE" != "pilot" ] && [ "$PUBLICATION_MODE" != "year" ]; then
             echo "Unsupported publication mode: $PUBLICATION_MODE" >&2
             exit 1
           fi
-          if [ "$PUBLICATION_YEAR" != "2026" ]; then
-            echo "Only 2026 planning application enrichment is authorised (got publication_year=$PUBLICATION_YEAR)." >&2
+          if ! [[ "$PUBLICATION_YEAR" =~ ^[0-9]{4}$ ]] || [ "$PUBLICATION_YEAR" -lt 2024 ] || [ "$PUBLICATION_YEAR" -gt 2100 ]; then
+            echo "Only planning application enrichment from 2024 onwards is authorised; pre-2024 applications are explicitly excluded (got publication_year=$PUBLICATION_YEAR)." >&2
             exit 1
           fi
-          echo "Authorised publication scope: mode=$PUBLICATION_MODE year=$PUBLICATION_YEAR"
+          echo "Authorised publication scope: mode=$PUBLICATION_MODE year=$PUBLICATION_YEAR (scope: 2024 onwards; pre-2024 excluded)"

@@ -25,7 +25,8 @@ test('ephemeral geo publication is main-only and requires the protected producti
   assert.match(publishJob, /if \[ "\$\{GITHUB_REF\}" != "refs\/heads\/main" \]; then/);
   assert.match(workflow, /args=\(--mode=backfill --limit=0 --batch-size="\$BATCH_SIZE" --publish --publication-mode="\$PUBLICATION_MODE" --publication-year="\$PUBLICATION_YEAR" --cohort="\$COHORT"\)/);
   assert.match(workflow, /National historical Site Intelligence enrichment publication is not authorised/);
-  assert.match(workflow, /Only 2026 planning application enrichment is authorised/);
+  assert.match(workflow, /Only planning application enrichment from 2024 onwards is authorised; pre-2024 applications are explicitly excluded/);
+  assert.match(workflow, /\[ "\$PUBLICATION_YEAR" -lt 2024 \]/);
   assert.match(workflow, /publication_year:/);
   assert.match(workflow, /options: \[pilot, year\]/);
   assert.doesNotMatch(workflow, /options: \[pilot, national\]/);

@@ -5,7 +5,12 @@ import { assertPublicationEnvironment } from './precompute-guard.mjs';
 
 export const PILOT_MAX_LIMIT = 500;
 export const MAX_PUBLICATION_SHARDS = 16;
-export const MIN_PUBLICATION_YEAR = 2000;
+// Site Intelligence enrichment is authorised for planning applications
+// registered on or after 1 January 2024. Pre-2024 applications are explicitly
+// out of scope. Future years are accepted so the pipeline carries into 2027
+// and beyond without annual code changes (or a paid/new plan).
+export const MIN_PUBLICATION_YEAR = 2024;
+export const MIN_ENRICHMENT_REGISTRATION_DATE = '2024-01-01';
 export const MAX_PUBLICATION_YEAR = 2100;
 export const PUBLICATION_MODES = Object.freeze(['pilot', 'national', 'year']);
 export const PUBLICATION_COHORTS = Object.freeze(['recent', 'authority', 'applications']);
@@ -56,6 +61,15 @@ export function normalizePublicationYear(value) {
 export function publicationYearBounds(value) {
   const year = normalizePublicationYear(value);
   return { year, start: `${year}-01-01`, endExclusive: `${year + 1}-01-01` };
+}
+
+export function isAuthorisedPublicationYear(value) {
+  try {
+    normalizePublicationYear(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function publicationRequiresCoordinates(plan) {
