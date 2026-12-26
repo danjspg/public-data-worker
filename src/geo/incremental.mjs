@@ -476,10 +476,10 @@ async function processResolvedTargets({
 
 async function runPointRowReconciliation({
   supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
-  checkpointClient, publish, datasetVersions, env, log, totals, evaluatedAt, plan, restart,
+  checkpointOp, publish, datasetVersions, env, log, totals, evaluatedAt, plan, restart,
 }) {
   if (totals.processed >= plan.limit) return;
-  const existingState = publish && !restart ? await readJobCursor(checkpointClient, RECONCILE_POINT_ROWS_KEY) : null;
+  const existingState = publish && !restart ? await checkpointOp((client) => readJobCursor(client, RECONCILE_POINT_ROWS_KEY)) : null;
   const resolved = resolveReconcileCursor(existingState, { restart, key: RECONCILE_POINT_ROWS_KEY });
   let cursor = { ...(resolved.cursor || {}) };
   let completedAt = cursor.completed_at ? Date.parse(cursor.completed_at) : null;
@@ -499,13 +499,13 @@ async function runPointRowReconciliation({
     });
     if (!rows.length) {
       if (publish) {
-        await writeJobCursor(checkpointClient, RECONCILE_POINT_ROWS_KEY, buildPointRowReconcileCursor({
+        await checkpointOp((client) => writeJobCursor(client, RECONCILE_POINT_ROWS_KEY, buildPointRowReconcileCursor({
           lastUpdatedAt: null,
           lastApplicationId: null,
           scanned: Number(cursor.scanned || 0),
           processed: Number(cursor.processed || 0),
           completed: true,
-        }), 'completed', null, true);
+        }), 'completed', null, true));
       }
       totals.reconcile_point_completed = 1;
       return;
@@ -541,22 +541,22 @@ async function runPointRowReconciliation({
       processed: Number(cursor.processed || 0) + processedOnPage,
     };
     if (publish) {
-      await writeJobCursor(checkpointClient, RECONCILE_POINT_ROWS_KEY, buildPointRowReconcileCursor({
+      await checkpointOp((client) => writeJobCursor(client, RECONCILE_POINT_ROWS_KEY, buildPointRowReconcileCursor({
         lastUpdatedAt,
         lastApplicationId: lastId,
         scanned: cursor.scanned,
         processed: cursor.processed,
-      }), 'in_progress');
+      }), 'in_progress'));
     }
     if (rows.length < fetchLimit) {
       if (publish) {
-        await writeJobCursor(checkpointClient, RECONCILE_POINT_ROWS_KEY, buildPointRowReconcileCursor({
+        await checkpointOp((client) => writeJobCursor(client, RECONCILE_POINT_ROWS_KEY, buildPointRowReconcileCursor({
           lastUpdatedAt: null,
           lastApplicationId: null,
           scanned: cursor.scanned,
           processed: cursor.processed,
           completed: true,
-        }), 'completed', null, true);
+        }), 'completed', null, true));
       }
       totals.reconcile_point_completed = 1;
       return;
@@ -566,10 +566,10 @@ async function runPointRowReconciliation({
 
 async function runCoverageGapReconciliation({
   supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
-  checkpointClient, publish, datasetVersions, env, log, totals, evaluatedAt, plan, restart,
+  checkpointOp, publish, datasetVersions, env, log, totals, evaluatedAt, plan, restart,
 }) {
   if (totals.processed >= plan.limit) return;
-  const existingState = publish && !restart ? await readJobCursor(checkpointClient, RECONCILE_GAP_SWEEP_KEY) : null;
+  const existingState = publish && !restart ? await checkpointOp((client) => readJobCursor(client, RECONCILE_GAP_SWEEP_KEY)) : null;
   const resolved = resolveReconcileCursor(existingState, { restart, key: RECONCILE_GAP_SWEEP_KEY });
   let cursor = { ...(resolved.cursor || {}) };
   if (Number.isFinite(Date.parse(cursor.completed_at || ''))) {
@@ -590,14 +590,14 @@ async function runCoverageGapReconciliation({
     if (!targets.length) {
       const sweeps = Number(cursor.sweepsCompleted || cursor.sweeps_completed || 0) + 1;
       if (publish) {
-        await writeJobCursor(checkpointClient, RECONCILE_GAP_SWEEP_KEY, buildGapSweepCursor({
+        await checkpointOp((client) => writeJobCursor(client, RECONCILE_GAP_SWEEP_KEY, buildGapSweepCursor({
           lastRegistrationDate: null,
           lastId: null,
           scanned: Number(cursor.scanned || 0),
           processed: Number(cursor.processed || 0),
           sweepsCompleted: sweeps,
           completed: false,
-        }), 'completed', null, true);
+        }), 'completed', null, true));
       }
       totals.reconcile_gap_sweeps = sweeps;
       totals.reconcile_gap_completed = 1;
@@ -626,24 +626,24 @@ async function runCoverageGapReconciliation({
       sweepsCompleted: Number(cursor.sweepsCompleted || 0),
     };
     if (publish) {
-      await writeJobCursor(checkpointClient, RECONCILE_GAP_SWEEP_KEY, buildGapSweepCursor({
+      await checkpointOp((client) => writeJobCursor(client, RECONCILE_GAP_SWEEP_KEY, buildGapSweepCursor({
         lastRegistrationDate: cursor.lastRegistrationDate,
         lastId: cursor.lastId,
         scanned: cursor.scanned,
         processed: cursor.processed,
         sweepsCompleted: cursor.sweepsCompleted,
-      }), 'in_progress');
+      }), 'in_progress'));
     }
     if (targets.length < fetchLimit) {
       if (publish) {
-        await writeJobCursor(checkpointClient, RECONCILE_GAP_SWEEP_KEY, buildGapSweepCursor({
+        await checkpointOp((client) => writeJobCursor(client, RECONCILE_GAP_SWEEP_KEY, buildGapSweepCursor({
           lastRegistrationDate: null,
           lastId: null,
           scanned: cursor.scanned,
           processed: cursor.processed,
           sweepsCompleted: cursor.sweepsCompleted + 1,
           completed: false,
-        }), 'completed', null, true);
+        }), 'completed', null, true));
       }
       totals.reconcile_gap_sweeps = cursor.sweepsCompleted + 1;
       totals.reconcile_gap_completed = 1;
@@ -664,7 +664,7 @@ async function fetchProvenanceMismatchPage(supabase, { afterApplicationId = null
 
 async function runProvenanceReconciliation({
   supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
-  checkpointClient, publish, datasetVersions, env, log, totals, evaluatedAt, plan, restart,
+  checkpointOp, publish, datasetVersions, env, log, totals, evaluatedAt, plan, restart,
 }) {
   if (!publish) {
     totals.reconcile_provenance_skipped_preview = 1;
@@ -761,15 +761,15 @@ export async function runIncremental({
   if (!geometryUrl) throw new Error('GEO_GEOMETRY_DATABASE_URL is required');
   const geometryClient = createWorkerClient(geometryUrl);
   await geometryClient.connect();
-  const checkpointClient = publish && env.WORKER_DATABASE_URL
-    ? createWorkerClient(env.WORKER_DATABASE_URL)
-    : null;
   // Publication checkpoints are short-lived connections so an idle pooler
   // connection during long compute batches cannot break the next checkpoint.
+  // A pg Client cannot be reconnected after end(), so each checkpoint
+  // operation opens and closes its own connection.
   const checkpointOp = async (operation) => {
-    if (!checkpointClient) throw new Error('incremental_publication_requires_worker_checkpoint');
-    await checkpointClient.connect();
-    try { return await operation(checkpointClient); } finally { await checkpointClient.end().catch(() => {}); }
+    if (!publish || !env.WORKER_DATABASE_URL) throw new Error('incremental_publication_requires_worker_checkpoint');
+    const client = createWorkerClient(env.WORKER_DATABASE_URL);
+    await client.connect();
+    try { return await operation(client); } finally { await client.end().catch(() => {}); }
   };
   try {
     await ensureOnDemandWorkspace(geometryClient);
@@ -870,21 +870,21 @@ export async function runIncremental({
     if (reconcile && publish && totals.processed < plan.limit) {
       await runProvenanceReconciliation({
         supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
-        checkpointClient, publish, datasetVersions: metadata.datasetVersions, env, log, totals,
+        checkpointOp, publish, datasetVersions: metadata.datasetVersions, env, log, totals,
         evaluatedAt: new Date().toISOString(), plan, restart,
       });
     }
     if (reconcile && totals.processed < plan.limit) {
       await runPointRowReconciliation({
         supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
-        checkpointClient, publish, datasetVersions: metadata.datasetVersions, env, log, totals,
+        checkpointOp, publish, datasetVersions: metadata.datasetVersions, env, log, totals,
         evaluatedAt: new Date().toISOString(), plan, restart,
       });
     }
     if (reconcile && totals.processed < plan.limit) {
       await runCoverageGapReconciliation({
         supabase, geometryClient, metadata, staticUnavailable, siteHistoryProvider,
-        checkpointClient, publish, datasetVersions: metadata.datasetVersions, env, log, totals,
+        checkpointOp, publish, datasetVersions: metadata.datasetVersions, env, log, totals,
         evaluatedAt: new Date().toISOString(), plan, restart,
       });
     }
