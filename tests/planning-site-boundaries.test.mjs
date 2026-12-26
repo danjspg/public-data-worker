@@ -345,6 +345,11 @@ test("ArcGIS client retries known transient ArcGIS 400 responses before succeedi
       status: 400,
       text: async () => '[{"code":400,"message":"","details":["Unable to perform query. Please check your parameters."]}]',
     },
+    {
+      ok: false,
+      status: 400,
+      text: async () => 'Bad Request',
+    },
   ]
   for (const transient of transientResponses) {
     let calls = 0

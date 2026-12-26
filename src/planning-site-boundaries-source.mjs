@@ -148,13 +148,12 @@ export async function fetchArcGisJson(url, {
         let responseDetail = ""
         try {
           const bodyText = await response.text()
-          if (
-            response.status === 400
-            && /(?:Invalid URL|Cannot perform query\. Invalid query parameters\.|Unable to perform query\. Please check your parameters\.)/i.test(bodyText)
-          ) retryable = true
+          const transient400 = /(?:Invalid URL|Cannot perform query\. Invalid query parameters\.|Unable to perform query\. Please check your parameters\.)/i
+          if (response.status === 400 && transient400.test(bodyText)) retryable = true
           const title = /<title>([^<]*)<\/title>/i.exec(bodyText)?.[1]?.replace(/\s+/g, " ").trim()
           const text = bodyText.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
           responseDetail = (title ? `${title} — ` : "") + text.slice(0, 220)
+          if (response.status === 400 && /^(?:400\s+)?Bad Request\.?$/i.test(responseDetail)) retryable = true
         } catch {}
         console.log(`ArcGIS non-OK response: status=${response.status} urlLength=${url.length} endpoint=${endpoint} detail=${responseDetail.slice(0, 280)}`)
         throw new ArcGisRequestError(`ArcGIS HTTP ${response.status} (${endpoint})${responseDetail ? `: ${responseDetail}` : ""}`, { status: response.status, retryable, body: responseDetail })
