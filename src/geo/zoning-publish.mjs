@@ -298,13 +298,25 @@ export async function publishFeatureBatches({
     const remaining = maxRows === null ? limit : Math.min(limit, maxRows - processed);
     if (remaining <= 0) break;
     const { rows } = await client.query(`
-      select f.feature_key, f.attributes, f.feature_hash,
-             st_asgeojson(st_transform(st_simplifypreservetopology(f.geom, $3), 4326), 5)::jsonb as geometry
-      from geo.features f
-      where f.snapshot_id = $1
-        and f.feature_key > $2
-      order by f.feature_key
-      limit $4
+      with base as (
+        select f.feature_key, f.attributes, f.feature_hash,
+               st_transform(st_simplifypreservetopology(f.geom, $3), 4326) as geom_wgs84
+        from geo.features f
+        where f.snapshot_id = $1
+          and f.feature_key > $2
+        order by f.feature_key
+        limit $4
+      )
+      select feature_key, attributes, feature_hash,
+             st_asgeojson(
+               st_collectionextract(
+                 case when st_isvalid(geom_wgs84) then geom_wgs84 else st_makevalid(geom_wgs84) end,
+                 3
+               ),
+               7
+             )::jsonb as geometry
+      from base
+      order by feature_key
     `, [snapshot.snapshot_id, lastKey, tolerance, remaining]);
     if (!rows.length) break;
     const normalised = [];
@@ -315,6 +327,7 @@ export async function publishFeatureBatches({
     }
     const payload = JSON.stringify(normalised);
     bytes += Buffer.byteLength(payload);
+    let batchRejected = 0;
     if (publish && normalised.length) {
       const { data, error } = await supabase.rpc('openlist_planning_zoning_publish_features', {
         p_layer: layer,
@@ -323,15 +336,17 @@ export async function publishFeatureBatches({
       });
       if (error) throw new Error(`zoning_publish_features_failed:${error.code || 'unknown'}:${String(error.message || '').slice(0, 160)}`);
       const result = Array.isArray(data) ? data[0] : data;
+      batchRejected = Number(result?.rejected || 0);
       upserted += Number(result?.upserted || 0);
-      rejected += Number(result?.rejected || 0);
+      rejected += batchRejected;
     } else {
       upserted += normalised.length;
     }
     processed += rows.length;
     lastKey = String(rows[rows.length - 1].feature_key);
     batches += 1;
-    log(`zoning ${layer}: feature batch ${batches} rows=${rows.length} prepared=${normalised.length}`);
+    log(`zoning ${layer}: feature batch ${batches} rows=${rows.length} prepared=${normalised.length} rejected=${batchRejected}`);
+    if (batchRejected > 0) throw new Error(`zoning_${layer}_feature_batch_rejected:${batches}:${batchRejected}`);
     if (rows.length < remaining) break;
     if (maxRows !== null && processed >= maxRows) break;
   }
@@ -355,8 +370,11 @@ export async function buildOverviewRows(client, layer, snapshot) {
       zone_group,
       count(*)::integer as feature_count,
       st_asgeojson(
-        st_transform(st_simplifypreservetopology(st_union(geom), $2), 4326),
-        5
+        st_collectionextract(
+          st_makevalid(st_transform(st_simplifypreservetopology(st_union(geom), $2), 4326)),
+          3
+        ),
+        6
       )::jsonb as geometry
     from grouped
     group by authority_name, zone_group
@@ -616,7 +634,11 @@ export async function publishLayer({
     };
   } catch (error) {
     if (publish && supabase) {
-      await supabase.rpc('openlist_planning_zoning_discard', { p_layer: layer, p_generation: generation }).catch(() => {});
+      try {
+        await supabase.rpc('openlist_planning_zoning_discard', { p_layer: layer, p_generation: generation });
+      } catch (discardError) {
+        log(`zoning ${layer}: discard failed after publish error (${String(discardError?.message || discardError).slice(0, 120)})`);
+      }
     }
     throw error;
   }
