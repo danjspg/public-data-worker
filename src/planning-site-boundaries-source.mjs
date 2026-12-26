@@ -100,7 +100,7 @@ export class ArcGisRequestError extends Error {
  * Retries transient HTTP/network errors and ArcGIS rate-limit responses.
  */
 export async function fetchArcGisJson(url, {
-  attempts = 5,
+  attempts = 8,
   baseDelayMs = 1200,
   timeoutMs = 45_000,
   fetchImpl = fetch,
