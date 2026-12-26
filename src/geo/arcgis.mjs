@@ -1,6 +1,6 @@
 import { sourceFingerprint } from './geometry.mjs';
 
-const RETRYABLE_HTTP = new Set([408, 425, 429, 500, 502, 503, 504]);
+const RETRYABLE_HTTP = new Set([304, 408, 425, 429, 500, 502, 503, 504]);
 const RETRYABLE_ARCGIS_CODES = new Set([429, 498, 503, 504]);
 // ArcGIS Online occasionally returns HTTP 400 with these messages for valid
 // paginated queries during upstream load; retrying the identical request is safe.
@@ -68,7 +68,8 @@ export class ArcGisClient {
       if (typeof timer.unref === 'function') timer.unref();
       try {
         const response = await this.fetchImpl(url, {
-          headers: { accept: 'application/json', 'user-agent': 'openlist-national-geo/1.0' },
+          headers: { accept: 'application/json', 'cache-control': 'no-cache', 'user-agent': 'openlist-national-geo/1.0' },
+          cache: 'no-store',
           signal: controller.signal,
         });
         const text = await response.text();
