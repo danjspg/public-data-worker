@@ -52,7 +52,7 @@ export const ZONING_SOURCE_METADATA = Object.freeze({
     licence: 'CC BY 4.0',
     licence_url: 'https://creativecommons.org/licenses/by/4.0/',
     attribution: 'Source: Residential Zoned Land Tax Final Map, Department of Housing, Local Government and Heritage (CC BY 4.0).',
-    coverage_notes: 'The published Final Map covers 30 of 31 local-authority areas; Donegal is not included in the national layer. Absence from the map is not a statement that land is outside scope or not liable.',
+    coverage_notes: 'The published 2026 Final Map includes mapped parcels across all 31 local-authority areas. Absence from the map is not a statement that land is outside scope or not liable.',
     scope_note: 'RZLT status is determined by the statutory final map for the relevant year and administered by Revenue. This layer is mapped-data reference only, not tax, legal or valuation advice.',
   },
 });
@@ -111,6 +111,36 @@ export function parseJsonValue(value) {
   return value;
 }
 
+const ZONING_AUTHORITY_SHORT_CODES = new Map([
+  ['cork city', 'CORKCITY'],
+  ['cork county', 'CORKCOCO'],
+  ['dublin city', 'DUBLINCITY'],
+  ['south dublin', 'SOUTHDUBLIN'],
+  ['galway city', 'GALWAYCITY'],
+  ['galway county', 'GALWAYCOCO'],
+  ['dun laoghaire-rathdown', 'DLR'],
+  ['dun laoghaire rathdown', 'DLR'],
+  ['dlr', 'DLR'],
+]);
+
+function normaliseZoningAuthorityKey(value) {
+  return String(value ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/&/g, ' and ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/** Resolves both full council names (RZLT) and short authority names (GZT). */
+export function zoningAuthorityCode(value) {
+  const key = normaliseZoningAuthorityKey(value);
+  if (!key) return null;
+  return ZONING_AUTHORITY_SHORT_CODES.get(key) ?? planningBoundaryAuthorityCode(key) ?? null;
+}
+
 export function normaliseFeatureRow(layer, row) {
   if (!ZONING_LAYERS.includes(layer) || !row || !row.feature_key) return null;
   const attributes = parseJsonValue(row.attributes) ?? {};
@@ -123,7 +153,7 @@ export function normaliseFeatureRow(layer, row) {
     ? 'Residential zoned land (RZLT final map)'
     : String(attributes.ZONE_ORIG ?? '').trim() || null;
   const authorityName = String(attributes.LOCAL_AUTHORITY_NAME ?? attributes.LA_NAME ?? '').trim() || null;
-  const authorityCode = planningBoundaryAuthorityCode(authorityName) ?? planningBoundaryAuthorityCode(attributes.LA_CODE ?? '') ?? null;
+  const authorityCode = zoningAuthorityCode(authorityName) ?? zoningAuthorityCode(attributes.LA_CODE ?? '') ?? null;
   const zoneGroup = zoningGroupFor(layer, zoneCode, zoneOriginal);
   const featureKey = layer === 'rzlt'
     ? `rzlt:${row.feature_key}`
@@ -333,7 +363,7 @@ export async function buildOverviewRows(client, layer, snapshot) {
   `, [snapshot.snapshot_id, ZONING_SIMPLIFY_TOLERANCE_M.overview]);
   const merged = new Map();
   for (const row of rows) {
-    const authorityCode = planningBoundaryAuthorityCode(row.authority_name) || String(row.authority_name || 'UNKNOWN').toUpperCase();
+    const authorityCode = zoningAuthorityCode(row.authority_name) || String(row.authority_name || 'UNKNOWN').toUpperCase();
     const key = `${authorityCode}:${row.zone_group}`;
     if (merged.has(key)) continue;
     const geometry = parseJsonValue(row.geometry);
@@ -377,7 +407,7 @@ export async function buildAuthoritySummaryRows(client, layer, snapshot) {
   `, [snapshot.snapshot_id]);
   const rowsOut = [];
   for (const row of rows) {
-    const authorityCode = planningBoundaryAuthorityCode(row.authority_name);
+    const authorityCode = zoningAuthorityCode(row.authority_name);
     if (!authorityCode) continue;
     rowsOut.push({
       area_kind: 'authority',

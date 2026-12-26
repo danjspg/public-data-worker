@@ -9,6 +9,7 @@ import {
   summaryKey,
   withSharePercent,
   zoneGroupSql,
+  zoningAuthorityCode,
   zoningGroupFor,
 } from '../src/geo/zoning-publish.mjs';
 
@@ -97,6 +98,57 @@ test('zoning generation is deterministic from snapshot identity and publication 
   assert.equal(meta.source_version, 'GZT 2026-09-01');
   assert.match(meta.attribution, /Residential Zoned Land Tax/);
   assert.match(ZONING_SOURCE_METADATA.gzt.coverage_notes, /Donegal/);
+  assert.match(ZONING_SOURCE_METADATA.rzlt.coverage_notes, /all 31 local-authority areas/);
+});
+
+test('zoning authority resolver covers full council names and short GZT names across all 31 authorities', () => {
+  const fullNames = {
+    'Carlow County Council': 'CARLOW',
+    'Cavan County Council': 'CAVAN',
+    'Clare County Council': 'CLARE',
+    'Cork City Council': 'CORKCITY',
+    'Cork County Council': 'CORKCOCO',
+    'Donegal County Council': 'DONEGAL',
+    'Dublin City Council': 'DUBLINCITY',
+    'Dún Laoghaire-Rathdown County Council': 'DLR',
+    'Fingal County Council': 'FINGAL',
+    'Galway City Council': 'GALWAYCITY',
+    'Galway County Council': 'GALWAYCOCO',
+    'Kerry County Council': 'KERRY',
+    'Kildare County Council': 'KILDARE',
+    'Kilkenny County Council': 'KILKENNY',
+    'Laois County Council': 'LAOIS',
+    'Leitrim County Council': 'LEITRIM',
+    'Limerick City & County Council': 'LIMERICK',
+    'Longford County Council': 'LONGFORD',
+    'Louth County Council': 'LOUTH',
+    'Mayo County Council': 'MAYO',
+    'Meath County Council': 'MEATH',
+    'Monaghan County Council': 'MONAGHAN',
+    'Offaly County Council': 'OFFALY',
+    'Roscommon County Council': 'ROSCOMMON',
+    'Sligo County Council': 'SLIGO',
+    'South Dublin County Council': 'SOUTHDUBLIN',
+    'Tipperary County Council': 'TIPPERARY',
+    'Waterford City & County Council': 'WATERFORD',
+    'Westmeath County Council': 'WESTMEATH',
+    'Wexford County Council': 'WEXFORD',
+    'Wicklow County Council': 'WICKLOW',
+  };
+  const shortNames = {
+    Carlow: 'CARLOW', Cavan: 'CAVAN', Clare: 'CLARE', 'Cork City': 'CORKCITY',
+    'Cork County': 'CORKCOCO', 'Dublin City': 'DUBLINCITY',
+    'Dún Laoghaire–Rathdown': 'DLR', Fingal: 'FINGAL', 'Galway City': 'GALWAYCITY',
+    'Galway County': 'GALWAYCOCO', Kerry: 'KERRY', Kildare: 'KILDARE',
+    Kilkenny: 'KILKENNY', Laois: 'LAOIS', Leitrim: 'LEITRIM', Limerick: 'LIMERICK',
+    Longford: 'LONGFORD', Louth: 'LOUTH', Mayo: 'MAYO', Meath: 'MEATH',
+    Monaghan: 'MONAGHAN', Offaly: 'OFFALY', Roscommon: 'ROSCOMMON', Sligo: 'SLIGO',
+    'South Dublin': 'SOUTHDUBLIN', Tipperary: 'TIPPERARY', Waterford: 'WATERFORD',
+    Westmeath: 'WESTMEATH', Wexford: 'WEXFORD', Wicklow: 'WICKLOW',
+  };
+  for (const [name, expected] of [...Object.entries(fullNames), ...Object.entries(shortNames), ['not a council', null]]) {
+    assert.equal(zoningAuthorityCode(name), expected, name);
+  }
 });
 
 test('zoning summaries compute stable keys and layer-local share percentages', () => {
