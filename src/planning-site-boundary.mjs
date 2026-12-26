@@ -173,6 +173,14 @@ export function createApplicationReferenceIndex(applications = []) {
     const canonical = planningBoundaryReferenceKey(exact)
     addToSetMap(bucket.exact, exact, String(application.id))
     addToSetMap(bucket.canonical, canonical, String(application.id))
+    // Cork City APAS source references are normalised to the slashless form
+    // (e.g. 26/45088 -> 2645088). OpenList contains both legacy slashless
+    // references and current official Council references with a year slash;
+    // index the canonical alias so both match deterministically.
+    if (authority === "CORKCITY") {
+      const corkCanonical = normaliseCorkCityApasReference(exact)
+      if (corkCanonical) addToSetMap(bucket.canonical, corkCanonical, String(application.id))
+    }
   }
   return index
 }

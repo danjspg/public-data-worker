@@ -100,7 +100,7 @@ export class ArcGisRequestError extends Error {
  * Retries transient HTTP/network errors and ArcGIS rate-limit responses.
  */
 export async function fetchArcGisJson(url, {
-  attempts = 5,
+  attempts = 8,
   baseDelayMs = 1200,
   timeoutMs = 45_000,
   fetchImpl = fetch,
@@ -135,10 +135,11 @@ export async function fetchArcGisJson(url, {
       }
       const response = await fetchImpl(requestUrl, {
         ...requestInit,
+        cache: "no-store",
         signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined,
       })
       if (!response.ok) {
-        const retryable = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500
+        let retryable = response.status === 304 || response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500
         let endpoint = "unknown endpoint"
         try {
           const parsed = new URL(url)
@@ -147,6 +148,10 @@ export async function fetchArcGisJson(url, {
         let responseDetail = ""
         try {
           const bodyText = await response.text()
+          if (
+            response.status === 400
+            && /(?:Invalid URL|Cannot perform query\. Invalid query parameters\.|Unable to perform query\. Please check your parameters\.)/i.test(bodyText)
+          ) retryable = true
           const title = /<title>([^<]*)<\/title>/i.exec(bodyText)?.[1]?.replace(/\s+/g, " ").trim()
           const text = bodyText.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
           responseDetail = (title ? `${title} — ` : "") + text.slice(0, 220)
@@ -157,7 +162,10 @@ export async function fetchArcGisJson(url, {
       const data = await response.json()
       if (data?.error) {
         const errorDetail = JSON.stringify(data.error).slice(0, 200)
-        const retryable = !data.error.code || data.error.code === 429 || data.error.code >= 500
+        const retryable = !data.error.code
+          || data.error.code === 429
+          || data.error.code >= 500
+          || (Number(data.error.code) === 400 && /(?:Invalid URL|Cannot perform query\. Invalid query parameters\.|Unable to perform query\. Please check your parameters\.)/i.test(errorDetail))
         throw new ArcGisRequestError(`ArcGIS error: ${data.error.message || data.error.code || "unknown"} [${errorDetail}]`, { retryable, status: Number(data.error.code) || null, body: errorDetail })
       }
       return data

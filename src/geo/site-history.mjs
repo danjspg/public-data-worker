@@ -78,7 +78,7 @@ export function buildSiteHistoryDatasetResult({
     coverage: 'partial',
     coverage_notes: 'Depends on canonical OpenList planning site boundary coverage and bounded loaded neighbourhood boundaries for this run.',
     scope_note: 'Earlier or later planning applications whose canonical site boundary materially overlaps this site.',
-    method: 'boundary',
+    method: null,
     match_count: 0,
     matches: [],
     caveats: [...SITE_HISTORY_CAVEATS],
@@ -149,6 +149,7 @@ export function buildSiteHistoryDatasetResult({
   }
   return {
     ...base,
+    method: 'boundary',
     relation: matches.length ? 'intersects' : 'no_match',
     coverage_status: incomplete ? 'partial' : 'complete',
     match_count: matches.length,

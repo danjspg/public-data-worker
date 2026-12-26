@@ -72,6 +72,7 @@ test('site overlap candidates are kept distinct from verified relationships', ()
 test('site history result labels unavailable coverage and separates counts', () => {
   const unavailable = buildSiteHistoryDatasetResult({ currentBoundaryAvailable: false });
   assert.equal(unavailable.relation, 'unavailable');
+  assert.equal(unavailable.method, null);
   assert.match(unavailable.reason, /No canonical OpenList site boundary/);
   const checked = buildSiteHistoryDatasetResult({
     currentBoundaryAvailable: true,
@@ -92,6 +93,7 @@ test('site history result labels unavailable coverage and separates counts', () 
     ],
   });
   assert.equal(checked.relation, 'intersects');
+  assert.equal(checked.method, 'boundary');
   assert.equal(checked.match_count, 2);
   assert.equal(checked.verified_relationship_count, 1);
   assert.equal(checked.spatial_overlap_candidate_count, 1);

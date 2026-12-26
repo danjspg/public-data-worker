@@ -226,7 +226,12 @@ export async function applyDataset({
       while (nextFetchOffset < plan.targetCount && inFlight.size < pageConcurrency) {
         const fetchOffset = nextFetchOffset;
         const fetchCount = Math.min(plan.pageSize, plan.targetCount - fetchOffset);
-        inFlight.set(fetchOffset, sourceImpl.page(fetchOffset, fetchCount));
+        const pendingPage = sourceImpl.page(fetchOffset, fetchCount);
+        // Mark prefetched rejections as handled so a transient failure on an
+        // in-flight page cannot crash the process before the main loop's
+        // bounded retry/error path runs.
+        pendingPage.catch(() => {});
+        inFlight.set(fetchOffset, pendingPage);
         nextFetchOffset += fetchCount;
       }
     };

@@ -72,12 +72,22 @@ statement timeout; aggregate artifact stored at
   source metadata only is fetched when unchanged; on-demand official envelopes
   avoid full national downloads for incremental work.
 - **Resumability and recovery:** durable `worker_jobs` checkpoints
-  (`geo:precompute:incremental`, `...:reconcile-point-rows`, `...:reconcile-gaps`)
+  (`geo:precompute:incremental`, `...:reconcile-provenance`,
+  `...:reconcile-point-rows`, `...:reconcile-gaps`)
   advance only after verified bounded publication; failures keep the last
   successful cursor and next scheduled run resumes automatically. Failed runs
   create/update `[Automated] National geo incremental enrichment failed` in the
   worker repository and success auto-closes it. Point-row reconciliation and
   recent coverage-gap sweep automatically recover gaps/failed batches.
+- **Boundary provenance reconciliation:** the incremental publication run also
+  reconciles rows whose stored boundary method lacks a verified active boundary
+  and boundary-screening items, point rows that now have a canonical boundary,
+  and boundary rows whose canonical boundary changed after enrichment. The
+  site-history dataset no longer emits a boundary method when unavailable, and
+  merge logic derives the screening basis from geometric result items rather
+  than misclassifying point-only rows as boundary-based. Cork City slashed
+  (`26/45088`) and legacy slashless (`2645088`) references both match APAS
+  canonical keys through the shared worker/database matcher.
 - **Data protections:** canonical `geom_source` geometry is used unsimplified
   for analysis (including multipart boundaries, access corridors and ancillary
   works); overlays only are simplified/clipped for display. Merge logic never
@@ -115,7 +125,7 @@ explicit year, disjoint shards/resumable checkpoint):
   and multipart cases covered by existing worker official-source validation
   (`51670333666`, `51671855727`, `51678028513`) and incremental preview runs
   `51926549359` (1 target, 9,300 B) and `51926711226` (2 eligible among 402
-  reviewed 2025+ items, 9,293 B average; no-optics pre-2024 rows excluded and no
+  reviewed 2025+ items, 9,293 B average; pre-2024 rows excluded and no
   writes).
 - Tests: worker suite 283 pass; OpenList monitoring/guard tests updated;
   workflows remain read-only preview by default and logs contain aggregate

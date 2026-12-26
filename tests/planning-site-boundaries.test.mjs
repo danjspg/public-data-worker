@@ -62,7 +62,7 @@ test("shared boundary module stays byte-identical with the OpenList copy", () =>
   const text = readFileSync(new URL("../src/planning-site-boundary.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n")
   assert.equal(
     createHash("sha256").update(text).digest("hex"),
-    "a21dcdf178ad7dcc72bc6949180151d02fa5c7d170bc8b32cca8bf60419596ee"
+    "d68913c5a1a50645839f3f33c5008df849400daba2b38aa04a225be6e37a6363"
   )
 })
 
@@ -331,4 +331,32 @@ test("ArcGIS client fails closed on non-retryable API errors and redacts nothing
     fetchArcGisJson("https://example.test/query", { fetchImpl, sleepImpl: async () => {}, attempts: 3 }),
     (error) => error instanceof ArcGisRequestError && /Invalid query/.test(error.message) && error.retryable === false
   )
+})
+
+test("ArcGIS client retries known transient ArcGIS 400 responses before succeeding", async () => {
+  const transientResponses = [
+    {
+      ok: true,
+      status: 200,
+      json: async () => ({ error: { code: 400, message: "", details: ["Unable to perform query. Please check your parameters."] } }),
+    },
+    {
+      ok: false,
+      status: 400,
+      text: async () => '[{"code":400,"message":"","details":["Unable to perform query. Please check your parameters."]}]',
+    },
+  ]
+  for (const transient of transientResponses) {
+    let calls = 0
+    const waits = []
+    const fetchImpl = async () => {
+      calls += 1
+      if (calls === 1) return transient
+      return { ok: true, status: 200, json: async () => ({ features: [{ attributes: { OBJECTID: 1 } }] }) }
+    }
+    const data = await fetchArcGisJson("https://example.test/query", { fetchImpl, sleepImpl: async (ms) => { waits.push(ms) }, attempts: 3, baseDelayMs: 10 })
+    assert.equal(data.features.length, 1)
+    assert.equal(calls, 2)
+    assert.equal(waits.length, 1)
+  }
 })

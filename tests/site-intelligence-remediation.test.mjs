@@ -13,12 +13,18 @@ import {
   publicationYearBounds,
   targetGridCoordinate,
 } from '../src/geo/publication-guard.mjs';
-import { mergeEnrichmentPreservingRicher, stripInternalMergeMeta } from '../src/geo/publication-merge.mjs';
 import {
   buildActiveDatasetManifest,
   compactDatasetVersions,
   normalizeEnrichmentDatasetRows,
 } from '../src/geo/enrichment-coverage.mjs';
+import { mergeEnrichmentPreservingRicher, enrichmentScreeningMethod, stripInternalMergeMeta } from '../src/geo/publication-merge.mjs';
+import {
+  createApplicationReferenceIndex,
+  matchApplicationReference,
+  normaliseCorkCityApasReference,
+  planningBoundaryReferenceKey,
+} from '../src/planning-site-boundary.mjs';
 import {
   buildObservedCheckpoint,
   buildPublishedCheckpoint,
@@ -33,10 +39,12 @@ import {
 import {
   INCREMENTAL_MAX_LIMIT,
   MIN_INCREMENTAL_REGISTRATION_DATE,
+  RECONCILE_PROVENANCE_KEY,
   advanceIncrementalCursor,
   buildIncrementalCursor,
   buildPointRowReconcileCursor,
   buildGapSweepCursor,
+  buildProvenanceReconcileCursor,
   combineIncrementalApplicationPages,
   existingEnrichmentMethod,
   isEligibleIncrementalTarget,
@@ -229,6 +237,104 @@ test('merge preserves richer existing enrichment instead of unavailable or missi
   assert.equal(preservedMethod._merge.preserved_existing_results, 1);
 });
 
+test('point provenance is not promoted to boundary by unavailable site history or legacy method misclassification', () => {
+  const pointScreening = () => [
+    { dataset_id: 'gzt_current_zoning', relation: 'intersects', match_count: 1, matches: [{ key: 'z1' }], method: 'point' },
+    { dataset_id: 'epa_radon_risk', relation: 'intersects', match_count: 1, matches: [{ key: 'r1' }], method: 'point' },
+  ];
+  const legacyCorrupted = {
+    version: 2,
+    method: 'boundary',
+    screening_note: 'Point-only screening from the recorded application coordinate; no canonical OpenList site boundary was available for this run.',
+    results: [
+      ...pointScreening(),
+      { dataset_id: 'previous_planning_applications', relation: 'unavailable', method: 'boundary', match_count: 0, matches: [] },
+    ],
+  };
+  assert.equal(enrichmentScreeningMethod(legacyCorrupted), 'point');
+  const computed = {
+    version: 2,
+    method: 'point',
+    screening_note: legacyCorrupted.screening_note,
+    results: [
+      ...pointScreening(),
+      { dataset_id: 'previous_planning_applications', relation: 'unavailable', method: null, match_count: 0, matches: [] },
+    ],
+  };
+  const merged = mergeEnrichmentPreservingRicher(legacyCorrupted, computed);
+  assert.equal(merged.method, 'point');
+  assert.match(merged.screening_note, /Point-only screening/);
+  assert.equal(merged.results.find((item) => item.dataset_id === 'previous_planning_applications').method, null);
+  assert.equal(merged.results.filter((item) => item.method === 'boundary').length, 0);
+});
+
+test('boundary recomputation upgrades a point row without preserving point-basis screening items', () => {
+  const existing = {
+    version: 2,
+    method: 'point',
+    screening_note: 'Point-only screening from the recorded application coordinate.',
+    results: [
+      { dataset_id: 'rzlt_final_map', relation: 'intersects', match_count: 1, matches: [{ key: 'old-point' }], method: 'point' },
+      { dataset_id: 'gzt_current_zoning', relation: 'no_match', match_count: 0, matches: [], method: 'point' },
+    ],
+  };
+  const computed = {
+    version: 2,
+    method: 'boundary',
+    results: [
+      { dataset_id: 'rzlt_final_map', relation: 'no_match', match_count: 0, matches: [], method: 'boundary' },
+      { dataset_id: 'gzt_current_zoning', relation: 'intersects', match_count: 1, matches: [{ key: 'new-boundary' }], method: 'boundary' },
+    ],
+  };
+  const merged = mergeEnrichmentPreservingRicher(existing, computed);
+  assert.equal(merged.method, 'boundary');
+  assert.equal(merged._merge.preserved_existing_results, 0);
+  assert.equal(merged.results.find((item) => item.dataset_id === 'rzlt_final_map').relation, 'no_match');
+  assert.equal(merged.results.find((item) => item.dataset_id === 'gzt_current_zoning').matches[0].key, 'new-boundary');
+  assert.equal(merged.results.every((item) => item.method === 'boundary'), true);
+  assert.equal('screening_note' in merged, false);
+});
+
+test('Cork City slashed and legacy slashless references both match authoritative APAS canonical reference keys', () => {
+  const slashedId = '11111111-1111-4111-8111-111111111111';
+  const legacyId = '22222222-2222-4222-8222-222222222222';
+  const countyId = '33333333-3333-4333-8333-333333333333';
+  const index = createApplicationReferenceIndex([
+    { id: slashedId, local_authority_code: 'CORKCITY', reference: '26/45088' },
+    { id: legacyId, local_authority_code: 'CORKCITY', reference: '2544274' },
+    { id: countyId, local_authority_code: 'CORKCOCO', reference: '24/6418' },
+  ]);
+  assert.equal(normaliseCorkCityApasReference('26/45088'), '2645088');
+  assert.equal(planningBoundaryReferenceKey('26/45088'), '26/45088');
+  const slashed = matchApplicationReference(index, 'CORKCITY', '2645088');
+  assert.equal(slashed.status, 'matched');
+  assert.equal(slashed.applicationId, slashedId);
+  assert.equal(slashed.method, 'normalised_reference');
+  const legacy = matchApplicationReference(index, 'CORKCITY', '2544274');
+  assert.equal(legacy.status, 'matched');
+  assert.equal(legacy.applicationId, legacyId);
+  assert.equal(legacy.method, 'exact_reference');
+  const county = matchApplicationReference(index, 'CORKCOCO', '24/6418');
+  assert.equal(county.status, 'matched');
+  assert.equal(county.applicationId, countyId);
+  assert.equal(matchApplicationReference(index, 'CORKCITY', '29/99999').status, 'unmatched');
+});
+
+test('provenance reconciliation checkpoint uses its own durable job key and cursor', () => {
+  assert.equal(RECONCILE_PROVENANCE_KEY, 'geo:precompute:incremental:reconcile-provenance');
+  const cursor = buildProvenanceReconcileCursor({ lastApplicationId: '11111111-1111-4111-8111-111111111111', scanned: 120, processed: 110 });
+  const resolved = resolveReconcileCursor({ cursor }, { key: RECONCILE_PROVENANCE_KEY });
+  assert.equal(resolved.resume, true);
+  assert.equal(resolved.cursor.last_application_id, '11111111-1111-4111-8111-111111111111');
+  assert.equal(resolved.cursor.scanned_total, 120);
+  assert.equal(resolved.cursor.processed_total, 110);
+  assert.equal(resolved.cursor.completed_at, undefined);
+  const completed = buildProvenanceReconcileCursor({ completed: true, scanned: 760, processed: 760 });
+  assert.ok(completed.completed_at);
+  const finished = resolveReconcileCursor({ cursor: completed }, {});
+  assert.equal(finished.completed, true);
+});
+
 test('dataset coverage normalisation exposes enabled datasets without active snapshots and quarantine counts', () => {
   const rows = [
     {
@@ -374,6 +480,12 @@ test('incremental refresh crosses the 2026 to 2027 boundary with daily bounded s
   assert.match(workflow, /planning-geo-incremental-production/);
   assert.match(workflow, /issues: write/);
   assert.match(workflow, /report-outcome:/);
+  assert.match(workflow, /provenance_page_size:/);
+  assert.match(workflow, /gap_page_size:/);
+  assert.match(workflow, /gap_max_pages:/);
+  assert.match(workflow, /INCREMENTAL_PROVENANCE_PAGE: \$\{\{ inputs\.provenance_page_size \}\}/);
+  assert.match(workflow, /INCREMENTAL_GAP_SWEEP_PAGE: \$\{\{ inputs\.gap_page_size \}\}/);
+  assert.match(workflow, /INCREMENTAL_GAP_SWEEP_MAX_PAGES: \$\{\{ inputs\.gap_max_pages \}\}/);
 });
 
 test('encyclopedia neighbourhood RPC helper paginates, dedupes and marks incomplete chunks', async () => {
@@ -446,7 +558,8 @@ test('site history partial/incomplete coverage never becomes no-match', () => {
     applicationId: 'a', available: true, boundaryIds: new Set(['a']), incompleteApplicationIds: new Set(['a']), historyMap: new Map(),
   });
   assert.equal(unavailable.relation, 'unavailable');
-  assert.equal(buildSiteHistoryDatasetResult({ ...base, datasetAvailable: false }).relation, 'unavailable');
+  assert.equal(unavailable.method, null);
+  assert.equal(buildSiteHistoryDatasetResult({ ...base, datasetAvailable: false }).method, null);
 });
 
 test('canonical envelope/chunk helpers are bounded and deterministic', () => {
@@ -503,4 +616,12 @@ test('pending canonical boundary SQL migration is present and bounded', async ()
   assert.match(source, /p_envelopes/);
   assert.match(source, /p_after_application_id/);
   assert.ok(sql === '' || /revoke all/i.test(sql));
+});
+
+test('incremental publication opens a fresh worker client for every checkpoint operation', async () => {
+  const source = await readFile(new URL('../src/geo/incremental.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /checkpointClient/);
+  assert.match(source, /const checkpointOp = async \(operation\) => \{[\s\S]*?const client = createWorkerClient\(env\.WORKER_DATABASE_URL\);[\s\S]*?await client\.connect\(\);[\s\S]*?await client\.end\(\)/);
+  assert.doesNotMatch(source, /writeJobCursor\(checkpointOp/);
+  assert.match(source, /checkpointOp\(\(client\) => writeJobCursor\(client,/);
 });
