@@ -23,7 +23,7 @@ export const ZONING_LAYERS = Object.freeze(['gzt', 'rzlt']);
 export const ZONING_LOCALITY_RADIUS_M = 2500;
 export const ZONING_SIMPLIFY_TOLERANCE_M = Object.freeze({ gzt: 8, rzlt: 2, overview: 150 });
 export const ZONING_DEFAULT_BATCH_SIZE = 200;
-export const ZONING_OVERVIEW_BATCH_SIZE = 25;
+export const ZONING_OVERVIEW_BATCH_SIZE = 10;
 
 export function chunkRows(rows, size = ZONING_OVERVIEW_BATCH_SIZE) {
   const limit = Math.max(1, Math.floor(Number(size) || ZONING_OVERVIEW_BATCH_SIZE));
@@ -408,20 +408,37 @@ export async function buildOverviewRows(client, layer, snapshot) {
         f.geom
       from geo.features f
       where f.snapshot_id = $1
+    ),
+    merged as (
+      select
+        authority_name,
+        zone_group,
+        count(*)::integer as feature_count,
+        st_multi(st_collectionextract(
+          st_makevalid(st_transform(st_simplifypreservetopology(st_union(geom), $2), 4326)),
+          3
+        )) as raw_geom
+      from grouped
+      group by authority_name, zone_group
+    ),
+    repaired as (
+      select
+        authority_name,
+        zone_group,
+        feature_count,
+        st_multi(st_collectionextract(
+          st_makevalid(st_geomfromgeojson(st_asgeojson(raw_geom, 6))),
+          3
+        )) as geom
+      from merged
     )
     select
       authority_name,
       zone_group,
-      count(*)::integer as feature_count,
-      st_asgeojson(
-        st_collectionextract(
-          st_makevalid(st_transform(st_simplifypreservetopology(st_union(geom), $2), 4326)),
-          3
-        ),
-        6
-      )::jsonb as geometry
-    from grouped
-    group by authority_name, zone_group
+      feature_count,
+      st_asgeojson(geom, 6)::jsonb as geometry,
+      st_area(geom::geography)::double precision as area_m2
+    from repaired
   `, [snapshot.snapshot_id, ZONING_SIMPLIFY_TOLERANCE_M.overview]);
   const merged = new Map();
   for (const row of rows) {
@@ -429,7 +446,8 @@ export async function buildOverviewRows(client, layer, snapshot) {
     const key = `${authorityCode}:${row.zone_group}`;
     if (merged.has(key)) continue;
     const geometry = parseJsonValue(row.geometry);
-    if (!geometry) continue;
+    if (!geometry || !["Polygon", "MultiPolygon"].includes(geometry.type) || !Array.isArray(geometry.coordinates) || !geometry.coordinates.length) continue;
+    const area = Number(row.area_m2);
     merged.set(key, {
       feature_key: `${layer}:overview:${authorityCode}:${row.zone_group}`,
       layer,
@@ -437,6 +455,7 @@ export async function buildOverviewRows(client, layer, snapshot) {
       local_authority_name: row.authority_name === 'UNKNOWN' ? null : row.authority_name,
       zone_group: row.zone_group,
       feature_count: Number(row.feature_count) || 0,
+      area_m2: Number.isFinite(area) && area > 0 ? area : null,
       geometry,
     });
   }
