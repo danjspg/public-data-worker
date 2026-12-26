@@ -611,3 +611,11 @@ test('pending canonical boundary SQL migration is present and bounded', async ()
   assert.match(source, /p_after_application_id/);
   assert.ok(sql === '' || /revoke all/i.test(sql));
 });
+
+test('incremental publication opens a fresh worker client for every checkpoint operation', async () => {
+  const source = await readFile(new URL('../src/geo/incremental.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /checkpointClient/);
+  assert.match(source, /const checkpointOp = async \(operation\) => \{[\s\S]*?const client = createWorkerClient\(env\.WORKER_DATABASE_URL\);[\s\S]*?await client\.connect\(\);[\s\S]*?await client\.end\(\)/);
+  assert.doesNotMatch(source, /writeJobCursor\(checkpointOp/);
+  assert.match(source, /checkpointOp\(\(client\) => writeJobCursor\(client,/);
+});
