@@ -44,6 +44,18 @@ on:
         description: "Also reconcile point-only rows when boundaries become available and recent coverage gaps"
         type: boolean
         default: true
+      provenance_page_size:
+        description: "Optional bounded provenance reconciliation page size (default 50; max 200)"
+        type: string
+        default: ""
+      gap_page_size:
+        description: "Optional bounded coverage-gap sweep page size (default 100; max 250)"
+        type: string
+        default: ""
+      gap_max_pages:
+        description: "Optional bounded coverage-gap sweep page budget (default 10; max 100)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -137,6 +149,9 @@ jobs:
           BATCH_SIZE: ${{ inputs.batch_size }}
           RESTART: ${{ inputs.restart }}
           RECONCILE: ${{ inputs.reconcile }}
+          INCREMENTAL_PROVENANCE_PAGE: ${{ inputs.provenance_page_size }}
+          INCREMENTAL_GAP_SWEEP_PAGE: ${{ inputs.gap_page_size }}
+          INCREMENTAL_GAP_SWEEP_MAX_PAGES: ${{ inputs.gap_max_pages }}
           INCREMENTAL_PUBLISH_ENABLED: ${{ vars.NATIONAL_GEO_INCREMENTAL_PUBLISH_ENABLED || '' }}
         run: |
           set -euo pipefail
