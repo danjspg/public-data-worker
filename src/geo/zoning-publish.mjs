@@ -23,6 +23,16 @@ export const ZONING_LAYERS = Object.freeze(['gzt', 'rzlt']);
 export const ZONING_LOCALITY_RADIUS_M = 2500;
 export const ZONING_SIMPLIFY_TOLERANCE_M = Object.freeze({ gzt: 8, rzlt: 2, overview: 150 });
 export const ZONING_DEFAULT_BATCH_SIZE = 200;
+export const ZONING_OVERVIEW_BATCH_SIZE = 25;
+
+export function chunkRows(rows, size = ZONING_OVERVIEW_BATCH_SIZE) {
+  const limit = Math.max(1, Math.floor(Number(size) || ZONING_OVERVIEW_BATCH_SIZE));
+  const batches = [];
+  for (let index = 0; index < rows.length; index += limit) {
+    batches.push(rows.slice(index, index + limit));
+  }
+  return batches;
+}
 
 export const ZONING_GROUP_LABELS = Object.freeze({
   residential: 'Residential',
@@ -614,11 +624,16 @@ export async function publishLayer({
     });
     const overviewRows = await buildOverviewRows(client, layer, snapshot);
     if (publish) {
-      await publishBatchRpc(supabase, 'openlist_planning_zoning_publish_overview', {
-        p_layer: layer,
-        p_generation: generation,
-        p_rows: overviewRows,
-      });
+      const overviewBatches = chunkRows(overviewRows);
+      for (let index = 0; index < overviewBatches.length; index += 1) {
+        const batch = overviewBatches[index];
+        await publishBatchRpc(supabase, 'openlist_planning_zoning_publish_overview', {
+          p_layer: layer,
+          p_generation: generation,
+          p_rows: batch,
+        });
+        log(`zoning ${layer}: overview batch ${index + 1}/${overviewBatches.length} rows=${batch.length}`);
+      }
     }
     const authorityRows = await buildAuthoritySummaryRows(client, layer, snapshot);
     const localityRows = targets.length
