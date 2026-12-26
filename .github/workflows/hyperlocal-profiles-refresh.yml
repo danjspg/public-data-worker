@@ -1,0 +1,59 @@
+name: "[PUBLIC] Hyperlocal Sold Prices profiles"
+
+# Public-source aggregation for Nearby sold prices, Local Lens and street/estate
+# comparisons. Weekly incremental refresh follows the Wednesday PPR publication;
+# a monthly full rebuild reconciles old amendments, nested estate profiles and
+# comparison snapshots. Logs contain aggregate counts only.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "incremental, full, neighbors or audit"
+        required: true
+        default: "incremental"
+        type: choice
+        options:
+          - incremental
+          - full
+          - neighbors
+          - audit
+      counties:
+        description: "Optional comma-separated county scope for a bounded full run (e.g. Cork,Dublin)"
+        required: false
+        default: ""
+        type: string
+  schedule:
+    - cron: "22 6 * * 4"
+    - cron: "15 4 1 * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hyperlocal-sold-prices-profiles
+  cancel-in-progress: false
+
+jobs:
+  profiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Offline syntax check for hyperlocal worker modules
+        run: |
+          node --check src/hyperlocal/market-metrics.mjs
+          node --check src/hyperlocal/market-profiles.mjs
+      - name: Offline regression tests
+        run: npm test
+      - name: Refresh hyperlocal profiles
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          HYPERLOCAL_MODE: ${{ inputs.mode || (github.event_name == 'schedule' && github.event.schedule == '15 4 1 * *' && 'full' || 'incremental') }}
+          HYPERLOCAL_COUNTIES: ${{ inputs.counties || '' }}
+        run: node src/hyperlocal/market-profiles.mjs
