@@ -135,10 +135,11 @@ export async function fetchArcGisJson(url, {
       }
       const response = await fetchImpl(requestUrl, {
         ...requestInit,
+        cache: "no-store",
         signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined,
       })
       if (!response.ok) {
-        let retryable = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500
+        let retryable = response.status === 304 || response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500
         let endpoint = "unknown endpoint"
         try {
           const parsed = new URL(url)
