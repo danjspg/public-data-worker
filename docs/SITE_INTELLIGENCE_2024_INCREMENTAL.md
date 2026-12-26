@@ -115,7 +115,7 @@ explicit year, disjoint shards/resumable checkpoint):
   and multipart cases covered by existing worker official-source validation
   (`51670333666`, `51671855727`, `51678028513`) and incremental preview runs
   `51926549359` (1 target, 9,300 B) and `51926711226` (2 eligible among 402
-  reviewed 2025+ items, 9,293 B average; no-optics pre-2024 rows excluded and no
+  reviewed 2025+ items, 9,293 B average; pre-2024 rows excluded and no
   writes).
 - Tests: worker suite 283 pass; OpenList monitoring/guard tests updated;
   workflows remain read-only preview by default and logs contain aggregate

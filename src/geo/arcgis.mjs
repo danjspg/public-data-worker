@@ -41,7 +41,7 @@ export class ArcGisClient {
   constructor({
     fetchImpl = globalThis.fetch,
     sleep = defaultSleep,
-    maxAttempts = 4,
+    maxAttempts = 8,
     baseDelayMs = 750,
     timeoutMs = 90_000,
     pageDelayMs = 150,
