@@ -570,7 +570,8 @@ async function runCoverageGapReconciliation({
 }) {
   if (totals.processed >= plan.limit) return;
   const existingState = publish && !restart ? await checkpointOp((client) => readJobCursor(client, RECONCILE_GAP_SWEEP_KEY)) : null;
-  const resolved = resolveReconcileCursor(existingState, { restart, key: RECONCILE_GAP_SWEEP_KEY });
+  const gapRestart = restart || /^(?:1|true|yes)$/i.test(String(env.INCREMENTAL_GAP_RESTART || ""));
+  const resolved = resolveReconcileCursor(existingState, { restart: gapRestart, key: RECONCILE_GAP_SWEEP_KEY });
   let cursor = { ...(resolved.cursor || {}) };
   if (Number.isFinite(Date.parse(cursor.completed_at || ''))) {
     cursor = { sweepsCompleted: Number(cursor.sweeps_completed || 0), scanned: Number(cursor.scanned_total || 0), processed: Number(cursor.processed_total || 0) };
