@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import {
@@ -21,12 +22,15 @@ const sale = (overrides = {}) => ({
 })
 
 test("shared hyperlocal metrics module matches the app source file byte-for-byte", () => {
+  const content = readFileSync(new URL("../src/hyperlocal/market-metrics.mjs", import.meta.url), "utf8")
+  assert.equal(
+    createHash("sha256").update(content).digest("hex"),
+    "429e562e8b92a3606857baed7c66ff695be63df0b32f40c0f79f0656951bf53f",
+    "shared hyperlocal metrics module drifted from OpenList lib/ppr-hyperlocal-metrics.mjs",
+  )
   const appPath = process.env.OPENLIST_HYPERLOCAL_METRICS_PATH
   if (!appPath) return
-  assert.equal(
-    readFileSync(new URL("../src/hyperlocal/market-metrics.mjs", import.meta.url), "utf8"),
-    readFileSync(appPath, "utf8"),
-  )
+  assert.equal(content, readFileSync(appPath, "utf8"))
 })
 
 test("hyperlocal profiles exclude non-market records and apply conservative thresholds", () => {

@@ -8,10 +8,28 @@ const PAGE = 1000
 const errors = []
 const assert = (condition, message) => { if (!condition) errors.push(message) }
 
-async function get(path) {
-  const response = await fetch(`${url}/rest/v1/${path}`, { headers })
+async function get(path, extraHeaders = {}) {
+  const response = await fetch(`${url}/rest/v1/${path}`, { headers: { ...headers, ...extraHeaders } })
   if (!response.ok) throw new Error(`Supabase ${response.status}: ${(await response.text()).slice(0, 180)}`)
   return response.json()
+}
+async function postJson(path, body) {
+  const response = await fetch(`${url}/rest/v1/${path}`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json", Prefer: "return=representation" },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) throw new Error(`Supabase RPC ${response.status}: ${(await response.text()).slice(0, 180)}`)
+  return response.json()
+}
+async function fetchRange(path, map = rows => rows) {
+  const output = []
+  for (let offset = 0; offset < 300000; offset += PAGE) {
+    const rows = await get(path, { Range: `${offset}-${offset + PAGE - 1}` })
+    output.push(...map(rows))
+    if (rows.length < PAGE) break
+  }
+  return output
 }
 async function count(path) {
   const response = await fetch(`${url}/rest/v1/${path}`, { headers: { ...headers, Prefer: "count=exact", Range: "0-0" } })
@@ -81,21 +99,9 @@ for (const profile of profiles) {
 
 // Validate neighbor and comparison references in bounded samples/pages.
 const neighborCount = await count("ppr_hyperlocal_neighbors?select=*&limit=1")
-const neighborRows = []
-{
-  let last = null
-  for (let page = 0; page < 200; page += 1) {
-    const params = new URLSearchParams()
-    params.set("select", "scope_type,scope_key,neighbor_type,neighbor_key,distance_m")
-    params.set("order", "scope_key.asc,neighbor_key.asc")
-    params.set("limit", String(PAGE))
-    if (last) params.append("scope_key", `gt.${last}`)
-    const rows = await get(`ppr_hyperlocal_neighbors?${params.toString()}`)
-    neighborRows.push(...rows)
-    if (rows.length < PAGE) break
-    last = rows[rows.length - 1].scope_key
-  }
-}
+const neighborRows = await fetchRange(
+  "ppr_hyperlocal_neighbors?select=scope_type,scope_key,neighbor_type,neighbor_key,distance_m&order=scope_type.asc,scope_key.asc,neighbor_type.asc,neighbor_key.asc",
+)
 for (const row of neighborRows) {
   assert(byRef.has(`${row.scope_type}:${row.scope_key}`), `neighbor source missing ${row.scope_type}:${row.scope_key}`)
   assert(byRef.has(`${row.neighbor_type}:${row.neighbor_key}`), `neighbor target missing ${row.neighbor_type}:${row.neighbor_key}`)
@@ -143,6 +149,30 @@ const cohort = {
   newBuildHeavy: topBy(["town", "estate"], profile => profile.payload.period36.newBuildShare !== null && profile.payload.period36.newBuildShare >= 0.4 && (profile.payload.period36.newBuild.registeredCount + profile.payload.period36.secondHand.registeredCount) >= 24, profile => profile.payload.period36.newBuildShare ?? 0),
 }
 
+// Exercise the two bounded service-role RPCs with representative stored keys/coordinates.
+const recentRpcProfile = profiles.find(profile => (profile.scope_type === "street" || profile.scope_type === "estate") && profile.payload.period36.registeredCount >= 2)
+let recentRpcRows = 0
+if (recentRpcProfile) {
+  const rows = await postJson("rpc/openlist_ppr_hyperlocal_recent_sales", {
+    p_market_ids: [recentRpcProfile.scope_key],
+    p_limit: 12,
+  })
+  assert(Array.isArray(rows) && rows.length > 0 && rows.length <= 12, "recent sales RPC bounds")
+  recentRpcRows = Array.isArray(rows) ? rows.length : 0
+}
+const nearbyRpcProfile = profiles.find(profile => profile.coordinate_basis === "sale_coordinates_reliable" && profile.latitude !== null && profile.longitude !== null)
+let nearbyRpcRows = 0
+if (nearbyRpcProfile) {
+  const rows = await postJson("rpc/openlist_ppr_hyperlocal_nearby_profiles", {
+    p_lat: nearbyRpcProfile.latitude,
+    p_lng: nearbyRpcProfile.longitude,
+    p_radius_km: 2,
+    p_limit: 8,
+  })
+  assert(Array.isArray(rows) && rows.length >= 1 && rows.length <= 8, "nearby profiles RPC bounds")
+  nearbyRpcRows = Array.isArray(rows) ? rows.length : 0
+}
+
 const summary = {
   profiles: profiles.length,
   scopeTypes: types,
@@ -161,6 +191,7 @@ const summary = {
   }, {}),
   sampleContainers: samplesCount,
   states: state,
+  rpcChecks: { recentSalesRows: recentRpcRows, nearbyProfileRows: nearbyRpcRows },
   cohort,
   errors,
   passed: errors.length === 0,
