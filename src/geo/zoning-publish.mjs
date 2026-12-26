@@ -310,20 +310,31 @@ export async function publishFeatureBatches({
       ),
       prepared as (
         select base.*,
-               st_collectionextract(st_makevalid(st_snaptogrid(simple_wgs84, 0.000001)), 3) as snapped_geom,
-               st_collectionextract(st_makevalid(simple_wgs84), 3) as plain_geom
+               st_multi(st_collectionextract(st_makevalid(st_snaptogrid(simple_wgs84, 0.000001)), 3)) as snapped_raw,
+               st_multi(st_collectionextract(st_makevalid(simple_wgs84), 3)) as plain_raw
         from base
+      ),
+      repaired as (
+        select base.*,
+               st_multi(st_collectionextract(st_makevalid(st_geomfromgeojson(st_asgeojson(snapped_raw, 9))), 3)) as snapped_geom,
+               st_multi(st_collectionextract(st_makevalid(st_geomfromgeojson(st_asgeojson(plain_raw, 9))), 3)) as plain_geom,
+               st_multi(st_collectionextract(st_makevalid(st_geomfromgeojson(st_asgeojson(raw_wgs84, 9))), 3)) as raw_geom
+        from prepared base
       )
       select feature_key, attributes, feature_hash,
              st_asgeojson(
                case
-                 when not coalesce(st_isempty(snapped_geom), true) and st_isvalid(snapped_geom) then snapped_geom
-                 when not coalesce(st_isempty(plain_geom), true) and st_isvalid(plain_geom) then plain_geom
-                 else st_collectionextract(st_makevalid(raw_wgs84), 3)
+                 when not coalesce(st_isempty(snapped_geom), true)
+                   and st_isvalid(snapped_geom)
+                   and st_area(snapped_geom) > 0 then snapped_geom
+                 when not coalesce(st_isempty(plain_geom), true)
+                   and st_isvalid(plain_geom)
+                   and st_area(plain_geom) > 0 then plain_geom
+                 else raw_geom
                end,
                9
              )::jsonb as geometry
-      from prepared
+      from repaired
       order by feature_key
     `, [snapshot.snapshot_id, lastKey, tolerance, remaining]);
     if (!rows.length) break;
