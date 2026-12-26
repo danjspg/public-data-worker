@@ -616,7 +616,7 @@ export async function loadExistingPublishedRows(supabase, applicationIds) {
     const chunk = ids.slice(offset, offset + 40);
     const { data, error } = await supabase
       .from('planning_application_geo_enrichment')
-      .select('planning_application_id,enrichment,method,computed_at')
+      .select('planning_application_id,enrichment,method,computed_at,updated_at,dataset_versions')
       .in('planning_application_id', chunk);
     if (error) {
       if (/42P01|does not exist|schema cache|PGRST205/i.test(`${error.code || ''} ${error.message || ''}`)) return map;

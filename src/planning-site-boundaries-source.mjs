@@ -156,8 +156,9 @@ export async function fetchArcGisJson(url, {
       }
       const data = await response.json()
       if (data?.error) {
+        const errorDetail = JSON.stringify(data.error).slice(0, 200)
         const retryable = !data.error.code || data.error.code === 429 || data.error.code >= 500
-        throw new ArcGisRequestError(`ArcGIS error: ${data.error.message || data.error.code || "unknown"}`, { retryable, status: Number(data.error.code) || null })
+        throw new ArcGisRequestError(`ArcGIS error: ${data.error.message || data.error.code || "unknown"} [${errorDetail}]`, { retryable, status: Number(data.error.code) || null, body: errorDetail })
       }
       return data
     } catch (error) {
