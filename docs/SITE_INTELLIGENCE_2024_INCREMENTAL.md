@@ -72,12 +72,22 @@ statement timeout; aggregate artifact stored at
   source metadata only is fetched when unchanged; on-demand official envelopes
   avoid full national downloads for incremental work.
 - **Resumability and recovery:** durable `worker_jobs` checkpoints
-  (`geo:precompute:incremental`, `...:reconcile-point-rows`, `...:reconcile-gaps`)
+  (`geo:precompute:incremental`, `...:reconcile-provenance`,
+  `...:reconcile-point-rows`, `...:reconcile-gaps`)
   advance only after verified bounded publication; failures keep the last
   successful cursor and next scheduled run resumes automatically. Failed runs
   create/update `[Automated] National geo incremental enrichment failed` in the
   worker repository and success auto-closes it. Point-row reconciliation and
   recent coverage-gap sweep automatically recover gaps/failed batches.
+- **Boundary provenance reconciliation:** the incremental publication run also
+  reconciles rows whose stored boundary method lacks a verified active boundary
+  and boundary-screening items, point rows that now have a canonical boundary,
+  and boundary rows whose canonical boundary changed after enrichment. The
+  site-history dataset no longer emits a boundary method when unavailable, and
+  merge logic derives the screening basis from geometric result items rather
+  than misclassifying point-only rows as boundary-based. Cork City slashed
+  (`26/45088`) and legacy slashless (`2645088`) references both match APAS
+  canonical keys through the shared worker/database matcher.
 - **Data protections:** canonical `geom_source` geometry is used unsimplified
   for analysis (including multipart boundaries, access corridors and ancillary
   works); overlays only are simplified/clipped for display. Merge logic never
