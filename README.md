@@ -56,6 +56,18 @@ National Planning Application Sites (NPAD) and official Cork City APAS polygon i
 
 The workflow needs one repository secret: `WORKER_DATABASE_URL`.
 
+## Hyperlocal Sold Prices profiles
+
+`.github/workflows/hyperlocal-profiles-refresh.yml` builds compact precomputed
+Sold Prices market profiles, reliable-centre neighbours and curated comparison
+snapshots for OpenList's Nearby sold prices, Local Lens and comparison tools.
+Weekly incremental runs follow the Wednesday PPR publication; a monthly full
+rebuild reconciles amendments, nested estates and snapshots. A monthly read-only
+validation workflow checks profile invariants and coverage. Heavy aggregation
+runs on free standard GitHub-hosted runners; production Supabase receives only
+compact service-role read models and no addresses, Eircodes or sale IDs. See
+`docs/HYPERLOCAL_SOLD_PRICES.md`.
+
 ## Local setup
 
 1. Install Node.js 22 or newer.

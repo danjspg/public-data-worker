@@ -118,43 +118,58 @@ async function fetchPaged({ table, select, filters = [], order, keyset, limit = 
 }
 
 async function fetchCountySales(county, asOf, onRows) {
-  // Use the (county, date_of_sale) index directly. A page can end in the
-  // middle of one date, so finish that date with a tiny id-ordered remainder
-  // query before continuing with strictly later dates. No OR predicate is used.
-  let lastDate = null
-  let remainder = null
+  // Order only by date_of_sale so the (county, date_of_sale) index can satisfy
+  // the page directly. Ordering by id as well forces a whole-county sort and
+  // hits statement timeouts on large counties. A page can end mid-date, so
+  // fetch the complete boundary date separately (id keyset, small range) and
+  // continue from strictly earlier dates, processing each sale exactly once.
+  const select = "id,county,area_slug,address_raw,verified_parent_slug,date_of_sale,price_eur,not_full_market_price,vat_exclusive,is_new_dwelling,property_key,property_sale_count"
+  let cursorDate = null
   let total = 0
+  const deliver = async rows => {
+    if (!rows.length) return
+    total += rows.length
+    await onRows(rows, total)
+  }
+  const fetchWholeDate = async date => {
+    let lastId = null
+    for (let page = 0; page < 200; page += 1) {
+      const params = new URLSearchParams()
+      params.set("select", select)
+      params.set("order", "id.asc")
+      params.set("limit", String(PAGE_SIZE))
+      params.append("county", `eq.${county}`)
+      params.append("date_of_sale", `eq.${date}`)
+      if (lastId !== null) params.append("id", `gt.${lastId}`)
+      const rows = await restJson(`ppr_sales?${params.toString()}`)
+      if (!Array.isArray(rows)) throw new Error("Expected ppr_sales array")
+      await deliver(rows)
+      if (rows.length < PAGE_SIZE) return
+      lastId = rows[rows.length - 1].id
+      if (!lastId) throw new Error("Missing ppr_sales id keyset value")
+    }
+    throw new Error("Excessive pages for a single ppr_sales date")
+  }
   for (let page = 0; page < 8000; page += 1) {
     const params = new URLSearchParams()
-    params.set("select", "id,county,area_slug,address_raw,verified_parent_slug,date_of_sale,price_eur,not_full_market_price,vat_exclusive,is_new_dwelling,property_key,property_sale_count")
+    params.set("select", select)
+    params.set("order", "date_of_sale.desc")
     params.set("limit", String(PAGE_SIZE))
     params.append("county", `eq.${county}`)
-    if (remainder) {
-      params.set("order", "id.asc")
-      params.append("date_of_sale", `eq.${remainder.date}`)
-      params.append("id", `gt.${remainder.id}`)
-    } else {
-      params.set("order", "date_of_sale.asc,id.asc")
-      params.append("date_of_sale", lastDate === null ? "gte.2010-01-01" : `gt.${lastDate}`)
-      params.append("date_of_sale", `lte.${asOf}`)
-    }
+    params.append("date_of_sale", cursorDate === null ? `lte.${asOf}` : `lt.${cursorDate}`)
+    params.append("date_of_sale", "gte.2010-01-01")
     const rows = await restJson(`ppr_sales?${params.toString()}`)
     if (!Array.isArray(rows)) throw new Error("Expected ppr_sales array")
-    total += rows.length
-    if (rows.length) await onRows(rows, total)
-    if (remainder) {
-      if (rows.length < PAGE_SIZE) {
-        remainder = null
-        continue
-      }
-      remainder = { date: remainder.date, id: rows[rows.length - 1].id }
-      continue
-    }
+    if (!rows.length) return total
+    const boundary = rows[rows.length - 1].date_of_sale
+    if (!boundary) throw new Error("Missing ppr_sales boundary date")
+    // Only process rows strictly newer than the boundary date; the full
+    // boundary date is read below so partial same-date pages cannot skip rows.
+    const complete = rows.filter(row => row.date_of_sale && row.date_of_sale > boundary)
+    await deliver(complete)
+    await fetchWholeDate(boundary)
     if (rows.length < PAGE_SIZE) return total
-    const last = rows[rows.length - 1]
-    if (!last.date_of_sale || !last.id) throw new Error("Missing ppr_sales keyset value")
-    lastDate = last.date_of_sale
-    remainder = { date: last.date_of_sale, id: last.id }
+    cursorDate = boundary
   }
   throw new Error("Excessive pages on ppr_sales")
 }

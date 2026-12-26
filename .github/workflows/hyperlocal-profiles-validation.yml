@@ -1,0 +1,33 @@
+name: "[PUBLIC] Hyperlocal Sold Prices validation"
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 1 * *"
+  push:
+    branches: [feat/hyperlocal-sold-prices]
+    paths:
+      - "src/hyperlocal/validate-profiles.mjs"
+      - ".github/workflows/hyperlocal-profiles-validation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hyperlocal-profiles-validation
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate hyperlocal profile read models
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node src/hyperlocal/validate-profiles.mjs
