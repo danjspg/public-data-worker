@@ -110,7 +110,9 @@ jobs:
           ZONING_PREVIEW_LIMIT: ${{ inputs.preview_limit }}
         run: |
           set -euo pipefail
-          node src/geo/zoning-publish.mjs --preview --layer="${LAYER:all}" --batch-size="$BATCH_SIZE" --locality-limit="$LOCALITY_LIMIT" ${PREVIEW_LIMIT:+--limit="$PREVIEW_LIMIT"}
+          args=(--preview --layer="${LAYER:-all}" --batch-size="$BATCH_SIZE" --locality-limit="$LOCALITY_LIMIT")
+          if [[ -n "$PREVIEW_LIMIT" ]]; then args+=(--limit="$PREVIEW_LIMIT"); fi
+          node src/geo/zoning-publish.mjs "${args[@]}"
   publish:
     if: ${{ inputs.publish && github.ref == 'refs/heads/main' && vars.PLANNING_ZONING_PUBLISH_ENABLED == 'true' }}
     runs-on: ubuntu-latest
@@ -184,4 +186,4 @@ jobs:
           ZONING_LOCALITY_TARGET_LIMIT: ${{ inputs.locality_limit }}
         run: |
           set -euo pipefail
-          node src/geo/zoning-publish.mjs --publish --layer="${LAYER:all}" --batch-size="$BATCH_SIZE" --locality-limit="$LOCALITY_LIMIT"
+          node src/geo/zoning-publish.mjs --publish --layer="${LAYER:-all}" --batch-size="$BATCH_SIZE" --locality-limit="$LOCALITY_LIMIT"
