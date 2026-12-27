@@ -298,6 +298,23 @@ test('credential expiry monitoring reports green/amber/red and never treats miss
   assert.equal(credentials.expiryStatus, 'red');
 });
 
+test('replay evidence distinguishes isolated historical replay from live incidents and production release', () => {
+  const evidence = JSON.parse(readFileSync(join(repoPath('agents'), 'replay-evidence.json'), 'utf8'));
+  const first = evidence.replays?.[0];
+  assert.ok(first, 'expected first replay evidence');
+  assert.equal(first.classification, 'isolated_historical_replay');
+  assert.equal(first.notLiveIncident, true);
+  assert.equal(first.mergedToMain, false);
+  assert.equal(first.mergedToReplayBranch, true);
+  assert.equal(first.independentReview, true);
+  assert.equal(first.reviewDecision, 'approved');
+  assert.equal(first.recoveryVerified, true);
+  assert.equal(first.incidentResolutionMode, 'replay_demonstration');
+  assert.equal(first.productionReleaseEligible, false);
+  assert.equal(first.productionReleasePerformed, false);
+  assert.equal(first.validation.replayVerification.passed, true);
+});
+
 test('first evidence-backed product report exists with at most five fully specified recommendations', () => {
   const reportPath = join(process.cwd(), 'agents', 'product', 'reports', '2026-12-27-initial-report.md');
   const text = readFileSync(reportPath, 'utf8');
