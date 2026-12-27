@@ -18,25 +18,76 @@ const REVIEW_SCHEMA = {
   type: 'object',
   required: ['decision', 'summary', 'findings', 'requiresOwnerApproval', 'confidence'],
   properties: {
-    decision: { type: 'string', enum: ['approved', 'changes_requested', 'blocked'] },
-    summary: { type: 'string', minLength: 5, maxLength: 1200 },
+    decision: { type: 'string', minLength: 2, maxLength: 40 },
+    summary: { type: 'string', minLength: 5, maxLength: 1600 },
     findings: {
       type: 'array', maxItems: 12,
       items: {
         type: 'object',
         required: ['severity', 'category', 'file', 'message'],
         properties: {
-          severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'info'] },
-          category: { type: 'string', enum: ['security', 'privacy', 'quality', 'data_accuracy', 'configuration_drift', 'migration_safety', 'release_integrity', 'agent_compliance'] },
-          file: { type: 'string', maxLength: 240 },
-          message: { type: 'string', minLength: 5, maxLength: 500 },
+          severity: { type: 'string', minLength: 1, maxLength: 40 },
+          category: { type: 'string', minLength: 1, maxLength: 60 },
+          file: { type: 'string', maxLength: 300 },
+          message: { type: 'string', minLength: 3, maxLength: 800 },
         },
       },
     },
-    requiresOwnerApproval: { type: 'boolean' },
-    confidence: { type: 'number', minimum: 0, maximum: 1 },
+    // Normalized after validation so harmless synonym wording from the reviewer
+    // does not discard an otherwise substantive review.
+    requiresOwnerApproval: {},
+    confidence: {},
   },
 };
+
+function normalizeReviewDecision(value) {
+  const normalized = String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (['approved', 'approve', 'pass', 'lgtm', 'approved_with_findings', 'approve_with_findings'].includes(normalized)) return 'approved';
+  if (['changes_requested', 'request_changes', 'need_changes', 'needs_changes', 'revise', 'revision_required'].includes(normalized)) return 'changes_requested';
+  if (['blocked', 'block', 'reject', 'rejected', 'deny', 'denied'].includes(normalized)) return 'blocked';
+  return 'blocked';
+}
+
+function normalizeReviewSeverity(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (['critical', 'blocker', 'urgent', 'severe'].includes(normalized)) return 'critical';
+  if (['high', 'major', 'important'].includes(normalized)) return 'high';
+  if (['medium', 'moderate'].includes(normalized)) return 'medium';
+  if (['low', 'minor', 'trivial'].includes(normalized)) return 'low';
+  return 'info';
+}
+
+function normalizeReviewCategory(value) {
+  const normalized = String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (normalized.includes('security') || normalized.includes('secret')) return 'security';
+  if (normalized.includes('privacy')) return 'privacy';
+  if (normalized.includes('data') || normalized.includes('accuracy')) return 'data_accuracy';
+  if (normalized.includes('config') || normalized.includes('drift')) return 'configuration_drift';
+  if (normalized.includes('migration')) return 'migration_safety';
+  if (normalized.includes('release') || normalized.includes('integrity')) return 'release_integrity';
+  if (normalized.includes('agent') || normalized.includes('compliance')) return 'agent_compliance';
+  return 'quality';
+}
+
+function normalizeReview(value) {
+  const findings = (Array.isArray(value.findings) ? value.findings : []).slice(0, 12).map((finding) => ({
+    severity: normalizeReviewSeverity(finding?.severity),
+    category: normalizeReviewCategory(finding?.category),
+    file: String(finding?.file ?? '').slice(0, 300),
+    message: String(finding?.message ?? '').slice(0, 800),
+  }));
+  const confidenceNumber = Number(value.confidence);
+  const confidence = Number.isFinite(confidenceNumber) ? Math.min(1, Math.max(0, confidenceNumber)) : 0.5;
+  const ownerRaw = value.requiresOwnerApproval;
+  const requiresOwnerApproval = ownerRaw === true || String(ownerRaw).trim().toLowerCase() === 'true';
+  return {
+    decision: normalizeReviewDecision(value.decision),
+    summary: String(value.summary ?? '').slice(0, 1600),
+    findings,
+    requiresOwnerApproval,
+    confidence,
+  };
+}
 
 function parseArgs(argv) {
   const args = { taskId: process.env.ENGINEERING_TASK_ID, targetDir: process.env.TARGET_REPO_DIR, runnerDir: process.env.RUNNER_REPO_DIR, repo: process.env.GITHUB_REPOSITORY };
@@ -497,7 +548,7 @@ async function main() {
       console.log(JSON.stringify({ ok: true, deferred: true, reason: task.deferral.reason, taskId: task.taskId }));
       return;
     }
-    let reviewerClient;
+    let reviewSettled = false;
     try {
       const reviewModel = validateModelName(env.OPENCODE_MODEL || policies.llm?.opencode?.model || policies.llm?.defaultModel || 'opencode-go/deepseek-v4.1-flash');
       const systemPrompt = [
@@ -515,7 +566,9 @@ async function main() {
         '',
         wrapUntrusted('validation_evidence', { commands: validation.commands, replayVerification: validation.replayVerification, files: task.changedFiles, scopeRisks: scope.risks, scopeReasons: scope.reasons }, { maxChars: 8000 }),
         '',
-        'Return JSON: {decision,summary,findings:[{severity,category,file,message}],requiresOwnerApproval,confidence}',
+        'Return ONLY a JSON object with exactly these fields:',
+        '{"decision":"approved" | "changes_requested" | "blocked","summary":"concise review summary","findings":[{"severity":"critical" | "high" | "medium" | "low" | "info","category":"security" | "privacy" | "quality" | "data_accuracy" | "configuration_drift" | "migration_safety" | "release_integrity" | "agent_compliance","file":"relative/path","message":"specific finding"}],"requiresOwnerApproval":false,"confidence":0.9}',
+        'Use only the listed decision, severity and category values verbatim. Use an empty findings array when there are no findings.',
       ].join('\n');
       const raw = await runOpenCodeInference({
         messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }],
@@ -524,11 +577,12 @@ async function main() {
         baseEnv: env,
         timeoutMs: 180000,
       });
+      reviewSettled = true;
       await store.settleBudget({ dayKey: reviewBudget.dayKey, monthKey: reviewBudget.monthKey, reservedTokens: reviewBudget.estimate, actualTokens: raw.usage?.totalTokens || 0, actualCostUsd: raw.providerCostUsd ?? 0 });
       await recordUsage({ store, agentId: 'quality-security', purpose: 'engineering_code_review', taskId: task.taskId, provider: 'opencode', model: raw.model, usage: raw.usage, providerCostUsd: raw.providerCostUsd ?? 0, estimatedEquivalentCostUsd: estimateCostUsd(raw.usage, reviewBudget.pricing), allowance, now: new Date() });
       const parsed = parseModelJson(raw.content, REVIEW_SCHEMA);
-      if (!parsed.ok) throw new Error(`Independent review schema invalid: ${parsed.errors.slice(0, 3).join('; ')}`);
-      const reviewValue = parsed.value;
+      if (!parsed.ok) throw new Error(`Independent review schema invalid: ${parsed.errors.slice(0, 6).join('; ')}`);
+      const reviewValue = normalizeReview(parsed.value);
       const diffSha256 = diff?.diffSha256;
       review = {
         reviewKind: 'engineering_code_review',
@@ -553,8 +607,8 @@ async function main() {
       await store.put('agent_review', `engineering:${task.taskId}:${diffSha256}`, { input: { taskId: task.taskId, diffSha256 }, result: review, status: 'completed', completedAt: review.reviewedAt });
       await store.put('agent_review', `pr:${task.repo}:${pr.number}:${headSha}`, { input: { repo: task.repo, prNumber: pr.number, headSha }, result: review, status: 'completed', completedAt: review.reviewedAt });
     } catch (error) {
-      await store.releaseBudget({ dayKey: reviewBudget.dayKey, monthKey: reviewBudget.monthKey, reservedTokens: reviewBudget.estimate }).catch(() => {});
-      review = { reviewKind: 'engineering_code_review', reviewerAgent: 'quality-security', implementerAgent: task.implementerAgent, independent: true, decision: 'blocked', summary: `Review failed: ${redactString(error.message).slice(0, 250)}`, findings: [{ severity: 'high', category: 'quality', file: '', message: 'Independent review could not complete' }], requiresOwnerApproval: true, reviewedAt: new Date().toISOString(), createdAt: new Date().toISOString(), repo: task.repo, prNumber: pr.number, taskId: task.taskId, diffSha256: diff?.diffSha256 };
+      if (!reviewSettled) await store.releaseBudget({ dayKey: reviewBudget.dayKey, monthKey: reviewBudget.monthKey, reservedTokens: reviewBudget.estimate }).catch(() => {});
+      review = { reviewKind: 'engineering_code_review', reviewerAgent: 'quality-security', implementerAgent: task.implementerAgent, independent: true, decision: 'blocked', summary: `Review failed: ${redactString(error.message).slice(0, 500)}`, findings: [{ severity: 'high', category: 'quality', file: '', message: 'Independent review could not complete' }], requiresOwnerApproval: true, reviewedAt: new Date().toISOString(), createdAt: new Date().toISOString(), repo: task.repo, prNumber: pr.number, taskId: task.taskId, diffSha256: diff?.diffSha256 };
     }
     task.review = review;
     task.status = review.decision === 'approved' ? 'reviewed' : 'review_changes_requested';

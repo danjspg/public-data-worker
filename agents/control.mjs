@@ -115,7 +115,7 @@ async function main() {
       const row = await store.get('agent_engineering_task', args.taskId);
       if (!row) throw new Error(`Unknown engineering task ${args.taskId}`);
       const task = { ...row.result };
-      if (task.status !== 'failed') throw new Error(`Only failed tasks can be resumed; current status ${task.status}`);
+      if (!['failed', 'review_changes_requested'].includes(task.status)) throw new Error(`Only failed or review-retryable tasks can be resumed; current status ${task.status}`);
       if (!task.branchName) throw new Error('Task has no pushed branch to resume');
       const previousStatus = task.status;
       task.status = 'queued';
