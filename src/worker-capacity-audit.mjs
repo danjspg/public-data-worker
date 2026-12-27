@@ -55,6 +55,12 @@ try {
            (select coalesce(max(extract(epoch from now() - query_start)), 0)::int from pg_stat_activity where state = 'active' and pid <> pg_backend_pid()) as longest_active_seconds
   `);
 
+  report.uptime = await q(`
+    select pg_postmaster_start_time() as postmaster_start_time,
+           pg_conf_load_time() as config_load_time,
+           now() - pg_postmaster_start_time() as postmaster_uptime
+  `);
+
   report.neonSettings = await q(`
     select name, setting from pg_settings
     where name ilike '%neon%' or name ilike '%branch%' or name ilike '%project%'
@@ -214,6 +220,110 @@ try {
     group by job_type
     order by updated_24h desc, count(*) desc
     limit 40
+  `);
+
+  report.relationLayout = await q(`
+    select n.nspname as schema_name, c.relname,
+           pg_relation_size(c.oid)::bigint as heap_bytes,
+           case when c.reltoastrelid <> 0 then pg_relation_size(c.reltoastrelid) else 0 end::bigint as toast_bytes,
+           pg_indexes_size(c.oid)::bigint as index_bytes,
+           pg_total_relation_size(c.oid)::bigint as total_bytes,
+           case when c.reltoastrelid <> 0 then t.relname else null end as toast_name,
+           coalesce(ts.n_live_tup, 0)::bigint as toast_live_rows,
+           coalesce(ts.n_dead_tup, 0)::bigint as toast_dead_rows,
+           ts.last_autovacuum as toast_last_autovacuum,
+           ts.last_vacuum as toast_last_vacuum
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    left join pg_class t on t.oid = c.reltoastrelid
+    left join pg_stat_all_tables ts on ts.relid = c.reltoastrelid
+    where c.relkind in ('r','m','p')
+      and n.nspname = 'public'
+    order by pg_total_relation_size(c.oid) desc
+  `);
+
+  report.workItemsLogicalPayload = await q(`
+    select coalesce(job_type, '(unknown)') as job_type,
+           count(*)::bigint as rows,
+           count(*) filter (where result is not null)::bigint as result_rows,
+           count(*) filter (where applied_at is not null)::bigint as applied_rows,
+           count(*) filter (where applied_at is not null and applied_at < now() - interval '6 hours')::bigint as applied_older_6h,
+           min(applied_at) as oldest_applied,
+           max(applied_at) as newest_applied,
+           coalesce(sum(octet_length(input::text)), 0)::bigint as input_text_bytes,
+           coalesce(sum(octet_length(result::text)), 0)::bigint as result_text_bytes,
+           coalesce(sum(octet_length(coalesce(last_error,''))), 0)::bigint as error_text_bytes,
+           max(coalesce(octet_length(result::text), 0))::int as max_result_text_bytes
+    from work_items
+    group by job_type
+    order by sum(octet_length(input::text)) + sum(coalesce(octet_length(result::text), 0)) + sum(octet_length(coalesce(last_error,''))) desc
+  `);
+
+  report.workItemsCompactionCandidates = await q(`
+    select job_type, count(*)::bigint as candidates
+    from work_items
+    where applied_at is not null
+      and applied_at < now() - interval '6 hours'
+      and (result is not null or input <> '{}'::jsonb or last_error is not null)
+      and coalesce(result->>'lifecycle_observation_compacted','false') != 'true'
+    group by job_type order by candidates desc
+  `);
+
+  report.workItemsRecentGrowth = await q(`
+    select date_trunc('day', created_at)::date as day,
+           count(*)::bigint as rows,
+           count(*) filter (where job_type like 'agent_%')::bigint as agent_rows,
+           coalesce(sum(octet_length(result::text)), 0)::bigint as result_text_bytes,
+           coalesce(sum(case when job_type like 'agent_%' then octet_length(result::text) else 0 end), 0)::bigint as agent_result_text_bytes
+    from work_items
+    where created_at >= now() - interval '14 days'
+    group by 1 order by 1 desc
+  `);
+
+  report.planningProfessionalEvidence = await q(`
+    select 'planning_professional_evidence' as table_name,
+           count(*)::bigint as rows,
+           count(distinct application_id)::bigint as distinct_applications,
+           count(distinct application_id || ':' || role || ':' || raw_name_normalized || ':' || source_family)::bigint as distinct_keys,
+           coalesce(sum(octet_length(coalesce(raw_name,'')) + octet_length(coalesce(raw_name_normalized,'')) + octet_length(coalesce(source_url,''))),0)::bigint as text_bytes,
+           min(first_seen_at) as oldest_first_seen, max(first_seen_at) as newest_first_seen,
+           min(last_seen_at) as oldest_last_seen, max(last_seen_at) as newest_last_seen
+    from planning_professional_evidence
+    union all
+    select 'planning_professional_canonical_evidence',
+           count(*)::bigint,
+           count(distinct application_id)::bigint,
+           count(distinct application_id || ':' || role || ':' || professional_key || ':' || source_family || ':' || raw_name)::bigint,
+           coalesce(sum(octet_length(coalesce(professional_key,'')) + octet_length(coalesce(canonical_name,'')) + octet_length(coalesce(raw_name,''))),0)::bigint,
+           min(first_seen_at), max(first_seen_at), min(last_seen_at), max(last_seen_at)
+    from planning_professional_canonical_evidence
+  `);
+
+  report.changeEventsByType = await q(`
+    select event_type,
+           count(*)::bigint as rows,
+           count(*) filter (where delivered_at is null)::bigint as undelivered,
+           count(*) filter (where delivered_at is not null)::bigint as delivered,
+           min(detected_at) as oldest_detected, max(detected_at) as newest_detected,
+           min(delivered_at) as oldest_delivered, max(delivered_at) as newest_delivered
+    from change_events group by event_type order by rows desc
+  `);
+
+  report.pprAppliedHashesByYear = await q(`
+    select year, count(*)::bigint as rows, min(applied_at) as oldest_applied, max(applied_at) as newest_applied
+    from ppr_applied_hashes group by year order by year
+  `);
+
+  report.sourceStatePrefixDetail = await q(`
+    select split_part(source_key, ':', 1) as prefix,
+           count(*)::bigint as rows,
+           count(*) filter (where updated_at < now() - interval '30 days')::bigint as older_30d,
+           count(*) filter (where updated_at < now() - interval '90 days')::bigint as older_90d,
+           min(first_seen_at) as oldest_first_seen, max(first_seen_at) as newest_first_seen,
+           min(last_seen_at) as oldest_last_seen, max(last_seen_at) as newest_last_seen,
+           min(updated_at) as oldest_updated, max(updated_at) as newest_updated,
+           coalesce(sum(octet_length(state::text)),0)::bigint as state_text_bytes
+    from source_state group by 1 order by rows desc
   `);
 
   report.workerJobs = await q(`
