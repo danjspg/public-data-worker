@@ -92,12 +92,14 @@ function cleanValidationEnv() {
 
 function runClean(command, args, { cwd, timeoutMs = 600000 } = {}) {
   const env = cleanValidationEnv();
-  const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  const combined = `${result.stdout || ''}\n${result.stderr || ''}`;
   return {
     status: result.status,
     signal: result.signal,
-    stdout: redactString(result.stdout || '').slice(0, 20000),
-    stderr: redactString(result.stderr || '').slice(0, 8000),
+    // Keep the actual tail of combined output; TAP failure summaries are at the
+    // end, so taking the head previously hid the failing test from feedback.
+    output: redactString(combined.slice(-60000)).slice(-20000),
   };
 }
 
@@ -315,7 +317,7 @@ async function main() {
         const equivalentCost = estimateCostUsd(usage, budget.pricing);
         await store.settleBudget({ dayKey: budget.dayKey, monthKey: budget.monthKey, reservedTokens: budget.estimate, actualTokens, actualCostUsd: result.providerCostUsd ?? 0 });
         await recordUsage({ store, agentId: task.implementerAgent, purpose: `engineering_round_${round}`, taskId: task.taskId, provider: 'opencode', model: result.model, usage, providerCostUsd: result.providerCostUsd ?? 0, estimatedEquivalentCostUsd: equivalentCost, allowance, now: new Date() });
-        agentOutput = { summary: redactString(result.content || '').slice(0, 1000), tokens: actualTokens, providerCostUsd: result.providerCostUsd ?? 0, estimatedEquivalentCostUsd: equivalentCost, model: result.model };
+        agentOutput = { summary: redactString(result.content || '').slice(0, 1000), tokens: actualTokens, providerTokens: Number(usage.totalTokens || 0), providerCostUsd: result.providerCostUsd ?? 0, estimatedEquivalentCostUsd: equivalentCost, model: result.model };
       } catch (error) {
         await store.releaseBudget({ dayKey: budget.dayKey, monthKey: budget.monthKey, reservedTokens: budget.estimate }).catch(() => {});
         await recordUsage({ store, agentId: task.implementerAgent, purpose: `engineering_round_${round}`, taskId: task.taskId, provider: 'opencode', model, usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 }, providerCostUsd: 0, estimatedEquivalentCostUsd: 0, allowance, status: 'error', errors: [redactString(error.message).slice(0, 300)], now: new Date() });
@@ -351,14 +353,14 @@ async function main() {
       validation = { passed: false, commands: [], replayVerification: null, ranAt: new Date().toISOString() };
       if (scope.allowed) {
         const install = runClean('npm', ['ci', '--no-audit', '--no-fund'], { cwd: worktree, timeoutMs: 420000 });
-        validation.commands.push({ command: 'npm ci --no-audit --no-fund', exitCode: install.status, output: (install.stderr || install.stdout || '').slice(-800) });
+        validation.commands.push({ command: 'npm ci --no-audit --no-fund', exitCode: install.status, output: (install.output || '').slice(-1200) });
         if (install.status === 0) {
           for (const commandString of task.validationCommands || []) {
             const parts = String(commandString).trim().split(/\s+/);
             const base = parts[0];
             if (!['npm', 'node', 'npx'].includes(base)) { validation.commands.push({ command: commandString, exitCode: 126, output: 'command_not_allowlisted' }); continue; }
             const result = runClean(parts[0], parts.slice(1), { cwd: worktree, timeoutMs: 600000 });
-            validation.commands.push({ command: commandString, exitCode: result.status, output: redactString(`${result.stdout || ''}\n${result.stderr || ''}`).slice(-1200) });
+            validation.commands.push({ command: commandString, exitCode: result.status, output: (result.output || '').slice(-4000) });
           }
         }
         if (task.replayVerification) {
@@ -367,7 +369,7 @@ async function main() {
       }
       validation.passed = scope.allowed && validation.commands.length > 0 && validation.commands.every((command) => command.exitCode === 0) && (validation.replayVerification ? validation.replayVerification.passed : true);
       validation.diffSha256 = diffSha256;
-      rounds.push({ round, agentSummary: agentOutput?.summary, tokens: agentOutput?.tokens, changedFiles: scope.files.map((file) => file.path), scopeAllowed: scope.allowed, validationPassed: validation.passed });
+      rounds.push({ round, agentSummary: agentOutput?.summary, tokens: agentOutput?.tokens, providerTokens: agentOutput?.providerTokens, changedFiles: scope.files.map((file) => file.path), scopeAllowed: scope.allowed, validationPassed: validation.passed });
       if (!scope.allowed || validation.passed) break;
     }
     task.rounds = rounds;
@@ -387,7 +389,7 @@ async function main() {
       task.status = 'validation_failed';
       task.updatedAt = new Date().toISOString();
       await store.put('agent_engineering_task', task.taskId, { input: taskRow.input, result: task, status: 'completed', completedAt: task.updatedAt });
-      console.log(JSON.stringify({ ok: false, taskId: task.taskId, status: task.status, validation: validation?.commands?.map((c) => ({ command: c.command, exitCode: c.exitCode })) }));
+      console.log(JSON.stringify({ ok: false, taskId: task.taskId, status: task.status, validation: validation?.commands?.map((c) => ({ command: c.command, exitCode: c.exitCode, outputTail: (c.output || '').slice(-1200) })) }));
       return;
     }
 

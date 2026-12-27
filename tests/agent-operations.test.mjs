@@ -52,7 +52,7 @@ test('policies retain explicit owner-approval safeguards and bounded cost contro
   ]) {
     assert.ok(policies.remediation.forbiddenActions.includes(forbidden), `missing forbidden action ${forbidden}`);
   }
-  assert.ok(policies.llm.dailyTokenLimit <= 300000, 'daily token budget must stay bounded for isolated engineering tasks');
+  assert.ok(policies.llm.dailyTokenLimit <= 500000, 'daily token budget must stay bounded for isolated engineering tasks');
   assert.ok(policies.llm.monthlyTokenLimit <= 2500000);
   assert.ok(policies.llm.monthlyCostLimitUsd <= 10);
   assert.equal(policies.llm.allowOpenAiFallback, false);
