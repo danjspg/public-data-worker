@@ -106,4 +106,7 @@ test("property boundaries workflow is manual/scheduled, source-only for builds a
   assert.doesNotMatch(buildJob, /secrets\./)
   assert.match(workflow, /wrangler@4\.177\.0/)
   assert.match(workflow, /2\.79\.0/)
+  assert.match(workflow, /Myrtleville intersecting freehold SP_IDs/)
+  assert.match(workflow, /Myrtleville subdivision\/baseline change visible/)
+  assert.match(workflow, /Subdivision\/baseline change visible/)
 })

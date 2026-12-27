@@ -72,7 +72,10 @@ jobs:
             `- Refresh needed: **${report.changed ? 'yes' : 'no'}** (${report.reason})`,
             `- Source stale warning: **${report.currency.stale ? 'yes' : 'no'}**`,
             `- Myrtleville 25/4466 baseline match: **${report.myrtleville?.matchesBaseline ? 'yes' : 'no'}**`,
-            `- Myrtleville containing SP_IDs: ${report.myrtleville?.containingFreeholdSpIds?.join(', ') || '(none)'}`,
+            `- Myrtleville containing freehold SP_IDs: ${report.myrtleville?.containingFreeholdSpIds?.join(', ') || '(none)'}`,
+            `- Myrtleville intersecting freehold SP_IDs: ${report.myrtleville?.intersectingFreeholdSpIds?.join(', ') || '(none)'}`,
+            `- Myrtleville intersecting leasehold SP_IDs: ${report.myrtleville?.intersectingLeaseholdSpIds?.join(', ') || '(none)'}`,
+            `- Myrtleville subdivision/baseline change visible: **${report.myrtleville?.matchesBaseline ? 'no' : 'yes'}**`,
           ]
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n')
           NODE
@@ -150,7 +153,11 @@ jobs:
             '### Myrtleville 25/4466 point check',
             '',
             '- Containing freehold SP_IDs: ' + (reconciliation.myrtleville?.containingFreeholdSpIds?.join(', ') || '(none)'),
+            '- Containing leasehold SP_IDs: ' + (reconciliation.myrtleville?.containingLeaseholdSpIds?.join(', ') || '(none)'),
+            '- Intersecting freehold SP_IDs: ' + (reconciliation.myrtleville?.intersectingFreeholdSpIds?.join(', ') || '(none)'),
+            '- Intersecting leasehold SP_IDs: ' + (reconciliation.myrtleville?.intersectingLeaseholdSpIds?.join(', ') || '(none)'),
             '- Baseline match: ' + String(reconciliation.myrtleville?.matchesBaseline),
+            '- Subdivision/baseline change visible: **' + (reconciliation.myrtleville?.matchesBaseline ? 'no' : 'yes') + '**',
           ]
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n')
           NODE
