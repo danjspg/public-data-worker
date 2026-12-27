@@ -96,7 +96,7 @@ export function buildIsolatedOpenCodeEnv({ baseEnv = process.env, apiKey, dataRo
   env.XDG_STATE_HOME = path.join(dataRoot, 'state');
   if (provider === 'opencode' && apiKey) env.OPENCODE_API_KEY = apiKey;
   // Explicitly never inherit repository, database, model-provider or GitHub secrets.
-  for (const key of ['GITHUB_TOKEN', 'GH_TOKEN', 'WORKER_DATABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_ACCESS_TOKEN', 'SUPABASE_DB_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_INCIDENT_TOKEN']) {
+  for (const key of ['GITHUB_TOKEN', 'GH_TOKEN', 'WORKER_DATABASE_URL', 'NEON_API_KEY', 'NEON_DATABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_ACCESS_TOKEN', 'SUPABASE_DB_URL', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_INCIDENT_TOKEN']) {
     delete env[key];
   }
   return env;

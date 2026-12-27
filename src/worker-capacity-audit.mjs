@@ -37,6 +37,108 @@ async function optional(name, fn) {
   }
 }
 
+function capacityBand(percent) {
+  if (!Number.isFinite(percent)) return 'unavailable';
+  if (percent >= 85) return 'red';
+  if (percent >= 70) return 'amber';
+  return 'green';
+}
+
+async function collectNeonApiCapacity() {
+  const apiKey = String(process.env.NEON_API_KEY || '').trim();
+  const projectId = String(process.env.NEON_PROJECT_ID || '').trim();
+  const organizationId = String(process.env.NEON_ORGANIZATION_ID || '').trim();
+  if (!apiKey) {
+    return {
+      available: false,
+      reason: 'neon_api_key_not_configured',
+      detail: 'Configure the dedicated read-only NEON_API_KEY only in the protected neon-capacity-production environment for this workflow. No personal browser, cookie or OAuth-session fallback is permitted.',
+    };
+  }
+  if (!projectId || !organizationId) {
+    return { available: false, reason: 'neon_project_or_organization_id_not_configured' };
+  }
+  const headers = {
+    authorization: `Bearer ${apiKey}`,
+    accept: 'application/json',
+    'user-agent': 'OpenList-Capacity-Audit/1.0',
+  };
+  const get = async (path) => {
+    const response = await fetch(`https://console.neon.tech/api/v2${path}`, {
+      headers,
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw new Error(`Neon API HTTP ${response.status}`);
+    return response.json();
+  };
+  try {
+    const [projectBody, consumption, limitsBody] = await Promise.all([
+      get(`/projects/${encodeURIComponent(projectId)}`),
+      get(`/projects/${encodeURIComponent(projectId)}/consumption`),
+      get(`/organizations/${encodeURIComponent(organizationId)}/limits`),
+    ]);
+    const project = projectBody.project || {};
+    const limits = limitsBody.limits || {};
+    const perProject = limits.per_project || {};
+    const computeSeconds = Number(consumption.compute_time_seconds || 0);
+    const computeLimitSeconds = Number(perProject.compute_time_seconds || 0);
+    const storageBytes = Number(consumption.logical_size_for_root_bytes || project.data_storage_bytes_hour || 0);
+    const storageLimitBytes = Number(project.branch_logical_size_limit_bytes || 0);
+    const historyBytes = Number(consumption.pitr_history_size_for_root_bytes || 0);
+    const networkBytes = Number(consumption.data_transfer_bytes || 0);
+    const networkLimitBytes = Number(perProject.data_transfer_bytes || 0);
+    const computePercent = computeLimitSeconds > 0 ? (computeSeconds / computeLimitSeconds) * 100 : NaN;
+    const storagePercent = storageLimitBytes > 0 ? (storageBytes / storageLimitBytes) * 100 : NaN;
+    const networkPercent = networkLimitBytes > 0 ? (networkBytes / networkLimitBytes) * 100 : NaN;
+    const metrics = {
+      compute: {
+        usedCuHours: Math.round((computeSeconds / 3600) * 100) / 100,
+        limitCuHours: Math.round((computeLimitSeconds / 3600) * 100) / 100,
+        usedCuSeconds: computeSeconds,
+        limitCuSeconds: computeLimitSeconds,
+        percentUsed: Number.isFinite(computePercent) ? Math.round(computePercent * 100) / 100 : null,
+        status: capacityBand(computePercent),
+      },
+      storage: {
+        usedBytes: storageBytes,
+        usedMiB: Math.round((storageBytes / (1024 * 1024)) * 100) / 100,
+        limitBytes: storageLimitBytes,
+        limitMiB: storageLimitBytes > 0 ? Math.round((storageLimitBytes / (1024 * 1024)) * 100) / 100 : null,
+        percentUsed: Number.isFinite(storagePercent) ? Math.round(storagePercent * 100) / 100 : null,
+        status: capacityBand(storagePercent),
+      },
+      history: {
+        usedBytes: historyBytes,
+        usedMiB: Math.round((historyBytes / (1024 * 1024)) * 100) / 100,
+      },
+      network: {
+        usedBytes: networkBytes,
+        usedDecaGigabytes: Math.round((networkBytes / 1_000_000_000) * 100) / 100,
+        limitBytes: networkLimitBytes,
+        limitDecaGigabytes: networkLimitBytes / 1_000_000_000,
+        percentUsed: Number.isFinite(networkPercent) ? Math.round(networkPercent * 100) / 100 : null,
+        status: capacityBand(networkPercent),
+      },
+    };
+    const statuses = [metrics.compute.status, metrics.storage.status, metrics.network.status];
+    const overallStatus = statuses.includes('red') ? 'red' : statuses.includes('amber') ? 'amber' : statuses.includes('unavailable') ? 'unavailable' : 'green';
+    return {
+      available: true,
+      checkedAt: new Date().toISOString(),
+      projectId,
+      projectName: project.name || null,
+      consumptionPeriodStart: project.consumption_period_start || null,
+      consumptionPeriodEnd: project.consumption_period_end || null,
+      thresholds: { green: '<70%', amber: '70-84.99%', red: '>=85%' },
+      metrics,
+      overallStatus,
+      note: 'Read-only Neon API capacity metrics. Never use personal browser sessions or credentials; missing key means unavailable, not zero.',
+    };
+  } catch (error) {
+    return { available: false, reason: 'neon_api_unavailable', error: String(error.message || error).slice(0, 200) };
+  }
+}
+
 await client.connect();
 try {
   const report = { generatedAt: new Date().toISOString() };
@@ -432,6 +534,8 @@ try {
       and n.nspname not in ('pg_catalog','information_schema')
     order by n.nspname, p.proname limit 100
   `);
+
+  report.neonApi = await collectNeonApiCapacity();
 
   console.log('CAPACITY_AUDIT_JSON_BEGIN');
   console.log(JSON.stringify(report, null, 2));

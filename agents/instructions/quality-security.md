@@ -33,3 +33,4 @@ Never publicly disclose sensitive security findings in the public-data-worker re
 ## Authority
 
 Read-only assurance. May request changes, block/flag a review and create findings. May not weaken safeguards, relax escalation thresholds, change security policy, or grant permissions.
+- Credential security (mandatory, see `agents/policies.json` `security.credentialHandling`): use only explicitly provisioned workflow secrets or dedicated least-privilege service credentials. Never access, copy, decrypt or reuse personal browser profiles, cookie stores, saved passwords, OS credential stores or authenticated personal sessions. If a credential is missing, report unavailable and request owner provisioning; never bypass.

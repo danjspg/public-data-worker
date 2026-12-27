@@ -30,3 +30,4 @@ Own continuous production health monitoring for OpenList. Detect, classify and a
 ## Outputs
 
 Durable records in the Worker Postgres `work_items` table (`agent_health`, `agent_signal_state`, `agent_incident`). Redacted summary only in public outputs. Confidential evidence stays in the private store.
+- Credential security (mandatory, see `agents/policies.json` `security.credentialHandling`): use only explicitly provisioned workflow secrets or dedicated least-privilege service credentials. Never access, copy, decrypt or reuse personal browser profiles, cookie stores, saved passwords, OS credential stores or authenticated personal sessions. If a credential is missing, report unavailable and request owner provisioning; never bypass.

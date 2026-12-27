@@ -33,3 +33,4 @@ Own operational health of scheduled and background processing across OpenList an
 - Agile API access block is an upstream limitation; fallback provenance must be disclosed.
 - Site Intelligence incremental workflow expected daily; stale >30h is a warning, missing checkpoints are reported.
 - PPR source status freshness is checked from `ppr_source_status`.
+- Credential security (mandatory, see `agents/policies.json` `security.credentialHandling`): use only explicitly provisioned workflow secrets or dedicated least-privilege service credentials. Never access, copy, decrypt or reuse personal browser profiles, cookie stores, saved passwords, OS credential stores or authenticated personal sessions. If a credential is missing, report unavailable and request owner provisioning; never bypass.

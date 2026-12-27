@@ -1,6 +1,6 @@
 import pg from 'pg';
-import { appealSignature } from './meaningful-source-signature.mjs';
 import { caseUrl, selectAppealEnrichmentCandidates, parseRobots, usableReference } from './appeal-enrichment-priority.mjs';
+import { planCurrentAppealsBatch } from './current-appeals-batch.mjs';
 
 const { Client } = pg;
 const connectionString = process.env.WORKER_DATABASE_URL;
@@ -119,38 +119,29 @@ async function upsertJob(client, values) {
     [JSON.stringify(values.cursor || {}), values.startedAt || null, values.completedAt || null, values.status || null, values.error || null]);
 }
 async function stageCases(client, cases, refs, lookupStates) {
-  let staged = 0, changesStaged = 0, unchangedChecked = 0;
+  let staged = 0, written = 0, changesStaged = 0, unchangedChecked = 0, metadataUpdated = 0;
   for (let offset = 0; offset < cases.length; offset += 250) {
-    const sourceBatch = cases.slice(offset, offset + 250).map((attrs) => {
-      const caseNumber = clean(attrs.ABPCASEID);
-      const baseResult={ attributes:attrs, planning_authority_case_reference:refs.get(caseNumber) || null, source_url:canonicalCaseUrl(caseNumber,attrs.LINKABPWEB) };
-      return { work_key:caseNumber, input:{ acp_case_number:caseNumber }, baseResult };
-    });
-    const keys=sourceBatch.map((row)=>row.work_key);
-    const previous=await client.query(`
+    const sourceBatch = cases.slice(offset, offset + 250).map((attrs) => clean(attrs.ABPCASEID)).filter(Boolean);
+    const keys = sourceBatch;
+    const previous = await client.query(`
       select work_key,result,applied_at
       from work_items
       where job_type='acp_current_case' and work_key=any($1::text[])
     `,[keys]);
-    const previousByKey=new Map(previous.rows.map((row)=>[row.work_key,row]));
-    const batch=sourceBatch.map((row)=>{
-      const prior=previousByKey.get(row.work_key);
-      const previousReference=clean(prior?.result?.planning_authority_case_reference);
-      if (!row.baseResult.planning_authority_case_reference && previousReference) row.baseResult.planning_authority_case_reference=previousReference;
-      const lookup=lookupStates.get(row.work_key);
-      if(lookup?.attemptedAt) row.baseResult.reference_lookup_at=lookup.attemptedAt;
-      if(lookup?.status) row.baseResult.reference_lookup_status=lookup.status;
-      const sourceSignature=appealSignature(row.baseResult);
-      const previousSignature=prior?.result?.source_signature || appealSignature(prior?.result);
-      const changeDetected=!prior?.applied_at || !sourceSignature || !previousSignature || sourceSignature!==previousSignature;
-      if(changeDetected) changesStaged += 1; else unchangedChecked += 1;
-      return {
-        work_key:row.work_key,
-        input:{...row.input,change_detected:changeDetected},
-        result:{...row.baseResult,source_signature:sourceSignature,change_detected:changeDetected,checked_at:new Date().toISOString()},
-        change_detected:changeDetected
-      };
+    const previousByKey = new Map(previous.rows.map((row)=>[row.work_key,row]));
+    const plan = planCurrentAppealsBatch({
+      cases: cases.slice(offset, offset + 250),
+      referenceFor: (caseNumber) => refs.get(caseNumber) || null,
+      lookupFor: (caseNumber) => lookupStates.get(caseNumber),
+      sourceUrlFor: (caseNumber, attrs) => canonicalCaseUrl(caseNumber, attrs.LINKABPWEB),
+      priorByKey: previousByKey,
+      now: new Date(),
     });
+    staged += plan.staged;
+    changesStaged += plan.changesStaged;
+    unchangedChecked += plan.unchangedChecked;
+    metadataUpdated += plan.metadataUpdated;
+    if (!plan.writes.length) continue;
     const result = await client.query(`
       with incoming as (
         select * from jsonb_to_recordset($1::jsonb)
@@ -172,10 +163,10 @@ async function stageCases(client, cases, refs, lookupStates) {
           end,
           last_error=null,
           updated_at=now()
-    `, [JSON.stringify(batch)]);
-    staged += result.rowCount || batch.length;
+    `, [JSON.stringify(plan.writes)]);
+    written += result.rowCount || plan.writes.length;
   }
-  return { staged, changesStaged, unchangedChecked };
+  return { staged, written, changesStaged, unchangedChecked, metadataUpdated };
 }
 
 async function withClient(fn) {
@@ -217,9 +208,9 @@ try {
   }
   const stageReport = await withClient(client => stageCases(client,cases,refs,lookupStates));
   const staged=stageReport.staged;
-  const cursor = { source_record_count:sourceRecordCount, unique_cases:cases.length, enriched, enrichment_attempted:attempted, enrichment_failures:enrichmentFailures, enrichment_robots_blocked:robotsBlocked, cached_references:refs.size, source_last_edit_at: metadata.editingInfo?.lastEditDate ? new Date(metadata.editingInfo.lastEditDate).toISOString() : null, changes_staged:stageReport.changesStaged, unchanged_checked:stageReport.unchangedChecked };
+  const cursor = { source_record_count:sourceRecordCount, unique_cases:cases.length, enriched, enrichment_attempted:attempted, enrichment_failures:enrichmentFailures, enrichment_robots_blocked:robotsBlocked, cached_references:refs.size, source_last_edit_at: metadata.editingInfo?.lastEditDate ? new Date(metadata.editingInfo.lastEditDate).toISOString() : null, changes_staged:stageReport.changesStaged, unchanged_checked:stageReport.unchangedChecked, metadata_updated:stageReport.metadataUpdated };
   await withClient(client => upsertJob(client,{cursor,startedAt,completedAt:new Date().toISOString(),status:'complete',error:(enrichmentFailures || robotsBlocked) ? `${enrichmentFailures} detail lookups failed; ${robotsBlocked} blocked by robots policy; core source snapshot staged` : null}));
-  console.log(JSON.stringify({ ...cursor, staged, changes_staged:stageReport.changesStaged, unchanged_checked:stageReport.unchangedChecked },null,2));
+  console.log(JSON.stringify({ ...cursor, staged, written:stageReport.written, changes_staged:stageReport.changesStaged, unchanged_checked:stageReport.unchangedChecked, metadata_updated:stageReport.metadataUpdated },null,2));
 } catch (error) {
   await withClient(client => upsertJob(client,{startedAt,completedAt:new Date().toISOString(),status:'failed',error:error instanceof Error ? error.message : String(error)})).catch(e=>console.warn('ACP failure status write:',e.message));
   throw error;

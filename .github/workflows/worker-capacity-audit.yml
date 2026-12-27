@@ -17,8 +17,11 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: neon-capacity-production
     env:
       TZ: UTC
+      NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID || 'still-queen-17032705' }}
+      NEON_ORGANIZATION_ID: ${{ vars.NEON_ORGANIZATION_ID || 'org-purple-wave-15316940' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,4 +31,5 @@ jobs:
       - name: Run read-only capacity audit
         env:
           WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
         run: node src/worker-capacity-audit.mjs

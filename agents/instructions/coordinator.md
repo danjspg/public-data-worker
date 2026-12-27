@@ -24,3 +24,4 @@ Provide lightweight deterministic coordination for the OpenList autonomous agent
 
 - Kill switch: repository variable `AGENT_KILL_SWITCH=true` or durable DB control `agent_control/kill_switch` stops model calls, remediation and autonomous merges. Existing production monitoring/processing is not stopped.
 - Pause bulk agent work: `agent_control/bulk_processing` defers non-essential perf/product/quality scheduled work during red incidents; P0/P1 and deterministic monitoring continue.
+- Credential security (mandatory, see `agents/policies.json` `security.credentialHandling`): use only explicitly provisioned workflow secrets or dedicated least-privilege service credentials. Never access, copy, decrypt or reuse personal browser profiles, cookie stores, saved passwords, OS credential stores or authenticated personal sessions. If a credential is missing, report unavailable and request owner provisioning; never bypass.
