@@ -217,7 +217,7 @@ function zoningArchiveGuidance(status, reason) {
     };
   }
   const causes = String(reason || '').split('; ').filter(Boolean).map((item) => {
-    if (item.startsWith('unexpected_legacy_map_fallback')) return 'legacy /api/zoning/map fallback requests exceeded the monitoring allowance while the archive was healthy';
+    if (item.startsWith('unexpected_legacy_map_fallback')) return 'customer legacy /api/zoning/map fallback activity exceeded the monitoring allowance while the archive was healthy';
     if (item.startsWith('cloudflare_r2_observability_unavailable')) return 'Cloudflare R2/request analytics telemetry is unavailable';
     if (item.startsWith('r2_') || item.includes('r2_') || item.includes('cost')) return 'measured or estimated R2 storage/Class A/B consumption exceeded the expected allowance';
     if (item.includes('stale_zoning_archive_monitoring_evidence')) return 'the daily zoning archive health telemetry snapshot is stale';
@@ -311,7 +311,7 @@ export function evaluateZoningArchiveHealth(snapshot, { now = new Date(), eviden
       checkedAt: cloudflareSnapshot.checkedAt || null,
       window: cloudflareSnapshot.window || null,
       r2: {
-        available: cloudflareSnapshot.available === true && cloudflareR2.available === true,
+        available: cloudflareR2.available === true,
         operations24h: cloudflareR2.operations24h ?? null,
         classA24h: cloudflareR2.classA24h ?? null,
         classB24h: cloudflareR2.classB24h ?? null,
@@ -325,11 +325,14 @@ export function evaluateZoningArchiveHealth(snapshot, { now = new Date(), eviden
         reason: cloudflareR2.reason || null,
       },
       fallback: {
-        available: cloudflareSnapshot.available === true && cloudflareFallback.available === true,
+        available: cloudflareFallback.available === true,
         archiveHealthy: cloudflareFallback.archiveHealthy === true,
         legacyMapRequests24h: cloudflareFallback.legacyMapRequests24h ?? null,
         manifestRequests24h: cloudflareFallback.manifestRequests24h ?? null,
         tileRequests24h: cloudflareFallback.tileRequests24h ?? null,
+        fallbackEvents24h: cloudflareFallback.fallbackEvents24h ?? null,
+        analyticsEngineAvailable: cloudflareFallback.analyticsEngineAvailable === true,
+        zonePathTelemetryAvailable: cloudflareFallback.zonePathTelemetryAvailable === true,
         allowance24h: cloudflareFallback.legacyFallbackAllowance24h ?? null,
         unexpected: cloudflareFallback.unexpected === true ? true : cloudflareFallback.unexpected === false ? false : null,
         reason: cloudflareFallback.reason || null,
@@ -391,6 +394,8 @@ export function evaluateZoningArchiveHealth(snapshot, { now = new Date(), eviden
         r2WithinExpectedAllowance: base.cloudflare.r2.withinExpectedAllowance,
         fallbackTelemetryAvailable: base.cloudflare.fallback.available,
         legacyMapRequests24h: base.cloudflare.fallback.legacyMapRequests24h,
+        fallbackEvents24h: base.cloudflare.fallback.fallbackEvents24h,
+        analyticsEngineFallbackTelemetryAvailable: base.cloudflare.fallback.analyticsEngineAvailable,
         legacyFallbackAllowance24h: base.cloudflare.fallback.allowance24h,
         unexpectedLegacyFallback: base.cloudflare.fallback.unexpected,
         evidenceAgeHours: base.evidenceAgeHours,
@@ -442,14 +447,14 @@ export function evaluateZoningArchiveHealth(snapshot, { now = new Date(), eviden
   if (cost.available === false) warnings.push('cost_allowance_unavailable');
   else if (cost.withinExpectedAllowance !== true) warnings.push(cost.reason || 'unexpected_zoning_archive_cost_growth');
   if (cost.incrementalServing === null || cost.incrementalServing === undefined) warnings.push('incremental_serving_cost_model_unavailable');
-  if (!cloudflare) warnings.push(cloudflareSnapshot.reason ? `cloudflare_r2_observability_unavailable:${cloudflareSnapshot.reason}` : 'cloudflare_r2_observability_unavailable');
-  else {
-    if (base.cloudflare.r2.available !== true) warnings.push('r2_consumption_telemetry_unavailable');
-    else if (base.cloudflare.r2.withinExpectedAllowance !== true) warnings.push(base.cloudflare.r2.reason || 'elevated_r2_consumption');
-    if (base.cloudflare.fallback.available !== true) warnings.push('fallback_telemetry_unavailable');
-    else if (coreOk && base.cloudflare.fallback.unexpected === true) warnings.push(base.cloudflare.fallback.reason || 'unexpected_legacy_map_fallback');
-    else if (coreOk && base.cloudflare.fallback.unexpected !== false) warnings.push('fallback_telemetry_unavailable');
+  if (base.cloudflare.r2.available !== true) {
+    warnings.push(!cloudflare && cloudflareSnapshot.reason ? `cloudflare_r2_observability_unavailable:${cloudflareSnapshot.reason}` : 'r2_consumption_telemetry_unavailable');
+  } else if (base.cloudflare.r2.withinExpectedAllowance !== true) {
+    warnings.push(base.cloudflare.r2.reason || 'elevated_r2_consumption');
   }
+  if (base.cloudflare.fallback.available !== true) warnings.push('fallback_telemetry_unavailable');
+  else if (coreOk && base.cloudflare.fallback.unexpected === true) warnings.push(base.cloudflare.fallback.reason || 'unexpected_legacy_map_fallback');
+  else if (coreOk && base.cloudflare.fallback.unexpected !== false) warnings.push('fallback_telemetry_unavailable');
   return make(warnings.length ? 'amber' : 'green', warnings.join('; ') || null);
 }
 
@@ -1419,7 +1424,7 @@ export function renderScorecardMarkdown(scorecard) {
     `- Source refresh: source check ${scorecard.zoningArchive?.source?.available ? (scorecard.zoningArchive.source.matchesManifest ? 'current' : 'newer source pending') : 'unavailable'}; source age ${scorecard.zoningArchive?.source?.sourceAgeDays ?? 'n/a'} day(s); refresh workflow ${scorecard.zoningArchive?.refreshWorkflow?.available ? `${scorecard.zoningArchive.refreshWorkflow.latestFailed ? 'latest failed' : 'available'} (last success ${scorecard.zoningArchive.refreshWorkflow.lastSuccessAt || 'never'}, stale=${scorecard.zoningArchive.refreshWorkflow.stale})` : 'unavailable'}`,
     `- Cost: estimated retained storage ${scorecard.zoningArchive?.cost?.storageGiB ?? 'n/a'} GiB in shared bucket ${scorecard.zoningArchive?.cost?.sharedBucket || 'openlist-property-boundaries'} (prefix ${scorecard.zoningArchive?.cost?.archivePrefix || 'zoning/'}, shared with ${(scorecard.zoningArchive?.cost?.sharedWith || ['property-boundaries']).join(', ')}); within expected allowance=${scorecard.zoningArchive?.cost?.withinExpectedAllowance}; incremental serving monitored=${Boolean(scorecard.zoningArchive?.cost?.incrementalServing)}`,
     `- Cloudflare R2 actual (24h): available=${Boolean(scorecard.zoningArchive?.cloudflare?.available)}; Class A ${scorecard.zoningArchive?.cloudflare?.r2?.classA24h ?? 'n/a'}, Class B ${scorecard.zoningArchive?.cloudflare?.r2?.classB24h ?? 'n/a'}, storage ${scorecard.zoningArchive?.cloudflare?.r2?.storageGiB ?? 'n/a'} GiB (${scorecard.zoningArchive?.cloudflare?.r2?.objectCount ?? 'n/a'} objects); within expected allowance=${scorecard.zoningArchive?.cloudflare?.r2?.withinExpectedAllowance}${scorecard.zoningArchive?.cloudflare?.r2?.reason ? `; reason: ${scorecard.zoningArchive.cloudflare.r2.reason}` : ''}`,
-    `- Legacy fallback detection (24h): archive healthy=${scorecard.zoningArchive?.cloudflare?.fallback?.archiveHealthy}; /api/zoning/map requests ${scorecard.zoningArchive?.cloudflare?.fallback?.legacyMapRequests24h ?? 'n/a'} (allowance ${scorecard.zoningArchive?.cloudflare?.fallback?.allowance24h ?? 'n/a'}); manifest requests ${scorecard.zoningArchive?.cloudflare?.fallback?.manifestRequests24h ?? 'n/a'}, tile requests ${scorecard.zoningArchive?.cloudflare?.fallback?.tileRequests24h ?? 'n/a'}; unexpected fallback=${scorecard.zoningArchive?.cloudflare?.fallback?.unexpected ?? 'unavailable'}`,
+    `- Legacy fallback detection (24h): archive healthy=${scorecard.zoningArchive?.cloudflare?.fallback?.archiveHealthy}; customer fallback events ${scorecard.zoningArchive?.cloudflare?.fallback?.fallbackEvents24h ?? 'n/a'} (Analytics Engine available=${Boolean(scorecard.zoningArchive?.cloudflare?.fallback?.analyticsEngineAvailable)}), /api/zoning/map requests ${scorecard.zoningArchive?.cloudflare?.fallback?.legacyMapRequests24h ?? 'n/a'}, manifest requests ${scorecard.zoningArchive?.cloudflare?.fallback?.manifestRequests24h ?? 'n/a'}, tile requests ${scorecard.zoningArchive?.cloudflare?.fallback?.tileRequests24h ?? 'n/a'} (allowance ${scorecard.zoningArchive?.cloudflare?.fallback?.allowance24h ?? 'n/a'}); unexpected fallback=${scorecard.zoningArchive?.cloudflare?.fallback?.unexpected ?? 'unavailable'}`,
     `- Cause / customer impact / owner action: ${scorecard.zoningArchive?.cause || 'n/a'} / ${scorecard.zoningArchive?.customerImpact || 'n/a'} / ${scorecard.zoningArchive?.ownerAction || 'n/a'}`,
     '',
     '## Monitoring blind spots',
