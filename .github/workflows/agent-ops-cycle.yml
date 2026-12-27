@@ -1,0 +1,75 @@
+name: OpenList agent operations cycle
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      trigger:
+        description: "Trigger label for the run"
+        default: "manual"
+        type: string
+  repository_dispatch:
+    types: [openlist-agent-event]
+
+permissions:
+  contents: read
+  actions: write
+  issues: write
+
+concurrency:
+  group: openlist-agent-runtime
+  cancel-in-progress: false
+
+jobs:
+  cycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: UTC
+      AGENT_KILL_SWITCH: ${{ vars.AGENT_KILL_SWITCH }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      # Optional scoped read-only Cloudflare credential; absent means unavailable, never zero.
+      CLOUDFLARE_OPS_READ_TOKEN: ${{ secrets.CLOUDFLARE_OPS_READ_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install runtime database dependency
+        run: npm install --no-audit --no-fund
+      - name: Production reliability deterministic monitoring
+        id: reliability
+        continue-on-error: true
+        env:
+          AGENT_TRIGGER: ${{ inputs.trigger || (github.event_name == 'schedule' && 'schedule' || github.event_name) }}
+        run: node agents/run.mjs --agent production-reliability --trigger "$AGENT_TRIGGER"
+      - name: Data and workflow operations
+        id: dataops
+        continue-on-error: true
+        env:
+          AGENT_TRIGGER: ${{ inputs.trigger || (github.event_name == 'schedule' && 'schedule' || github.event_name) }}
+        run: node agents/run.mjs --agent data-workflow-operations --trigger "$AGENT_TRIGGER"
+      - name: Operations coordinator and owner escalations
+        id: coordinator
+        continue-on-error: true
+        env:
+          AGENT_TRIGGER: ${{ inputs.trigger || (github.event_name == 'schedule' && 'schedule' || github.event_name) }}
+        run: node agents/run.mjs --agent coordinator --trigger "$AGENT_TRIGGER" --publish-alerts
+      - name: Fail job if any agent did not complete
+        if: always()
+        shell: bash
+        run: |
+          failed=0
+          for outcome in "${{ steps.reliability.outcome }}" "${{ steps.dataops.outcome }}" "${{ steps.coordinator.outcome }}"; do
+            if [[ "$outcome" != "success" ]]; then failed=1; fi
+          done
+          if [[ "$failed" == "1" ]]; then
+            echo "One or more agent steps failed; see step summaries and the independent watchdog."
+            exit 1
+          fi

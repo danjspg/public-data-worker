@@ -1,0 +1,62 @@
+name: OpenList agent daily review and scorecard
+
+on:
+  schedule:
+    - cron: "30 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: openlist-agent-runtime
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      TZ: UTC
+      AGENT_KILL_SWITCH: ${{ vars.AGENT_KILL_SWITCH }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      CLOUDFLARE_OPS_READ_TOKEN: ${{ secrets.CLOUDFLARE_OPS_READ_TOKEN }}
+      AGENT_RUN_NPM_AUDIT: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install runtime database dependency
+        run: npm install --no-audit --no-fund
+      - name: Performance and cost review
+        id: perf
+        continue-on-error: true
+        run: node agents/run.mjs --agent performance-cost --trigger schedule --out artifacts/performance-cost-report.json
+      - name: Quality and security daily checks
+        id: quality
+        continue-on-error: true
+        run: node agents/run.mjs --agent quality-security --trigger schedule --out artifacts/quality-security-report.json
+      - name: Coordinator metrics publication
+        id: scorecard
+        continue-on-error: true
+        run: node agents/run.mjs --agent coordinator --trigger schedule --publish --out artifacts/agent-scorecard.md
+      - name: Fail job if any review did not complete
+        if: always()
+        shell: bash
+        run: |
+          failed=0
+          for outcome in "${{ steps.perf.outcome }}" "${{ steps.quality.outcome }}" "${{ steps.scorecard.outcome }}"; do
+            if [[ "$outcome" != "success" ]]; then failed=1; fi
+          done
+          if [[ "$failed" == "1" ]]; then
+            echo "One or more daily agent review steps failed."
+            exit 1
+          fi

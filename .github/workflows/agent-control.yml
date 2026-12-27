@@ -1,0 +1,56 @@
+name: OpenList agent control
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Emergency control and inspection action"
+        required: true
+        default: "status"
+        type: choice
+        options:
+          - status
+          - register
+          - incidents
+          - scorecard
+          - kill
+          - restore
+          - pause
+          - resume
+      reason:
+        description: "Audit reason for kill/restore/pause/resume"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: openlist-agent-control
+  cancel-in-progress: false
+
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      TZ: UTC
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install runtime database dependency
+        run: npm install --no-audit --no-fund
+      - name: Apply or inspect agent control state
+        env:
+          CONTROL_ACTION: ${{ inputs.action }}
+          CONTROL_REASON: ${{ inputs.reason }}
+        run: node agents/control.mjs --action "$CONTROL_ACTION" --reason "$CONTROL_REASON"

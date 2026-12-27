@@ -1,0 +1,44 @@
+name: OpenList agent independent PR review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: openlist-agent-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: UTC
+      # Pull-request workflows run deterministically without repository secrets.
+      # Fork and same-repository PR code must never receive production or model credentials.
+      AGENT_STORE: memory
+      AGENT_KILL_SWITCH: ${{ vars.AGENT_KILL_SWITCH }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install runtime database dependency
+        run: npm install --no-audit --no-fund
+      - name: Independent quality and security review
+        run: node agents/review.mjs --out artifacts/agent-review.json
+      - name: Upload redacted review record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-review-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          path: artifacts/agent-review.json
+          retention-days: 14
+          if-no-files-found: warn

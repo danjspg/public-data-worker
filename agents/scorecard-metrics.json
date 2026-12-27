@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "independence": "Read-only contract. The Morning Scorecard and this metrics emitter must never trigger investigations, remediation, recovery, synthetic traffic or additional production collectors.",
+  "metrics": [
+    {
+      "id": "agent_availability",
+      "label": "Agent availability",
+      "source": "Worker Postgres work_items job_type=agent_heartbeat and agent_run (private), summarised to the public metrics issue.",
+      "calculation": "Per registered agent: status green when last successful scheduled/event execution is within its heartbeatMaxAgeMinutes; amber when 1-2 missed windows; red when >2 missed windows, the coordinator/watchdog heartbeat is missing, or a run is stalled beyond staleRunMinutes. Event-driven agents with no assigned events report idle_no_events, never green-by-default.",
+      "window": "live state sampled at publication time",
+      "thresholds": { "green": "last success within heartbeat window", "amber": "1-2 heartbeat windows missed", "red": ">2 windows missed, coordinator/watchdog missing, or stalled run" },
+      "success": "Every scheduled agent completes its duties on cadence and any failure of the agent system itself becomes visible quickly."
+    },
+    {
+      "id": "production_incidents_detected",
+      "label": "Production incidents detected",
+      "source": "Worker Postgres work_items job_type=agent_incident (durable incident register).",
+      "calculation": "Count of production incident records created in the reporting window (default 24h). Duplicate signals are attached to existing incidents and not recounted.",
+      "window": "last 24h and last 7d",
+      "thresholds": { "green": "0-1 P0/P1 incidents and no worsening trend", "amber": "2+ P1 or rising 7d trend", "red": "any P0 or sustained customer-facing incident" },
+      "success": "Real incidents are identified once, accurately and promptly without alert noise."
+    },
+    {
+      "id": "incidents_by_severity",
+      "label": "Incidents by severity",
+      "source": "agent_incident.result.severity (P0/P1/P2).",
+      "calculation": "Counts by severity for open incidents and incidents observed in the reporting window.",
+      "window": "current open and last 7d",
+      "thresholds": { "green": "no open P0/P1", "amber": "open P2s or recurring P2 pattern", "red": "any open P0/P1 beyond target resolution window" },
+      "success": "Severity accurately reflects customer impact and urgent issues stay at the top of the register."
+    },
+    {
+      "id": "incidents_autonomously_resolved",
+      "label": "Incidents autonomously resolved",
+      "source": "agent_incident.result.resolutionMode and post-resolution verification.",
+      "calculation": "Count of incidents closed in the window with resolutionMode=autonomous and verification.outcome=verified. Closures without verification are counted separately and treated as red.",
+      "window": "last 7d and 28d trend",
+      "thresholds": { "green": "increasing share of routine resolutions and 0 unverified closures", "amber": "flat trend", "red": "any closure without verification" },
+      "success": "Routine operational incidents are fixed and verified without owner involvement."
+    },
+    {
+      "id": "owner_interventions",
+      "label": "Incidents requiring owner intervention",
+      "source": "agent_incident.result.ownerInterventionRequired (owner approval, escalation or manual fix).",
+      "calculation": "Count of incidents or approval gates escalated to the owner in the window; routine successful autonomous resolutions are excluded.",
+      "window": "last 7d and 28d trend",
+      "thresholds": { "green": "downward trend", "amber": "flat", "red": "upward trend" },
+      "success": "The owner is involved only for strategy, approvals and exceptional decisions."
+    },
+    {
+      "id": "open_incidents_and_age",
+      "label": "Open incidents and age",
+      "source": "agent_incident.result.status and openedAt.",
+      "calculation": "Count of non-closed incidents and age of oldest open incident; includes P0/P1/P2 breakdown.",
+      "window": "live state",
+      "thresholds": { "green": "no open P0/P1; open P2 < 7d", "amber": "oldest open P2 >= 7d", "red": "any open P0/P1 > 24h or oldest open > 14d" },
+      "success": "No incident is silently abandoned and old work is visible or explicitly accepted."
+    },
+    {
+      "id": "mttd",
+      "label": "Mean time to detect",
+      "source": "agent_incident.result.firstObservedAt vs detectedAt from health samples/signals.",
+      "calculation": "Mean of (detectedAt - firstObservedAt) over incidents with both timestamps in the window; unavailable if any contributing timestamp is missing, never zero.",
+      "window": "last 28d",
+      "thresholds": { "green": "<= 5 min for critical incidents", "amber": "5-15 min", "red": "> 15 min or data unavailable when incidents exist" },
+      "success": "Customer-facing failures are noticed within minutes, with actual scheduler delay measured."
+    },
+    {
+      "id": "mtta",
+      "label": "Mean time to acknowledge",
+      "source": "agent_incident.result.acknowledgedAt (owner assigned and investigation started).",
+      "calculation": "Mean of (acknowledgedAt - detectedAt) over incidents in window; unavailable if timestamps missing.",
+      "window": "last 28d",
+      "thresholds": { "green": "<= 5 min P1 / <= 15 min P2", "amber": "up to 30 min", "red": "> 30 min or unacknowledged incident" },
+      "success": "Every incident has an accountable owner promptly assigned."
+    },
+    {
+      "id": "mttr",
+      "label": "Mean time to resolve",
+      "source": "agent_incident.result.resolvedAt and verification evidence.",
+      "calculation": "Mean of (resolvedAt - detectedAt) over verified resolved incidents; unresolved incidents excluded but reported separately.",
+      "window": "last 28d",
+      "thresholds": { "green": "P1 <= 4h, P2 <= 24h", "amber": "P1 <= 12h, P2 <= 72h", "red": "exceeds amber or no data while incidents remain open" },
+      "success": "Incidents are restored and verified, not merely patched or merged."
+    },
+    {
+      "id": "failed_workflows_investigated",
+      "label": "Failed workflows investigated",
+      "source": "agent_incident/work register records with category=workflow_failure and workflow run ids; GitHub Actions API run metadata.",
+      "calculation": "Count of distinct failed workflow runs investigated within the window divided by total failed runs observed (own repo event-driven; cross-repo only when scoped credential is configured).",
+      "window": "last 24h and 7d",
+      "thresholds": { "green": ">= 95% within 15 min", "amber": "80-95% or delayed 15-60 min", "red": "< 80% or > 60 min or unavailable while failures exist" },
+      "success": "Workflow failures are triaged and recurring causes are fixed permanently."
+    },
+    {
+      "id": "recurring_incidents",
+      "label": "Recurring incidents",
+      "source": "agent_incident.result.rootCauseKey grouping across closed incidents.",
+      "calculation": "Count of root-cause keys occurring >= 2 times in the last 14 days; reported with trend vs previous 14 days.",
+      "window": "last 14d vs previous 14d",
+      "thresholds": { "green": "downward trend", "amber": "flat", "red": "upward trend or same P0/P1 root cause repeated" },
+      "success": "Engineered fixes eliminate categories of failure instead of repeatedly treating symptoms."
+    },
+    {
+      "id": "agent_failures_and_stalled",
+      "label": "Agent failures and stalled investigations",
+      "source": "agent_run rows with status=failed/aborted, coordinator stale-run recovery, watchdog heartbeat checks.",
+      "calculation": "Count of failed/aborted agent runs and investigations exceeding staleRunMinutes in the window; separately flags missing heartbeats.",
+      "window": "last 24h",
+      "thresholds": { "green": "0 stalled, < 5% failed runs", "amber": "1 stalled or 5-20% failed", "red": ">1 stalled, >20% failed, or coordinator/watchdog heartbeat missing" },
+      "success": "The agent system is observable and recovers safely from its own failures."
+    },
+    {
+      "id": "remediation_and_deployment_outcomes",
+      "label": "Remediation and deployment outcomes",
+      "source": "Work register remediation records plus post-change verification records; production release verification only where a scoped release credential/event exists.",
+      "calculation": "Attempted, succeeded, failed, verified outcomes. Deployment verification is unavailable unless the release is observable through the public marker or an authorised cross-repo record; never inferred from a merged PR.",
+      "window": "last 28d",
+      "thresholds": { "green": "verified success rate >= 90%, zero unverified closures", "amber": "70-90% verified", "red": "< 70% or unverified closure present" },
+      "success": "Every fix is followed by evidence that the customer-facing or operational outcome actually recovered."
+    },
+    {
+      "id": "deepseek_usage_and_cost",
+      "label": "DeepSeek usage and cost",
+      "source": "agent_budget/agent_usage ledger in Worker Postgres; provider usage tokens returned by DeepSeek API.",
+      "calculation": "Calls, prompt/completion/total tokens and estimated USD using configured per-million prices; budget limits enforced before every call. If credential is unavailable or provider usage is not returned, status is unavailable/not_configured, never zero-cost healthy.",
+      "window": "current UTC day, Europe/London day and calendar month",
+      "thresholds": { "green": "credential available, usage within 70% of limits, cost measurable", "amber": "70-90% of daily/monthly limit", "red": "> 90%, budget exceeded, or credential missing while DeepSeek reasoning is required" },
+      "success": "Reasoning is bounded, useful and measurably cheap enough to run indefinitely."
+    },
+    {
+      "id": "rate_limiting_including_1015",
+      "label": "Rate limiting including Cloudflare Error 1015",
+      "source": "Cloudflare zone GraphQL firewallEventsAdaptive/httpRequestsAdaptiveGroups via scoped read token; existing OpenList collector reference scripts/report-cloudflare-rate-limits.mjs. If token unavailable, unavailable.",
+      "calculation": "Blocked requests, affected unique IP digests (never raw IPs), most affected route families, suspected legitimate-user share, 429 responses and 1015-class edge blocks over 24h vs previous 24h and 7d.",
+      "window": "last 24h vs previous 24h; 7d vs previous 7d",
+      "thresholds": { "green": "no sustained 1015 blocks of legitimate journeys", "amber": "isolated 1015 blocks confined to automation", "red": "repeated 1015 blocks affecting legitimate users or rising 7d trend" },
+      "success": "Real users are never blocked by misconfigured rate limits while abuse remains controlled."
+    },
+    {
+      "id": "data_freshness_and_coverage",
+      "label": "Data freshness and coverage",
+      "source": "Worker Postgres queues/source_state/worker_jobs, Supabase ppr_source_status and integrity/coverage RPCs, public-data-worker workflow metadata. Separate from customer-facing traffic reliability.",
+      "calculation": "Per source: last successful observation timestamp/age, actionable backlog age excluding source_blocked, PPR source age, Site Intelligence incremental age and provenance mismatches, boundary coverage. Missing observation is unavailable, not fresh.",
+      "window": "live + last 24h",
+      "thresholds": { "green": "fresh within documented cadence; no actionable backlog > 6h; 0 new integrity/provenance defects", "amber": "actionable backlog > 6h or freshness warning threshold", "red": "actionable backlog > 12h, stale critical workflow, or integrity/provenance mismatch" },
+      "success": "Data users see is current and truthful, and upstream limitations are explicitly distinguished from OpenList failures."
+    },
+    {
+      "id": "independent_verification",
+      "label": "Independent verification outcomes",
+      "source": "Quality and Security review records (worker DB work_items job_type=agent_review) and incident verification records.",
+      "calculation": "Passed/failed/pending independent reviews for material changes; verified post-fix checks; zero implementer-self-approved material changes; zero closures without verification.",
+      "window": "last 28d",
+      "thresholds": { "green": "100% of material changes independently reviewed; >= 95% verification passed", "amber": "1 pending review without deployment", "red": "self-review, bypassed review, or unverified closure" },
+      "success": "Independent assurance catches regressions and unsafe changes before customers see them."
+    }
+  ]
+}

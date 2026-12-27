@@ -1,0 +1,105 @@
+name: OpenList agent workflow failure investigation
+
+on:
+  workflow_run:
+    workflows:
+      - "ACP enrichment selection validation"
+      - "BCMS recent acquisition tests"
+      - "Backfill planning professionals from public sources"
+      - "Dedupe active apply backlog"
+      - "Historical commercial classifier backfill"
+      - "Migrate active exact signatures"
+      - "Offline quality gate"
+      - "Operator intelligence fingerprint backfill"
+      - "Public commercial archive preflight"
+      - "Public worker maintenance"
+      - "Retry ePlan fallback authorities now"
+      - "Supermarket commercial classifier drain"
+      - "Target supermarket fingerprint corpus"
+      - "Verify active ePlan worker syntax"
+      - "Verify retained discovery observations"
+      - "[DIAGNOSTIC] South Dublin Agile discovery"
+      - "[PUBLIC] Acquire BCMS public source pages"
+      - "[PUBLIC] Commercial classifier incremental"
+      - "[PUBLIC] Cork City official ArcGIS registrations"
+      - "[PUBLIC] Cork County official weekly application and decision recovery"
+      - "[PUBLIC] DLR official planning weekly PDF source pilot"
+      - "[PUBLIC] Dublin City council weekly DOCX recovery"
+      - "[PUBLIC] Dublin City council weekly DOCX research"
+      - "[PUBLIC] Fingal council weekly Word list research"
+      - "[PUBLIC] Fingal legacy August weekly decision parsing verification"
+      - "[PUBLIC] Fingal official ArcGIS registrations"
+      - "[PUBLIC] Fingal weekly council decision recovery"
+      - "[PUBLIC] Historical appeal reference catch-up"
+      - "[PUBLIC] Historical planning discovery"
+      - "[PUBLIC] Hyperlocal Sold Prices profiles"
+      - "[PUBLIC] Hyperlocal Sold Prices validation"
+      - "[PUBLIC] National geo 2026 read-only status"
+      - "[PUBLIC] National geo canonical boundary path validation"
+      - "[PUBLIC] National geo end-to-end precompute benchmark"
+      - "[PUBLIC] National geo ephemeral national backfill"
+      - "[PUBLIC] National geo incremental refresh"
+      - "[PUBLIC] National geo maintenance"
+      - "[PUBLIC] National geo on-demand validation"
+      - "[PUBLIC] National geo production status (read-only)"
+      - "[PUBLIC] National geo protected canonical boundary validation"
+      - "[PUBLIC] National geo select representative 2026 pilot"
+      - "[PUBLIC] National geo source fingerprint check"
+      - "[PUBLIC] Official council received applications discovery"
+      - "[PUBLIC] One-off active commercial classifier"
+      - "[PUBLIC] Planning category corpus queue"
+      - "[PUBLIC] Planning development links backfill"
+      - "[PUBLIC] Planning development links reconciliation"
+      - "[PUBLIC] Planning site boundary coverage audit"
+      - "[PUBLIC] Planning site boundary ingestion"
+      - "[PUBLIC] Planning site boundary staging ingestion"
+      - "[PUBLIC] Planning worker queue status"
+      - "[PUBLIC] Planning zoning explorer publication"
+      - "[PUBLIC] Process active Agile Planning source checks"
+      - "[PUBLIC] Process active Planning exact source checks"
+      - "[PUBLIC] Process queued ePlan lifecycle work"
+      - "[PUBLIC] Process queued planning description repairs"
+      - "[PUBLIC] Process recent Planning discovery"
+      - "[PUBLIC] Procurement TED historical 24m"
+      - "[PUBLIC] Procurement TED incremental"
+      - "[PUBLIC] Procurement eTenders historical backfill"
+      - "[PUBLIC] Procurement eTenders recent refresh"
+      - "[PUBLIC] Refresh current appeals public source"
+      - "[PUBLIC] South Dublin council weekly decision recovery"
+      - "[PUBLIC] South Dublin weekly decisions research pilot"
+      - "[PUBLIC] Wexford council weekly decisions backfill"
+      - "[TEMP] Diagnose ePlan listing"
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+  issues: write
+
+concurrency:
+  group: openlist-agent-runtime
+  cancel-in-progress: false
+
+jobs:
+  investigate:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && !startsWith(github.event.workflow_run.name, 'OpenList agent') && !startsWith(github.event.workflow_run.name, 'OpenList autonomous') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      TZ: UTC
+      AGENT_KILL_SWITCH: ${{ vars.AGENT_KILL_SWITCH }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install runtime database dependency
+        run: npm install --no-audit --no-fund
+      - name: Investigate failed workflow within the deterministic agent cycle
+        run: node agents/run.mjs --agent data-workflow-operations --trigger workflow_run_failure
