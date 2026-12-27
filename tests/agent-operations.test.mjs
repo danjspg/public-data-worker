@@ -8,7 +8,7 @@ import { loadRegistry, loadPolicies, loadScorecardMetrics, findAgent, repoPath }
 import { auditRepository } from '../agents/lib/quality-security.mjs';
 import { createMemoryStore } from '../agents/lib/store.mjs';
 import { upsertIncident } from '../agents/lib/incidents.mjs';
-import { buildScorecard, evaluatePropertyBoundariesHealth, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
+import { buildScorecard, evaluatePropertyBoundariesHealth, evaluateZoningArchiveHealth, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
 import { credentialStatus, credentialExpiryStatus } from '../agents/lib/llm.mjs';
 import {
   evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility, evaluateReplayVerification,
@@ -92,6 +92,7 @@ test('scorecard metric contract documents every metric with source, calculation,
     'deepseek_usage_and_cost',
     'rate_limiting_including_1015',
     'property_boundaries',
+    'zoning_archive',
     'data_freshness_and_coverage',
     'independent_verification',
   ];
@@ -143,6 +144,69 @@ test('Property Boundaries scorecard metric enforces green, amber and red health 
   assert.equal(evaluatePropertyBoundariesHealth(snapshot({ source: { ...snapshot().source, available: false, error: 'source_unreachable' } }), { now }).status, 'amber');
   assert.equal(evaluatePropertyBoundariesHealth(snapshot({ cost: { ...snapshot().cost, withinExpectedAllowance: false, reason: 'retained_storage_exceeds_expected_free_allowance' } }), { now }).status, 'amber');
   assert.equal(evaluatePropertyBoundariesHealth(snapshot({ refreshWorkflow: { ...snapshot().refreshWorkflow, latestFailed: true, latestRun: { conclusion: 'failure' } } }), { now }).status, 'amber');
+});
+
+test('Land-use zoning archive scorecard metric enforces green, amber and red health criteria', () => {
+  const now = new Date('2026-12-27T10:00:00.000Z');
+  const snapshot = (overrides = {}) => ({
+    available: true,
+    checkedAt: now.toISOString(),
+    consecutiveCoreFailures: 0,
+    manifest: { ok: true, valid: true, invalid: false, status: 200, latencyMs: 40, error: null, generation: 'zn-20261022-aaaaaaaaaaaa', sourceModifiedAt: '2026-10-22T14:27:29.010Z', archiveSha256: 'a'.repeat(64), archiveBytes: 40000000 },
+    tiles: {
+      overview: { ok: true, invalid: false, status: 200, bytes: 12345, latencyMs: 45, error: null },
+      detail: { ok: true, invalid: false, status: 200, bytes: 54321, latencyMs: 65, error: null },
+    },
+    source: { available: true, valid: true, licenceOk: true, sourceModifiedAt: '2026-10-22T14:27:29.010Z', sourceAgeDays: 66, totalFeatures: 382979, matchesManifest: true, newerUnpublishedSource: false, processingState: 'current', error: null },
+    refreshWorkflow: { available: true, active: false, latestFailed: false, stale: false, latestRun: { conclusion: 'success' }, lastSuccessAt: '2026-12-21T05:17:00.000Z', lastSuccessAgeHours: 148 },
+    currency: { sourceAgeDays: 66, sourceStale: false, processingState: 'current' },
+    cost: {
+      available: true,
+      storageBytesUpperBound: 80000000,
+      storageGiB: 0.07,
+      freeTierGiB: 10,
+      withinExpectedAllowance: true,
+      sharedBucket: 'openlist-property-boundaries',
+      archivePrefix: 'zoning/',
+      sharedWith: ['property-boundaries'],
+      incrementalServing: { manifestCacheControl: 'public, s-maxage=300', rangeReadModel: 'range reads only on edge cache miss' },
+      reason: null,
+    },
+    ...overrides,
+  });
+  const green = evaluateZoningArchiveHealth(snapshot(), { now });
+  assert.equal(green.status, 'green');
+  assert.equal(green.reason, null);
+  assert.equal(green.metric.id, 'zoning_archive');
+  assert.equal(green.metric.value.overviewTileOk, true);
+  assert.equal(green.metric.value.detailTileOk, true);
+  assert.equal(green.metric.value.sharedBucket, 'openlist-property-boundaries');
+  assert.equal(green.metric.value.incrementalServingCostsMonitored, true);
+
+  assert.equal(evaluateZoningArchiveHealth(null, { now }).status, 'amber');
+  assert.equal(evaluateZoningArchiveHealth(snapshot({ checkedAt: '2026-12-25T00:00:00.000Z' }), { now }).reason, 'stale_zoning_archive_monitoring_evidence');
+
+  const failedTiles = { overview: { ok: false, invalid: false, status: 503, error: 'http_503' }, detail: { ok: false, invalid: false, status: 503, error: 'http_503' } };
+  const inactiveManifest = evaluateZoningArchiveHealth(snapshot({ manifest: { ok: false, valid: false, invalid: false, status: 503, error: 'http_503' }, tiles: failedTiles, consecutiveCoreFailures: 1 }), { now });
+  assert.equal(inactiveManifest.status, 'amber', 'one failed observation is intermittent, not sustained');
+  assert.match(inactiveManifest.reason, /manifest_unavailable/);
+  assert.match(inactiveManifest.reason, /overview_tile_probe_failed/);
+  assert.match(inactiveManifest.reason, /detail_tile_probe_failed/);
+  const sustainedManifest = evaluateZoningArchiveHealth(snapshot({ manifest: { ok: false, valid: false, invalid: false, status: 503, error: 'http_503' }, tiles: failedTiles, consecutiveCoreFailures: 2 }), { now });
+  assert.equal(sustainedManifest.status, 'red', 'two consecutive core failures are sustained serving failure');
+  assert.equal(evaluateZoningArchiveHealth(snapshot({ manifest: { ok: false, invalid: true, valid: false, status: 200, error: 'invalid_manifest' } }), { now }).status, 'red', 'invalid published generation is immediately red');
+
+  const pending = evaluateZoningArchiveHealth(snapshot({
+    source: { ...snapshot().source, matchesManifest: false, newerUnpublishedSource: true, processingState: 'pending_beyond_window' },
+    refreshWorkflow: { ...snapshot().refreshWorkflow, stale: true, active: false },
+  }), { now });
+  assert.equal(pending.status, 'amber');
+  assert.match(pending.reason, /source_update_pending_beyond_expected_processing_window/);
+  assert.match(pending.reason, /refresh_check_stale/);
+  assert.equal(evaluateZoningArchiveHealth(snapshot({ source: { ...snapshot().source, available: false, error: 'source_unreachable' } }), { now }).status, 'amber');
+  assert.equal(evaluateZoningArchiveHealth(snapshot({ cost: { ...snapshot().cost, withinExpectedAllowance: false, reason: 'retained_storage_exceeds_expected_free_allowance' } }), { now }).status, 'amber');
+  assert.equal(evaluateZoningArchiveHealth(snapshot({ cost: { ...snapshot().cost, incrementalServing: null } }), { now }).reason, 'incremental_serving_cost_model_unavailable');
+  assert.equal(evaluateZoningArchiveHealth(snapshot({ refreshWorkflow: { ...snapshot().refreshWorkflow, latestFailed: true, latestRun: { conclusion: 'failure' } } }), { now }).status, 'amber');
 });
 
 test('public repository safety audit finds no critical exposure or unsafe agent workflow', () => {

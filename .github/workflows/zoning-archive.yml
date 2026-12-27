@@ -1,0 +1,294 @@
+name: "[PUBLIC] Zoning PMTiles archive refresh"
+
+# Permanent offline archive pipeline for the OpenList land-use zoning map.
+# Sources: DHLGH/MyPlan.ie Generalised Zoning Types and DHLGH Residential
+# Zoned Land Tax Final Map (CC BY 4.0). The build uses a throwaway PostGIS
+# service container on a free public GitHub-hosted runner and writes no
+# production database rows. Publish is main-only, gated by
+# ZONING_ARCHIVE_PUBLISH_ENABLED=true and the protected
+# zoning-archive-production environment (required reviewers), and writes to
+# the existing shared Property Boundaries R2 bucket under the zoning/ prefix.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Operation mode (auto = refresh check then build only if changed)"
+        type: choice
+        options: [auto, check, build, publish]
+        default: auto
+  schedule:
+    # Weekly lightweight source/manifest fingerprint check; a build runs only
+    # when the official source metadata, count or licence changes.
+    - cron: "23 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zoning-archive-refresh
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: ${{ github.event_name == 'schedule' || inputs.mode == 'auto' || inputs.mode == 'check' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.refresh.outputs.changed }}
+      reason: ${{ steps.refresh.outputs.reason }}
+      source_fingerprint: ${{ steps.refresh.outputs.source_fingerprint }}
+      source_modified_at: ${{ steps.refresh.outputs.source_modified_at }}
+      total_features: ${{ steps.refresh.outputs.total_features }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Check official zoning sources and published manifest fingerprint
+        id: refresh
+        env:
+          ZONING_ARCHIVE_MANIFEST_URL: https://www.openlist.ie/api/zoning/manifest
+        run: |
+          set -euo pipefail
+          node src/zoning-archive/refresh.mjs | tee "$RUNNER_TEMP/zoning-archive-refresh.json"
+      - name: Write refresh health and dataset currency summary
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          const report = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/zoning-archive-refresh.json', 'utf8'))
+          const lines = [
+            '## Zoning archive refresh health',
+            '',
+            `- Source fingerprint: \`${report.source.sourceFingerprint}\``,
+            `- Official source modified: ${report.source.sourceModifiedAt} (${report.currency.sourceAgeDays ?? 'unknown'} day(s) old)`,
+            `- Source validation: **${report.sourceValid ? 'pass' : 'fail'}**`,
+            `- Published generation: ${report.published.generation ?? '(none)'}`,
+            `- Published at: ${report.published.builtAt ?? '(none)'} (${report.currency.publishedAgeDays ?? 'unknown'} day(s) old)`,
+            `- Refresh needed: **${report.changed ? 'yes' : 'no'}** (${report.reason})`,
+            `- Source stale warning: **${report.currency.stale ? 'yes' : 'no'}**`,
+            `- Total source features: ${Number(report.source.totalFeatures || 0).toLocaleString('en-IE')}`,
+          ]
+          for (const layer of ['gzt', 'rzlt']) {
+            const entry = report.source.layers?.[layer]
+            if (entry) lines.push(`- ${layer.toUpperCase()}: ${Number(entry.featureCount || 0).toLocaleString('en-IE')} features; ${entry.sourceVersion}`)
+          }
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n')
+          NODE
+
+  build:
+    needs: check
+    if: >-
+      ${{ always() && !cancelled() &&
+        (inputs.mode == 'build' || inputs.mode == 'publish' ||
+         (needs.check.result == 'success' && needs.check.outputs.changed == 'true')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    services:
+      postgis:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: geo
+        ports:
+          - 5432:5432
+        options: >-
+          --shm-size=1g
+          --health-cmd "pg_isready -U postgres -d geo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TZ: UTC
+      LOCAL_GEO_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
+      GEO_EPHEMERAL_WORKSPACE: "1"
+      WORKER_STORAGE_LIMIT_MB: "12288"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Initialise throwaway local PostGIS workspace schema
+        env:
+          NODE_NO_WARNINGS: "1"
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import pg from 'pg'
+          const client = new pg.Client({ connectionString: process.env.LOCAL_GEO_DATABASE_URL })
+          await client.connect()
+          try {
+            await client.query(fs.readFileSync('sql/001_worker_schema.sql', 'utf8'))
+            await client.query(fs.readFileSync('sql/geo/001_geo_schema.sql', 'utf8'))
+            await client.query("alter database geo set geo.storage_limit_mb = '12288'")
+            await client.query("alter database geo set geo.max_vertices = '500000'")
+          } finally {
+            await client.end()
+          }
+          NODE
+      - name: Migrate throwaway geo schema
+        run: node src/geo/operator.mjs --command=migrate --dataset=all
+      - name: Fetch official zoning datasets into throwaway PostGIS
+        env:
+          DATASETS: "gzt_current_zoning,rzlt_final_map"
+        run: |
+          set -euo pipefail
+          node src/geo/operator.mjs --command=ingest --mode=apply --limit=0 --restart --dataset="$DATASETS"
+      - name: Install build tools and pinned tippecanoe 2.79.0
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libsqlite3-dev zlib1g-dev git curl
+          git clone --depth 1 --branch 2.79.0 https://github.com/felt/tippecanoe.git /tmp/tippecanoe
+          make -C /tmp/tippecanoe -j"$(nproc)"
+          sudo make -C /tmp/tippecanoe install
+          tippecanoe --version
+      - name: Build national zoning PMTiles archive (offline, no production writes)
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/za-work" "$RUNNER_TEMP/za-out"
+          node src/zoning-archive/build.mjs \
+            --work-dir="$RUNNER_TEMP/za-work" \
+            --output-dir="$RUNNER_TEMP/za-out"
+          ls -lh "$RUNNER_TEMP/za-out"
+      - name: Upload archive, manifest and reconciliation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: zoning-archive-national-${{ github.run_id }}
+          path: ${{ runner.temp }}/za-out/
+          retention-days: 14
+          compression-level: 0
+      - name: Write aggregate build summary
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import path from 'node:path'
+          const dir = path.join(process.env.RUNNER_TEMP, 'za-out')
+          const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
+          const reconciliation = JSON.parse(fs.readFileSync(path.join(dir, `${manifest.generation}.reconciliation.json`), 'utf8'))
+          const coverage = manifest.coverage
+          const lines = [
+            '## National zoning archive build',
+            '',
+            `- Generation: \`${manifest.generation}\``,
+            `- Source modified: ${manifest.sourceModifiedAt}`,
+            `- Archive: ${manifest.archive.bytes.toLocaleString('en-IE')} bytes (SHA-256 \`${manifest.archive.sha256}\`)`,
+            `- Source / accepted / exported: ${coverage.totalSourceFeatures.toLocaleString('en-IE')} / ${coverage.totalAcceptedFeatures.toLocaleString('en-IE')} / ${coverage.totalExportedFeatures.toLocaleString('en-IE')}`,
+            `- Overview features: ${coverage.totalOverviewFeatures.toLocaleString('en-IE')}`,
+            `- Excluded (rejected/duplicates): ${coverage.excludedCount.toLocaleString('en-IE')} (rejected ${coverage.rejectedCount.toLocaleString('en-IE')}, duplicates ${coverage.duplicateCount.toLocaleString('en-IE')})`,
+            `- Repaired geometries: ${coverage.repairedCount.toLocaleString('en-IE')}`,
+            `- Reconciliation: **${coverage.reconciliationPassed ? 'PASS' : 'FAIL'}**`,
+            '',
+            '### Per layer',
+            '',
+            '| Layer | Source | Accepted | Exported | Overview | Excluded | Repaired |',
+            '|---|---:|---:|---:|---:|---:|---:|',
+          ]
+          for (const layer of ['gzt', 'rzlt']) {
+            const row = reconciliation.layers[layer]
+            lines.push(`| ${layer.toUpperCase()} | ${row.sourceCount.toLocaleString('en-IE')} | ${row.acceptedCount.toLocaleString('en-IE')} | ${row.exportedCount.toLocaleString('en-IE')} | ${row.overviewCount.toLocaleString('en-IE')} | ${row.excludedCount.toLocaleString('en-IE')} | ${row.repairedCount.toLocaleString('en-IE')} |`)
+          }
+          lines.push('', '### Quarantine reasons (documented exclusions)')
+          lines.push('')
+          for (const layer of ['gzt', 'rzlt']) {
+            const reasons = Object.entries(reconciliation.layers[layer].quarantineReasons || {})
+            lines.push(`- ${layer.toUpperCase()}: ${reasons.length ? reasons.map(([reason, count]) => `${reason} (${count})`).join(', ') : 'none'}`)
+          }
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n')
+          NODE
+
+  publish:
+    needs: [check, build]
+    if: >-
+      ${{ always() && !cancelled() &&
+        github.ref == 'refs/heads/main' &&
+        vars.ZONING_ARCHIVE_PUBLISH_ENABLED == 'true' &&
+        needs.build.result == 'success' &&
+        (inputs.mode == 'publish' ||
+         ((github.event_name == 'schedule' || inputs.mode == 'auto') &&
+          needs.check.result == 'success' &&
+          needs.check.outputs.changed == 'true')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: zoning-archive-production
+    env:
+      TZ: UTC
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: "713f19b9c0db00cc05c625964eb239dc"
+      ZONING_ARCHIVE_BUCKET: openlist-property-boundaries
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Download validated archive artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: zoning-archive-national-${{ github.run_id }}
+          path: ${{ runner.temp }}/za-out
+      - name: Download previous manifest (if any)
+        run: |
+          set -euo pipefail
+          curl -fsSL --max-time 30 "https://www.openlist.ie/api/zoning/manifest" -o "$RUNNER_TEMP/previous-manifest.json" || echo '{}' > "$RUNNER_TEMP/previous-manifest.json"
+          if ! node -e "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).generation" "$RUNNER_TEMP/previous-manifest.json" 2>/dev/null; then
+            rm -f "$RUNNER_TEMP/previous-manifest.json"
+          fi
+      - name: Prepare atomic manifest and bounded generation retention
+        run: |
+          set -euo pipefail
+          args=(--manifest="$RUNNER_TEMP/za-out/manifest.json" --cleanup-out="$RUNNER_TEMP/cleanup-keys.json")
+          if [[ -f "$RUNNER_TEMP/previous-manifest.json" ]]; then args+=(--previous="$RUNNER_TEMP/previous-manifest.json"); fi
+          node src/zoning-archive/prepare-publish.mjs "${args[@]}"
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import crypto from 'node:crypto'
+          import path from 'node:path'
+          const dir = path.join(process.env.RUNNER_TEMP, 'za-out')
+          const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
+          const archive = path.join(dir, manifest.archive.filename)
+          const bytes = fs.statSync(archive).size
+          const hash = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex')
+          if (bytes !== manifest.archive.bytes || hash !== manifest.archive.sha256) {
+            throw new Error('Downloaded archive does not match manifest size/SHA-256; refusing to publish.')
+          }
+          console.log(`Verified ${archive}: ${bytes} bytes ${hash}`)
+          NODE
+      - name: Upload immutable archive to shared R2 archive bucket
+        run: |
+          set -euo pipefail
+          ARCHIVE_KEY=$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).archiveKey)" "$RUNNER_TEMP/za-out/manifest.json")
+          ARCHIVE_FILE=$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).archive.filename)" "$RUNNER_TEMP/za-out/manifest.json")
+          case "$ARCHIVE_KEY" in zoning/generations/*) ;; *) echo "Refusing upload outside zoning generations: $ARCHIVE_KEY" >&2; exit 1;; esac
+          npx --yes wrangler@4.177.0 r2 object put "$ZONING_ARCHIVE_BUCKET/$ARCHIVE_KEY" --file "$RUNNER_TEMP/za-out/$ARCHIVE_FILE" --remote
+      - name: Publish manifest atomically and prune only older zoning generations
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4.177.0 r2 object put "$ZONING_ARCHIVE_BUCKET/zoning/manifest.json" --file "$RUNNER_TEMP/za-out/manifest.json" --remote
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          const keys = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/cleanup-keys.json', 'utf8'))
+          fs.writeFileSync(process.env.RUNNER_TEMP + '/cleanup-keys.txt', keys.join('\n') + (keys.length ? '\n' : ''))
+          NODE
+          while IFS= read -r key; do
+            [[ -z "$key" ]] && continue
+            case "$key" in zoning/generations/*) ;; *) echo "Refusing cleanup outside zoning generations: $key" >&2; exit 1;; esac
+            npx --yes wrangler@4.177.0 r2 object delete "$ZONING_ARCHIVE_BUCKET/$key" --remote
+          done < "$RUNNER_TEMP/cleanup-keys.txt"
+      - name: Publish summary
+        run: |
+          node -e "const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); console.log('Published '+m.generation+' retained: '+m.retainedGenerations.map(x=>x.generation).join(', '))" "$RUNNER_TEMP/za-out/manifest.json"

@@ -1,0 +1,222 @@
+{
+  "schemaVersion": 1,
+  "generation": "zn-20261022-dd1622e15759",
+  "scope": "national",
+  "builtAt": "2026-12-27T17:39:25.817Z",
+  "sourceFingerprint": "dd1622e15759917a09e43606dfbeef27abfdfc3b23260f55aae1df422fcc07fe",
+  "sourceModifiedAt": "2026-10-22T14:27:29.010Z",
+  "sourceCheckedAt": "2026-12-27T17:33:35.387Z",
+  "sourceCount": 382979,
+  "acceptedCount": 382527,
+  "exportedCount": 382527,
+  "overviewCount": 260,
+  "excludedCount": 452,
+  "rejectedCount": 0,
+  "duplicateCount": 452,
+  "repairedCount": 394,
+  "reconciliationPassed": true,
+  "layers": {
+    "gzt": {
+      "layer": "gzt",
+      "datasetId": "gzt_current_zoning",
+      "snapshotId": "40fca8aa-3984-43d9-91c1-d350bece024e",
+      "sourceVersion": "MasterGZTFeatureClass @ 2026-10-22T14:27:29.010Z",
+      "sourceModifiedAt": "2026-10-22T14:27:29.010Z",
+      "sourceFingerprint": "7a4a186a062da30c8f4c56be89c48ceb77e719c9c4802a4d749e823270ad3ab4",
+      "sourceCount": 86686,
+      "acceptedCount": 86686,
+      "rejectedCount": 0,
+      "duplicateCount": 0,
+      "excludedCount": 0,
+      "repairedCount": 305,
+      "exportedCount": 86686,
+      "databaseFeatureCount": 86686,
+      "overviewCount": 229,
+      "overviewFeatureCount": 86686,
+      "quarantineReasons": {},
+      "zoneGroups": {
+        "other": 487,
+        "community": 5012,
+        "open_space": 27651,
+        "residential": 37579,
+        "mixed_use": 7423,
+        "commercial": 2809,
+        "industrial_employment": 1851,
+        "agricultural": 2148,
+        "infrastructure": 1726
+      },
+      "overviewZoneGroups": {
+        "agricultural": 20,
+        "commercial": 29,
+        "community": 28,
+        "industrial_employment": 24,
+        "infrastructure": 19,
+        "mixed_use": 30,
+        "open_space": 30,
+        "residential": 30,
+        "other": 19
+      },
+      "authorityCount": 30,
+      "authorities": [
+        "CARLOW",
+        "CAVAN",
+        "CLARE",
+        "CORKCITY",
+        "CORKCOCO",
+        "DLR",
+        "DUBLINCITY",
+        "FINGAL",
+        "GALWAYCITY",
+        "GALWAYCOCO",
+        "KERRY",
+        "KILDARE",
+        "KILKENNY",
+        "LAOIS",
+        "LEITRIM",
+        "LIMERICK",
+        "LONGFORD",
+        "LOUTH",
+        "MAYO",
+        "MEATH",
+        "MONAGHAN",
+        "OFFALY",
+        "ROSCOMMON",
+        "SLIGO",
+        "SOUTHDUBLIN",
+        "TIPPERARY",
+        "WATERFORD",
+        "WESTMEATH",
+        "WEXFORD",
+        "WICKLOW"
+      ],
+      "reconciliationPassed": true
+    },
+    "rzlt": {
+      "layer": "rzlt",
+      "datasetId": "rzlt_final_map",
+      "snapshotId": "b185930c-9804-4b69-9667-e3d5af34226f",
+      "sourceVersion": "Residential Zoned Land Tax - Final Map for 2026 - Publication date: 2026-01-31 @ 2026-02-06T16:40:22.633Z",
+      "sourceModifiedAt": "2026-02-06T16:40:22.633Z",
+      "sourceFingerprint": "2df7033654855300bb25d671d147e5e5b919795a09c6c522a076be224c5c1bda",
+      "sourceCount": 296293,
+      "acceptedCount": 295841,
+      "rejectedCount": 0,
+      "duplicateCount": 452,
+      "excludedCount": 452,
+      "repairedCount": 89,
+      "exportedCount": 295841,
+      "databaseFeatureCount": 295841,
+      "overviewCount": 31,
+      "overviewFeatureCount": 295841,
+      "quarantineReasons": {},
+      "zoneGroups": {
+        "residential": 295841
+      },
+      "overviewZoneGroups": {
+        "residential": 31
+      },
+      "authorityCount": 31,
+      "authorities": [
+        "CARLOW",
+        "CAVAN",
+        "CLARE",
+        "CORKCITY",
+        "CORKCOCO",
+        "DLR",
+        "DONEGAL",
+        "DUBLINCITY",
+        "FINGAL",
+        "GALWAYCITY",
+        "GALWAYCOCO",
+        "KERRY",
+        "KILDARE",
+        "KILKENNY",
+        "LAOIS",
+        "LEITRIM",
+        "LIMERICK",
+        "LONGFORD",
+        "LOUTH",
+        "MAYO",
+        "MEATH",
+        "MONAGHAN",
+        "OFFALY",
+        "ROSCOMMON",
+        "SLIGO",
+        "SOUTHDUBLIN",
+        "TIPPERARY",
+        "WATERFORD",
+        "WESTMEATH",
+        "WEXFORD",
+        "WICKLOW"
+      ],
+      "reconciliationPassed": true
+    }
+  },
+  "archive": {
+    "filename": "zoning-ireland.pmtiles",
+    "bytes": 125180040,
+    "sha256": "8b3b91cc0b87d1021a2ff9e80bbbea79108706249f920ca5cff38d3b1b797b42",
+    "specVersion": 3,
+    "tileType": 1,
+    "minZoom": 0,
+    "maxZoom": 16,
+    "clustered": true
+  },
+  "validation": {
+    "profile": "pmtiles",
+    "specVersion": 3,
+    "tileType": 1,
+    "minZoom": 0,
+    "maxZoom": 16,
+    "clustered": true,
+    "metadataVectorLayers": [
+      "gzt",
+      "rzlt"
+    ],
+    "sampleTiles": {
+      "gzt": {
+        "detail": {
+          "z": 16,
+          "x": 31615,
+          "y": 21209,
+          "bytes": 456,
+          "featureKey": "gzt:1",
+          "layerName": "gzt"
+        },
+        "overview": {
+          "z": 7,
+          "x": 61,
+          "y": 41,
+          "bytes": 506483,
+          "featureKey": "gzt:overview:CARLOW:agricultural",
+          "layerName": "gzt"
+        }
+      },
+      "rzlt": {
+        "detail": {
+          "z": 16,
+          "x": 31174,
+          "y": 21720,
+          "bytes": 9240,
+          "featureKey": "rzlt:BD-R-01",
+          "layerName": "rzlt"
+        },
+        "overview": {
+          "z": 7,
+          "x": 61,
+          "y": 41,
+          "bytes": 506483,
+          "featureKey": "rzlt:overview:CARLOW:residential",
+          "layerName": "rzlt"
+        }
+      }
+    }
+  },
+  "notes": [
+    "Source counts are the official ArcGIS snapshots ingested into a throwaway PostGIS workspace; no production Supabase or worker Neon database was read or written.",
+    "Accepted features are exported with the same normalisation, zone-group classification, feature keys and display-geometry simplification used by the existing zoning publication pipeline.",
+    "Excluded features are rejected/duplicate geometries already quarantined by the established ingest pipeline; quarantine reasons are recorded per layer.",
+    "Overview features are grouped by authority and zone group from the same active snapshots and must sum to the accepted feature count.",
+    "The build fails closed if source-minus-excluded does not equal exported features, if the overview sum differs, or if the live official source fingerprint changes during the build."
+  ]
+}

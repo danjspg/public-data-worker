@@ -37,11 +37,16 @@
     "work:planning-zoning": "node src/geo/zoning-publish.mjs",
     "work:property-boundaries": "node src/property-boundaries/build.mjs",
     "check:property-boundaries": "node src/property-boundaries/refresh.mjs",
+    "work:zoning-archive": "node src/zoning-archive/build.mjs",
+    "check:zoning-archive": "node src/zoning-archive/refresh.mjs",
     "work:commercial-classifier": "node src/commercial-classifier.mjs"
   },
   "dependencies": {
-    "pg": "^8.13.3",
+    "@mapbox/vector-tile": "2.0.4",
     "@supabase/supabase-js": "^2.103.0",
-    "pdf-parse": "1.1.1"
+    "pbf": "3.2.1",
+    "pdf-parse": "1.1.1",
+    "pg": "^8.13.3",
+    "pmtiles": "4.5.0"
   }
 }

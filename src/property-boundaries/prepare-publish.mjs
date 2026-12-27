@@ -1,38 +1,14 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { PROPERTY_BOUNDARIES } from "./config.mjs"
-
-function isManifest(value) {
-  return value && typeof value === "object" && typeof value.generation === "string" && typeof value.archiveKey === "string"
-}
+import { preparePmtilesPublish } from "../pmtiles-archive/publish.mjs"
 
 export function preparePropertyBoundariesPublish(newManifest, previousManifest) {
-  if (!isManifest(newManifest)) throw new Error("New manifest is missing generation/archiveKey.")
-  if (!newManifest.archiveKey.startsWith(PROPERTY_BOUNDARIES.generationPrefix)) {
-    throw new Error("New manifest archiveKey is outside the dedicated property-boundaries prefix.")
-  }
-  const retained = new Map()
-  retained.set(newManifest.generation, { generation: newManifest.generation, archiveKey: newManifest.archiveKey })
-  if (isManifest(previousManifest) && previousManifest.generation !== newManifest.generation) {
-    retained.set(previousManifest.generation, { generation: previousManifest.generation, archiveKey: previousManifest.archiveKey })
-  }
-  const previousKeys = []
-  if (isManifest(previousManifest)) {
-    if (Array.isArray(previousManifest.retainedGenerations)) {
-      for (const item of previousManifest.retainedGenerations) {
-        if (item && typeof item.archiveKey === "string" && !retained.has(item.generation)) previousKeys.push(item.archiveKey)
-      }
-    }
-    if (!retained.has(previousManifest.generation)) previousKeys.push(previousManifest.archiveKey)
-  }
-  const finalManifest = {
-    ...newManifest,
-    retainedGenerations: [...retained.values()],
-  }
-  return {
-    manifest: finalManifest,
-    cleanupKeys: [...new Set(previousKeys)].filter((key) => key.startsWith(PROPERTY_BOUNDARIES.generationPrefix)),
-    retainedGenerations: finalManifest.retainedGenerations,
-  }
+  return preparePmtilesPublish({
+    name: "property-boundaries",
+    generationPrefix: PROPERTY_BOUNDARIES.generationPrefix,
+    newManifest,
+    previousManifest,
+  })
 }
 
 async function main() {

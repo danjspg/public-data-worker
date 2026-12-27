@@ -218,6 +218,7 @@ Intelligence activation-year controls or trigger unrelated production backfills.
 - RZLT mapped area does not determine tax liability; annual maps can change.
 - GZT (Donegal absent) covers 30 of 31 authorities; RZLT 2026 covers all 31
   authorities including Donegal. Council statutory maps remain authoritative.
+- The release-candidate PMTiles archive path (branch `feat/zoning-pmtiles-archive-20261227`, instead of the original section 4 note that a future archive was not adopted) is documented in `docs/ZONING_ARCHIVE.md`. It reuses the shared `openlist-property-boundaries` bucket/binding under `zoning/`, keeps the database-backed map API and existing tables as a temporary automatic fallback, and does not drop `planning_zoning_*` tables; a separate retirement plan is documented there.
 - Locality summaries use a bounded 2.5 km local area and only eligible
   localities with published summaries have indexable local pages; arbitrary
   coordinates/filter combinations are deliberately not indexable.
