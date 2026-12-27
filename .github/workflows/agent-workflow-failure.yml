@@ -1,0 +1,38 @@
+name: OpenList agent workflow failure investigation
+
+on:
+  workflow_run:
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+  issues: write
+
+concurrency:
+  group: openlist-agent-runtime
+  cancel-in-progress: false
+
+jobs:
+  investigate:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && !startsWith(github.event.workflow_run.name, 'OpenList agent') && !startsWith(github.event.workflow_run.name, 'OpenList autonomous') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      TZ: UTC
+      AGENT_KILL_SWITCH: ${{ vars.AGENT_KILL_SWITCH }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install runtime database dependency
+        run: npm install --no-audit --no-fund
+      - name: Investigate failed workflow within the deterministic agent cycle
+        run: node agents/run.mjs --agent data-workflow-operations --trigger workflow_run_failure

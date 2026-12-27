@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-12-27",
+  "caveats": [
+    "Aggregate figures come from committed OpenList evidence and release records captured 2026-12-26/27; live Google Search Console and Cloudflare Analytics Engine credentials are not configured in this public repository, so this snapshot is explicitly dated rather than presented as live traffic.",
+    "Search Console rows are finalized-report windows and may omit anonymized queries; absent rows are not proof of zero demand.",
+    "Unavailable live metrics are recorded as unavailable, never as zero."
+  ],
+  "sources": {
+    "sold_prices_search_demand_2026_12_26": {
+      "source": "OpenList docs/evidence/hyperlocal-sold-prices/gsc-baseline-2026-12-26.json (workflow run 51932091806)",
+      "window_28d": { "from": "2026-11-26", "to": "2026-12-23" },
+      "visibleQueryIntents_28d": {
+        "street_or_estate": { "clicks": 160, "impressions": 8149 },
+        "local_prices": { "clicks": 17, "impressions": 3711 },
+        "valuation": { "clicks": 2, "impressions": 64 },
+        "register_or_brand": { "clicks": 9, "impressions": 187 },
+        "other": { "clicks": 4, "impressions": 532 }
+      },
+      "returnedQueryPagePairs": 5000,
+      "qualifyingQueryOpportunities_28d": 101,
+      "qualifyingQueryOpportunities_90d": 17,
+      "samplePriorityQueriesCount": 8,
+      "productDecision": "Prioritise existing street, estate and sale detail pages (Nearby sold prices and prefilled comparison discovery), keep town/suburb pages canonical for local-price searches, and make Local Lens/comparison tools shareable/indexable only where substantive. Do not mass-generate street-pair pages."
+    },
+    "hyperlocal_profile_scale_2026_12_26": {
+      "source": "OpenList docs/releases/2026-12-26-hyperlocal-sold-prices-intelligence.md",
+      "profilesTotal": 24492,
+      "profilesByKind": { "street": 14734, "estate": 9098, "town": 489, "locality": 171 },
+      "publishableAt12Months": 1435,
+      "publishableAt36Months": 5982,
+      "reliableCentres": 7948,
+      "precomputedNeighbours": 59863,
+      "curatedComparisons": 352,
+      "privateSampleContainers": 660
+    },
+    "planning_content_enrichment_pilot_2026_12_22": {
+      "source": "OpenList docs/planning-content-enrichment.md",
+      "pilotApplications": 500,
+      "publishedCandidates": 496,
+      "safeSourceReviewFallbacks": 4,
+      "publishedPercent": 99.2,
+      "pilotTokens": 280640,
+      "tokensPerApplicationApprox": 561,
+      "remaining2026CorpusApprox": 37500,
+      "scheduledGenerationState": "disabled_pending_owner_allowance_verification_and_admin_credential",
+      "dailyContentTokenStop": 1500000
+    },
+    "planning_alert_coverage_2026_12_26": {
+      "source": "OpenList docs/releases/2026-12-26-planning-alert-coverage-tiers.md",
+      "authorities": 31,
+      "enhancedAuthorities": 25,
+      "limitedAuthorityCount": 6,
+      "limitedAuthorities": ["CORKCOCO", "DUBLINCITY", "FINGAL", "SOUTHDUBLIN", "DLR", "WEXFORD"],
+      "consumerGuidance": "Coverage and timing vary by council; national-only monitoring can lag weeks; always verify deadlines with the official register."
+    },
+    "zoning_and_site_intelligence_scale_2026_12_26": {
+      "source": "OpenList docs/handoff/CURRENT.md and docs/releases/2026-12-26-planning-zoning-explorer.md",
+      "zoningGztFeatures": 86686,
+      "zoningRzltFeatures": 295841,
+      "zoningSummaries": 3367,
+      "zoningOverviewAuthoritiesGzt": 229,
+      "zoningOverviewAuthoritiesRzlt": 31,
+      "siteIntelligenceEnriched2024Plus": 114245,
+      "siteIntelligenceProvenanceMismatches": 0,
+      "openFollowUp": "National zoning overview payload optimisation (P2, not bundled with release)."
+    },
+    "product_discoverability_release_2026_12_26": {
+      "source": "OpenList docs/releases/2026-12-26-product-discoverability.md",
+      "liveJourneysVerified": 10,
+      "liveBrowserChecksPassed": 23,
+      "newAnalyticsEvents": ["local_lens_entry", "zoning_entry", "comparison_entry", "research_cross_link", "alert_cta_click"],
+      "postLaunchAdoptionMeasurement": "not yet available in this evidence snapshot"
+    },
+    "planning_locality_seo_2026_12": {
+      "source": "OpenList docs/planning-locality-seo-strategy.md",
+      "browseCoverageCap": 3000,
+      "prioritySitemap": "/sitemaps/planning-localities.xml",
+      "expandedSitemap": "/sitemaps/planning-localities-expanded.xml",
+      "structuralFollowUps": ["canonical place dictionary", "evaluate cross-authority geographic pages such as Dublin postal districts only for known shared entities"]
+    }
+  }
+}

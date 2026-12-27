@@ -1,0 +1,127 @@
+#!/usr/bin/env node
+import { loadRegistry, loadPolicies, loadScorecardMetrics, redactErrorMessage } from './lib/config.mjs';
+import { createPgStore, createMemoryStore, connectPgClient } from './lib/store.mjs';
+import { readKillSwitch, readBulkControl, setControl, budgetSummary } from './lib/budget.mjs';
+import { buildScorecard, renderScorecardMarkdown } from './lib/metrics.mjs';
+import { listIncidents, isOpenIncident } from './lib/incidents.mjs';
+import { redactString } from './lib/redact.mjs';
+
+function parseArgs(argv) {
+  const args = { action: 'status', reason: '', limit: 20 };
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--action') args.action = argv[++i];
+    else if (argv[i] === '--reason') args.reason = argv[++i];
+    else if (argv[i] === '--limit') args.limit = Number(argv[++i]);
+    else if (argv[i] === '--help' || argv[i] === '-h') {
+      console.log('Usage: node agents/control.mjs --action <status|kill|restore|pause|resume|incidents|scorecard|register> [--reason TEXT] [--limit N]');
+      process.exit(0);
+    }
+  }
+  return args;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const registry = loadRegistry();
+  const policies = loadPolicies();
+  const env = process.env;
+  let client = null;
+  let store;
+  if (String(env.AGENT_STORE || '').toLowerCase() === 'memory') {
+    store = createMemoryStore();
+  } else {
+    if (!env.WORKER_DATABASE_URL) throw new Error('WORKER_DATABASE_URL is required');
+    client = await connectPgClient(env.WORKER_DATABASE_URL);
+    store = createPgStore(client);
+  }
+  try {
+    const now = new Date();
+    const killKey = policies?.killSwitch?.dbKey || 'kill_switch';
+    if (args.action === 'kill') {
+      await setControl(store, killKey, { enabled: true, reason: args.reason || 'manual_emergency_stop', updatedAt: now.toISOString(), updatedBy: 'operator' });
+      console.log(JSON.stringify({ ok: true, action: 'kill', scope: policies?.killSwitch?.appliesTo }));
+      return;
+    }
+    if (args.action === 'restore') {
+      await setControl(store, killKey, { enabled: false, reason: args.reason || 'manual_restore', updatedAt: now.toISOString(), updatedBy: 'operator' });
+      console.log(JSON.stringify({ ok: true, action: 'restore', scope: policies?.killSwitch?.appliesTo }));
+      return;
+    }
+    if (args.action === 'pause') {
+      await setControl(store, 'bulk_processing', { state: 'paused', reason: args.reason || 'manual_pause', since: now.toISOString(), updatedAt: now.toISOString(), updatedBy: 'operator' });
+      console.log(JSON.stringify({ ok: true, action: 'pause' }));
+      return;
+    }
+    if (args.action === 'resume') {
+      await setControl(store, 'bulk_processing', { state: 'normal', reason: args.reason || 'manual_resume', since: now.toISOString(), updatedAt: now.toISOString(), updatedBy: 'operator' });
+      console.log(JSON.stringify({ ok: true, action: 'resume' }));
+      return;
+    }
+    if (args.action === 'incidents') {
+      const incidents = await listIncidents(store, { limit: Math.max(1, Math.min(args.limit, 100)) });
+      const summary = incidents.map(({ record }) => ({
+        incidentId: record.incidentId,
+        severity: record.severity,
+        status: record.status,
+        ownerAgent: record.ownerAgent,
+        category: record.category,
+        detectedAt: record.detectedAt,
+        resolvedAt: record.resolvedAt || null,
+        verification: record.verification?.outcome || null,
+        title: record.title,
+        open: isOpenIncident(record),
+      }));
+      console.log(JSON.stringify(summary, null, 2));
+      return;
+    }
+    if (args.action === 'scorecard') {
+      const killSwitch = await readKillSwitch({ store, policies, env });
+      const bulk = await readBulkControl(store);
+      const [cloudflareRow, githubUsageRow] = await Promise.all([store.get('agent_health', 'latest:cloudflare'), store.get('agent_health', 'latest:github_usage')]);
+      const scorecard = await buildScorecard({
+        store, registry, policies, metricDefinitions: loadScorecardMetrics(), now, env,
+        extras: { cloudflare: cloudflareRow?.result || { available: false, reason: 'not_collected' }, githubUsage: githubUsageRow?.result || { available: false, reason: 'not_collected' }, killSwitch, bulkProcessing: bulk },
+      });
+      console.log(renderScorecardMarkdown(scorecard));
+      return;
+    }
+    if (args.action === 'register') {
+      const [incidents, runs, heartbeats] = await Promise.all([
+        listIncidents(store, { limit: 100 }),
+        store.list('agent_run', { limit: 50 }),
+        store.list('agent_heartbeat', { limit: 50 }),
+      ]);
+      console.log(JSON.stringify({
+        generatedAt: now.toISOString(),
+        killSwitch: await readKillSwitch({ store, policies, env }),
+        bulkProcessing: await readBulkControl(store),
+        budget: await budgetSummary({ store, policies, now, env }),
+        heartbeats: heartbeats.map((row) => ({ agentId: row.workKey, ...row.result })),
+        recentRuns: runs.slice(0, 20).map((row) => ({ runId: row.workKey, agentId: row.result?.agentId, status: row.result?.status, trigger: row.result?.trigger, startedAt: row.result?.startedAt, finishedAt: row.result?.finishedAt, summary: row.result?.summary })),
+        openIncidents: incidents.filter(({ record }) => isOpenIncident(record)).map(({ record }) => ({ incidentId: record.incidentId, severity: record.severity, status: record.status, ownerAgent: record.ownerAgent, category: record.category, service: record.service, detectedAt: record.detectedAt, title: record.title })),
+      }, null, 2));
+      return;
+    }
+    // status
+    const killSwitch = await readKillSwitch({ store, policies, env });
+    const bulk = await readBulkControl(store);
+    const budget = await budgetSummary({ store, policies, now, env });
+    const incidents = await listIncidents(store, { limit: 100 });
+    const open = incidents.filter(({ record }) => isOpenIncident(record));
+    console.log(JSON.stringify({
+      generatedAt: now.toISOString(),
+      killSwitch,
+      bulkProcessing: bulk,
+      budget,
+      openIncidents: open.length,
+      openBySeverity: { P0: open.filter(({ record }) => record.severity === 'P0').length, P1: open.filter(({ record }) => record.severity === 'P1').length, P2: open.filter(({ record }) => record.severity === 'P2').length },
+    }, null, 2));
+  } finally {
+    if (client) await client.end().catch(() => {});
+  }
+}
+
+main().catch((error) => {
+  console.error(redactString(error instanceof Error ? error.message : String(error)).slice(0, 500));
+  process.exit(1);
+});

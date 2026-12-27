@@ -1,0 +1,48 @@
+name: OpenList agent durable trusted PR review
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull request number to review from trusted default-branch context"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: openlist-agent-review-durable-${{ inputs.pr_number }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: UTC
+      AGENT_KILL_SWITCH: ${{ vars.AGENT_KILL_SWITCH }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      AGENT_REVIEW_PR_NUMBER: ${{ inputs.pr_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install runtime database dependency
+        run: npm install --no-audit --no-fund
+      - name: Independent quality and security review (durable record)
+        run: node agents/review.mjs --out artifacts/agent-review-durable.json
+      - name: Upload redacted durable review record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-review-durable-${{ inputs.pr_number }}-${{ github.run_id }}
+          path: artifacts/agent-review-durable.json
+          retention-days: 14
+          if-no-files-found: warn

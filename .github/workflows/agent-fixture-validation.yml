@@ -1,0 +1,46 @@
+name: OpenList agent isolated fixture validation
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "agents/**"
+      - ".github/workflows/agent-*.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openlist-agent-runtime
+  cancel-in-progress: false
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check agent modules
+        run: |
+          node --check agents/run.mjs
+          node --check agents/review.mjs
+          node --check agents/control.mjs
+          node --check agents/fixture.mjs
+          node --check agents/verify-credentials.mjs
+          node scripts/check-syntax.mjs
+      - name: Run controlled isolated fixture suite
+        env:
+          # Fixtures must never receive production credentials or network access.
+          AGENT_STORE: memory
+        run: node agents/fixture.mjs --out artifacts/agent-fixture-results.json
+      - name: Upload redacted fixture results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-fixture-results-${{ github.run_id }}
+          path: artifacts/agent-fixture-results.json
+          retention-days: 14
+          if-no-files-found: warn

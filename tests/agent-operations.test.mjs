@@ -1,0 +1,176 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { runFixtureSuite } from '../agents/fixture.mjs';
+import { loadRegistry, loadPolicies, loadScorecardMetrics, findAgent, repoPath } from '../agents/lib/config.mjs';
+import { auditRepository } from '../agents/lib/quality-security.mjs';
+import { createMemoryStore } from '../agents/lib/store.mjs';
+import { upsertIncident } from '../agents/lib/incidents.mjs';
+import { buildScorecard, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
+import { credentialStatus } from '../agents/lib/llm.mjs';
+
+test('controlled isolated agent fixture suite passes all scenarios', async () => {
+  const result = await runFixtureSuite();
+  assert.equal(result.ok, true, `failed scenarios: ${result.summary.scenarios.filter((entry) => !entry.passed).map((entry) => `${entry.name}:${entry.error}`).join('; ')}`);
+  assert.ok(result.summary.total >= 18, 'expected comprehensive scenario coverage');
+});
+
+test('registry defines six agents plus coordinator and independent watchdog', () => {
+  const registry = loadRegistry();
+  assert.equal(registry.agents.length, 6);
+  assert.deepEqual(registry.agents.map((agent) => agent.id), [
+    'production-reliability',
+    'incident-response',
+    'data-workflow-operations',
+    'performance-cost',
+    'quality-security',
+    'product-growth',
+  ]);
+  assert.equal(registry.coordinator.id, 'coordinator');
+  assert.ok(registry.supportAgents.some((agent) => agent.id === 'watchdog'));
+  for (const agent of [registry.coordinator, ...registry.supportAgents, ...registry.agents]) {
+    assert.ok(agent.instructions && existsSync(repoPath(agent.instructions)), `instructions file missing for ${agent.id}`);
+    assert.ok(agent.heartbeatMaxAgeMinutes > 0);
+  }
+});
+
+test('policies retain explicit owner-approval safeguards and bounded cost controls', () => {
+  const policies = loadPolicies();
+  for (const forbidden of [
+    'destructive_database_operation',
+    'material_infrastructure_or_architecture_change',
+    'security_policy_exception',
+    'paid_upgrade_or_spend_increase',
+    'new_customer_facing_feature',
+    'alert_coverage_or_data_policy_change',
+    'legal_commitment_change',
+    'agent_permission_expansion',
+  ]) {
+    assert.ok(policies.remediation.forbiddenActions.includes(forbidden), `missing forbidden action ${forbidden}`);
+  }
+  assert.ok(policies.llm.dailyTokenLimit <= 200000);
+  assert.ok(policies.llm.monthlyCostLimitUsd <= 10);
+  assert.equal(policies.llm.allowOpenAiFallback, false);
+  assert.equal(policies.killSwitch.variable, 'AGENT_KILL_SWITCH');
+  assert.match(policies.killSwitch.appliesTo, /existing production monitoring and data workflows are unaffected/i);
+  assert.equal(policies.remediation.autoMerge.enabled, false);
+});
+
+test('scorecard metric contract documents every metric with source, calculation, window, thresholds and success', () => {
+  const definitions = loadScorecardMetrics();
+  const requiredIds = [
+    'agent_availability',
+    'production_incidents_detected',
+    'incidents_by_severity',
+    'incidents_autonomously_resolved',
+    'owner_interventions',
+    'open_incidents_and_age',
+    'mttd',
+    'mtta',
+    'mttr',
+    'failed_workflows_investigated',
+    'recurring_incidents',
+    'agent_failures_and_stalled',
+    'remediation_and_deployment_outcomes',
+    'deepseek_usage_and_cost',
+    'rate_limiting_including_1015',
+    'data_freshness_and_coverage',
+    'independent_verification',
+  ];
+  for (const id of requiredIds) {
+    const metric = definitions.metrics.find((entry) => entry.id === id);
+    assert.ok(metric, `scorecard definition missing ${id}`);
+    for (const field of ['source', 'calculation', 'window', 'thresholds', 'success']) {
+      assert.ok(metric[field], `${id} missing ${field}`);
+    }
+  }
+  assert.match(definitions.independence, /never trigger investigations, remediation, recovery, synthetic traffic/i);
+});
+
+test('public repository safety audit finds no critical exposure or unsafe agent workflow', () => {
+  const audit = auditRepository({ root: process.cwd() });
+  assert.equal(audit.criticalCount, 0, JSON.stringify(audit.findings.filter((finding) => finding.severity === 'critical')));
+  assert.ok(audit.workflowCount >= 60);
+  const agentWorkflows = ['agent-ops-cycle.yml', 'agent-workflow-failure.yml', 'agent-watchdog.yml', 'agent-daily-review.yml', 'agent-weekly-product.yml', 'agent-weekly-quality.yml', 'agent-quality-review.yml', 'agent-quality-review-durable.yml', 'agent-control.yml', 'agent-fixture-validation.yml', 'agent-verify-credentials.yml'];
+  for (const file of agentWorkflows) {
+    const path = join(process.cwd(), '.github', 'workflows', file);
+    assert.ok(existsSync(path), `missing workflow ${file}`);
+    const text = readFileSync(path, 'utf8');
+    assert.ok(!/\bpull_request_target\b/.test(text), `${file} must not use pull_request_target`);
+    assert.ok(/permissions:\s*\n(?:\s+\w+:\s+\w+\s*\n)+/.test(text), `${file} must declare explicit permissions`);
+    if (!file.includes('verify-credentials')) {
+      assert.ok(/group:\s*openlist-agent-(?:runtime|review|control)/.test(text), `${file} must use a bounded agent concurrency group`);
+    }
+  }
+  const reviewWorkflow = readFileSync(join(process.cwd(), '.github', 'workflows', 'agent-quality-review.yml'), 'utf8');
+  assert.ok(!/secrets\.WORKER_DATABASE_URL/.test(reviewWorkflow), 'PR review workflow must not receive production DB secret');
+  assert.ok(!/secrets\.DEEPSEEK_API_KEY/.test(reviewWorkflow), 'PR review workflow must not receive model secret');
+});
+
+test('scorecard never exposes incident evidence and does not treat missing data as healthy', async () => {
+  const registry = loadRegistry();
+  const policies = loadPolicies();
+  const definitions = loadScorecardMetrics();
+  const now = new Date('2026-12-27T10:00:00.000Z');
+  const store = createMemoryStore({ now: () => now });
+  const secretLike = ['ghp', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890'].join('_');
+  await upsertIncident({
+    store,
+    policies,
+    now,
+    actor: 'production-reliability',
+    signal: {
+      fingerprint: 'evidence-redaction-test',
+      signalKey: 'probe:homepage',
+      category: 'production',
+      service: 'customer_facing',
+      severity: 'P1',
+      title: 'Fixture incident',
+      summary: 'Redaction test',
+      evidence: { leaked: secretLike, privateNote: 'customer@example.org', internalIp: '10.0.0.5' },
+    },
+  });
+  const scorecard = await buildScorecard({ store, registry, policies, metricDefinitions: definitions, now, env: {}, extras: { cloudflare: { available: false, reason: 'credential_missing' }, githubUsage: { available: false, reason: 'not_collected' } } });
+  const json = JSON.stringify(scorecard);
+  assert.ok(!json.includes(secretLike), 'secret-like evidence must not be in public scorecard');
+  assert.ok(!json.includes('customer@example.org'), 'email evidence must not be in public scorecard');
+  assert.ok(!json.includes('10.0.0.5'), 'internal IP evidence must not be in public scorecard');
+  assert.ok(renderScorecardMarkdown(scorecard).includes('Overall:'));
+  assert.equal(scorecard.rateLimiting.available, false);
+  assert.equal(scorecard.rateLimiting.metric.status, 'unavailable');
+  assert.equal(scorecard.githubActions.available, false);
+  assert.equal(credentialStatus({}, policies).available, false);
+});
+
+test('first evidence-backed product report exists with at most five fully specified recommendations', () => {
+  const reportPath = join(process.cwd(), 'agents', 'product', 'reports', '2026-12-27-initial-report.md');
+  const text = readFileSync(reportPath, 'utf8');
+  const sections = text.split(/\n## \d+\. /).slice(1);
+  assert.ok(sections.length >= 1, 'expected recommendations');
+  assert.ok(sections.length <= 5, 'maximum five recommendations');
+  for (const section of sections) {
+    for (const label of [
+      'Problem or opportunity',
+      'Supporting evidence',
+      'Proposed solution',
+      'Expected customer value',
+      'Potential traffic or revenue impact',
+      'Implementation complexity',
+      'Ongoing operating cost',
+      'Dependencies and risks',
+      'Recommended priority',
+      'Confidence',
+    ]) {
+      assert.ok(section.includes(label), `recommendation missing field ${label}`);
+    }
+  }
+  const evidence = JSON.parse(readFileSync(join(process.cwd(), 'agents', 'product', 'evidence', 'latest.json'), 'utf8'));
+  assert.ok(evidence.capturedAt);
+  assert.ok(Object.keys(evidence.sources).length >= 4);
+  const backlog = JSON.parse(readFileSync(join(process.cwd(), 'agents', 'product', 'backlog.json'), 'utf8'));
+  assert.ok(backlog.opportunities.length <= 5);
+  assert.equal(backlog.ownerApprovalRequiredForImplementation, true);
+  const agent = findAgent(loadRegistry(), 'product-growth');
+  assert.equal(agent.id, 'product-growth');
+});

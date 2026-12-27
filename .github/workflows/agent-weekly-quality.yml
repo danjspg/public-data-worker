@@ -1,0 +1,37 @@
+name: OpenList agent weekly quality and security review
+
+on:
+  schedule:
+    - cron: "0 5 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: openlist-agent-runtime
+  cancel-in-progress: false
+
+jobs:
+  weekly-quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      TZ: UTC
+      AGENT_KILL_SWITCH: ${{ vars.AGENT_KILL_SWITCH }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      AGENT_RUN_NPM_AUDIT: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install runtime database dependency
+        run: npm install --no-audit --no-fund
+      - name: Weekly independent assurance review
+        run: node agents/run.mjs --agent quality-security --trigger schedule --weekly --out artifacts/quality-security-weekly.json

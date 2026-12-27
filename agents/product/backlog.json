@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-27",
+  "ownerApprovalRequiredForImplementation": true,
+  "opportunities": [
+    {
+      "id": "prod-2026-12-27-01",
+      "title": "Measure and consolidate the December surface expansion before adding more features",
+      "priority": "P1",
+      "confidence": 0.7,
+      "evidenceBacked": true,
+      "status": "proposed",
+      "source": "agents/product/reports/2026-12-27-initial-report.md",
+      "nextStep": "14-day read-only adoption/engagement review using existing Analytics Engine events and GSC before any new surface decision"
+    },
+    {
+      "id": "prod-2026-12-27-02",
+      "title": "Capture confirmed street and estate Sold Prices search demand on existing pages",
+      "priority": "P1",
+      "confidence": 0.85,
+      "evidenceBacked": true,
+      "status": "proposed",
+      "source": "agents/product/reports/2026-12-27-initial-report.md",
+      "nextStep": "Scope internal linking, Nearby sold prices completeness and stable street-sitemap eligibility; do not mass-generate thin pages"
+    },
+    {
+      "id": "prod-2026-12-27-03",
+      "title": "Complete planning content enrichment allowance verification and bounded rollout decision",
+      "priority": "P1",
+      "confidence": 0.8,
+      "evidenceBacked": true,
+      "status": "owner_decision_required",
+      "source": "agents/product/reports/2026-12-27-initial-report.md",
+      "nextStep": "Owner verifies OpenAI allowance and provides short-expiry usage credential; keep generation disabled until then"
+    },
+    {
+      "id": "prod-2026-12-27-04",
+      "title": "Make planning alert coverage tiers and timing expectations consistent at decision points",
+      "priority": "P2",
+      "confidence": 0.75,
+      "evidenceBacked": true,
+      "status": "proposed",
+      "source": "agents/product/reports/2026-12-27-initial-report.md",
+      "nextStep": "Audit subscription/confirmation/alert surfaces against the 25 Enhanced / 6 Limited authority matrix"
+    },
+    {
+      "id": "prod-2026-12-27-05",
+      "title": "Optimise national zoning overview payload before expanding zoning discovery",
+      "priority": "P2",
+      "confidence": 0.7,
+      "evidenceBacked": true,
+      "status": "proposed",
+      "source": "agents/product/reports/2026-12-27-initial-report.md",
+      "nextStep": "Profile /zoning overview query, payload and cache cost read-only; do not change map correctness or published data"
+    }
+  ]
+}

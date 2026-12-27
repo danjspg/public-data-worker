@@ -77,6 +77,12 @@ compact service-role read models and no addresses, Eircodes or sale IDs. See
 5. Run `npm run health`.
 6. Run `npm run catchup:appeals` for a bounded catch-up pass.
 
+## Autonomous operations agents
+
+`agents/` contains the version-controlled OpenList autonomous operations framework: six coordinated agents (Production Reliability, Incident Response, Data and Workflow Operations, Performance and Cost Optimisation, Quality and Security, Product and Growth Intelligence), a deterministic coordinator and an independent runtime watchdog. It runs on free public-repository GitHub Actions allowances, keeps confidential state in the private Worker Postgres `work_items` table, and publishes only redacted metrics. See `agents/README.md` for architecture, triggers, authority, credential requirements, cost controls, kill switch, runbooks and Morning Scorecard integration.
+
+DeepSeek unattended inference requires the `DEEPSEEK_API_KEY` repository secret; without it agents run deterministic monitoring/reporting only and report DeepSeek status as unavailable, not zero. Existing production monitoring and data processing remain separate and are not disabled by the agent kill switch.
+
 ## Offline regression tests
 
 Run `npm test` to execute every regression test in `test/` and `tests/`. The suite is fully offline: a preload removes inherited database/API credentials and blocks `fetch`, HTTP/HTTPS, TCP and TLS connections. It runs without installing runtime dependencies.

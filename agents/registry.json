@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "team": "OpenList Autonomous Operations",
+  "timezone": "Europe/London",
+  "coordinator": {
+    "id": "coordinator",
+    "name": "Operations Coordinator",
+    "role": "Deterministic coordination with bounded reasoning. Maintains the shared incident and work register, enforces one accountable owner per issue, deduplicates related signals, recovers stalled runs, enforces concurrency and budget controls, and publishes redacted operational metrics.",
+    "instructions": "agents/instructions/coordinator.md",
+    "schedule": "*/10 * * * *",
+    "triggers": ["schedule", "workflow_dispatch", "repository_dispatch"],
+    "heartbeatMaxAgeMinutes": 25,
+    "maxDurationMinutes": 8,
+    "authority": "coordination_only"
+  },
+  "supportAgents": [
+    {
+      "id": "watchdog",
+      "name": "Agent Runtime Watchdog",
+      "role": "Independent lightweight watchdog checking coordinator/agent heartbeats, stalled runs and kill switch state. Does not require the coordinator to be healthy.",
+      "instructions": "agents/instructions/coordinator.md",
+      "schedule": "*/15 * * * *",
+      "triggers": ["schedule", "workflow_dispatch"],
+      "heartbeatMaxAgeMinutes": 35,
+      "maxDurationMinutes": 3,
+      "authority": "watchdog_alerting_only"
+    }
+  ],
+  "agents": [
+    {
+      "id": "production-reliability",
+      "number": 1,
+      "name": "Production Reliability",
+      "role": "Continuous production health monitoring across Cloudflare Workers and scheduler, Supabase/Neon availability and performance, API availability and latency, rate limiting including Error 1015, customer-facing journeys, database timeouts/connections/storage, cache health and release integrity.",
+      "instructions": "agents/instructions/production-reliability.md",
+      "schedule": "*/10 * * * *",
+      "triggers": ["schedule", "workflow_dispatch", "repository_dispatch"],
+      "heartbeatMaxAgeMinutes": 25,
+      "maxDurationMinutes": 8,
+      "ownsSignals": ["site_availability", "api_availability", "api_latency", "cloudflare_rate_limit", "cloudflare_1015", "supabase_availability", "supabase_pressure", "database_timeout", "release_integrity", "cache_health"],
+      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 900 },
+      "authority": "read_only_monitoring_and_investigation"
+    },
+    {
+      "id": "incident-response",
+      "number": 2,
+      "name": "Incident Response and Resolution",
+      "role": "Owns the complete production incident lifecycle: triage, severity classification, root-cause investigation, impact assessment, safe containment, fix implementation, regression testing, controlled release, post-release verification, closure and prevention.",
+      "instructions": "agents/instructions/incident-response.md",
+      "schedule": "event-driven",
+      "triggers": ["incident_assignment", "workflow_dispatch", "repository_dispatch"],
+      "heartbeatMaxAgeMinutes": 4320,
+      "maxDurationMinutes": 10,
+      "ownsSignals": ["production_incident", "remediation", "fix_verification"],
+      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 1600 },
+      "authority": "bounded_remediation_and_fix_branches"
+    },
+    {
+      "id": "data-workflow-operations",
+      "number": 3,
+      "name": "Data and Workflow Operations",
+      "role": "Owns operational health of scheduled and background processing: GitHub Actions failures, planning and PPR ingestion, alerts, revalidation, site boundaries, Site Intelligence, hyperlocal sold prices, Local Lens, queue health, freshness, backlogs, reconciliation and recovery. Distinguishes upstream source limitations from OpenList failures.",
+      "instructions": "agents/instructions/data-workflow-operations.md",
+      "schedule": "*/10 * * * *",
+      "triggers": ["schedule", "workflow_run_failure", "workflow_dispatch", "repository_dispatch"],
+      "heartbeatMaxAgeMinutes": 25,
+      "maxDurationMinutes": 8,
+      "ownsSignals": ["workflow_failure", "stale_data", "queue_backlog", "ingestion_freshness", "alert_delivery", "reconciliation"],
+      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 1100 },
+      "authority": "read_only_monitoring_and_bounded_idempotent_recovery"
+    },
+    {
+      "id": "performance-cost",
+      "number": 4,
+      "name": "Performance and Cost Optimisation",
+      "role": "Daily review of Supabase expensive queries and statement timeouts, index effectiveness, Neon storage and compute, Cloudflare Workers/R2/cache effectiveness, unnecessary writes and repeated computation, redundant jobs, GitHub Actions consumption, DeepSeek usage and infrastructure quotas. Records baseline and post-change metrics.",
+      "instructions": "agents/instructions/performance-cost.md",
+      "schedule": "30 6 * * *",
+      "triggers": ["schedule", "workflow_dispatch", "repository_dispatch"],
+      "heartbeatMaxAgeMinutes": 1560,
+      "maxDurationMinutes": 10,
+      "ownsSignals": ["cost_anomaly", "performance_regression", "quota_pressure", "waste", "agent_cost"],
+      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 1200 },
+      "authority": "read_only_review_and_optimisation_proposals"
+    },
+    {
+      "id": "quality-security",
+      "number": 5,
+      "name": "Quality and Security",
+      "role": "Independent assurance across production fixes, critical journeys, mobile/desktop regressions, data accuracy, security and dependency risk, credential least privilege, privacy, production configuration drift, migration safety, release integrity and agent compliance. Performs daily checks, weekly deeper review and material-change review.",
+      "instructions": "agents/instructions/quality-security.md",
+      "schedule": "30 6 * * *",
+      "weeklySchedule": "0 5 * * 0",
+      "triggers": ["schedule", "pull_request", "workflow_dispatch", "repository_dispatch"],
+      "heartbeatMaxAgeMinutes": 1560,
+      "maxDurationMinutes": 10,
+      "ownsSignals": ["security_finding", "quality_regression", "data_accuracy", "configuration_drift", "migration_safety", "agent_compliance", "review"],
+      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 1400 },
+      "authority": "independent_review_read_only"
+    },
+    {
+      "id": "product-growth",
+      "number": 6,
+      "name": "Product and Growth Intelligence",
+      "role": "Proactive product strategist. Analyses GSC, traffic and engagement, search behaviour, feedback, adoption, content gaps, competitors, Irish property information needs, monetisation opportunities and existing capabilities. Produces a weekly maximum-five recommendation report and prioritised product opportunity backlog without implementing features.",
+      "instructions": "agents/instructions/product-growth.md",
+      "schedule": "15 6 * * 1",
+      "triggers": ["schedule", "workflow_dispatch", "repository_dispatch"],
+      "heartbeatMaxAgeMinutes": 11520,
+      "maxDurationMinutes": 10,
+      "ownsSignals": ["product_opportunity", "growth_risk", "content_gap"],
+      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 2200 },
+      "authority": "analysis_and_owner_approval_required_for_features"
+    }
+  ]
+}
