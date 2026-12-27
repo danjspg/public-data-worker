@@ -34,3 +34,9 @@ jobs:
           WORKER_PRUNE_BATCH_SIZE: '2000'
           WORKER_PRUNE_MAX_ROWS: '100000'
         run: npm run work:prune-history
+
+      - name: Read-only capacity audit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+        run: node src/worker-capacity-audit.mjs
