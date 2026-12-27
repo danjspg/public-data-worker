@@ -44,6 +44,14 @@
     "preferredProvider": "opencode",
     "allowPaidOverflow": false,
     "allowProviderFallback": false,
+    "credential": {
+      "keyEnv": "OPENCODE_API_KEY",
+      "expiryEnv": "OPENCODE_CREDENTIAL_EXPIRES_AT",
+      "currentKind": "oauth_access_token_temporary",
+      "warningDays": 30,
+      "criticalDays": 7,
+      "recommendedKind": "OpenCode Console personal/service API key (oc_sk_...) with models permission; set OPENCODE_CREDENTIAL_EXPIRES_AT to key expiry (or empty/never if non-expiring) and rotate before expiry."
+    },
     "note": "Model-independent provider adapter. Default is OpenCode non-interactive CLI with OpenCode Go/DeepSeek allowance; direct DeepSeek API or an OpenAI-compatible/local endpoint can be selected explicitly via AGENT_LLM_PROVIDER without changing agents.",
     "allowance": {
       "usageUrl": "https://opencode.ai/inference/go/v1/usage",
@@ -56,6 +64,82 @@
       "hardLimitPolicy": "Allow only P0/P1 incident response; defer everything else.",
       "rateLimitedPolicy": "Skip all model calls; never incur paid overflow.",
       "unavailableAllowancePolicy": "Allow only P0/P1 incident response while allowance cannot be verified; defer discretionary agents."
+    }
+  },
+  "phase2": {
+    "baselineStartDate": "2026-12-27",
+    "observationDays": 7
+  },
+  "engineering": {
+    "enabled": true,
+    "mode": "guarded_isolated",
+    "requireKillSwitchOff": true,
+    "maxConcurrentTasks": 1,
+    "maxRuntimeMinutes": 20,
+    "maxAgentSteps": 35,
+    "maxFilesChanged": 8,
+    "maxAddedLines": 320,
+    "maxRemovedLines": 160,
+    "estimatedTokensPerTask": 32000,
+    "maxTaskTokens": 80000,
+    "reviewEstimatedTokens": 6000,
+    "allowedTaskSources": ["incident", "replay", "manual"],
+    "repoPolicy": {
+      "danjspg/openlist": {
+        "private": true,
+        "defaultBranch": "main",
+        "allowedPathPrefixes": [
+          "lib/", "app/", "components/", "scripts/", "tests/",
+          ".github/workflows/public-worker-active-sync.yml",
+          ".github/workflows/public-worker-eplan-apply.yml"
+        ],
+        "validationCommands": ["npm test", "npm run typecheck"],
+        "workflowAllowedFiles": [
+          ".github/workflows/public-worker-active-sync.yml",
+          ".github/workflows/public-worker-eplan-apply.yml"
+        ]
+      },
+      "danjspg/public-data-worker": {
+        "private": false,
+        "defaultBranch": "main",
+        "allowedPathPrefixes": ["src/", "tests/", "scripts/"],
+        "validationCommands": ["npm test", "npm run test:syntax"],
+        "workflowAllowedFiles": []
+      }
+    },
+    "forbiddenPathPatterns": [
+      "supabase/migrations/", ".env", ".env.", "package.json", "package-lock.json",
+      "cloudflare/", "infra/", "docs/legal", "AGENTS.md", ".github/workflows/agent-",
+      "agents/policies.json", "agents/registry.json", "agents/lib/budget.mjs",
+      "agents/lib/llm.mjs", "agents/lib/opencode-cli.mjs", "agents/lib/quality-security.mjs",
+      "agents/lib/review.mjs", "agents/control.mjs"
+    ],
+    "forbiddenWorkflowDiffPatterns": [
+      "pull_request_target", "permissions:", "write-all", "secrets.", "on:", "workflow_dispatch", "schedule:"
+    ],
+    "requireIndependentReview": true,
+    "reviewerAgent": "quality-security",
+    "implementerAgent": "incident-response",
+    "autoMerge": {
+      "enabled": true,
+      "requireIncidentOwnership": true,
+      "requireScopedChanges": true,
+      "requirePassingValidation": true,
+      "requireIndependentCodeReview": true,
+      "requirePassingChecks": true,
+      "allowedSeverities": ["P0", "P1", "P2"],
+      "p0RequiresOwnerApproval": true,
+      "allowedBaseBranchPatterns": ["main", "replay/*"],
+      "excludedPathPatterns": [
+        "supabase/migrations/", ".github/workflows/agent-", "agents/policies.json",
+        "agents/registry.json", "cloudflare/", "infra/", "docs/legal", "package.json", "package-lock.json"
+      ]
+    },
+    "productionRelease": {
+      "autonomousEnabled": false,
+      "reason": "The existing Cloudflare exact-SHA production release requires the operator-supplied release token and existing release gates; the public agent runtime does not receive that credential. Eligible low-risk fixes may be merged after independent review and gates, while production deployment remains an explicit owner/operator step until controls are separately demonstrated and owner enables it.",
+      "requireExactSha": true,
+      "requirePublicMarkerVerification": true
     }
   },
   "monitoring": {

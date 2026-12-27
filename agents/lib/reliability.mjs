@@ -177,6 +177,39 @@ export async function evaluateReliability({
     if (!io) addFinding('warning', 'database_io_sample_unavailable', 'Supabase database IO/connection sample is unavailable; connection headroom is unverified.', 'supabase:io');
   }
 
+  // Consume private release verification snapshot when available: mismatch is a P1 release integrity signal.
+  try {
+    const releaseRow = await store.get('agent_health', 'latest:release_verification');
+    const release = releaseRow?.result || null;
+    const releaseFresh = release?.available === true && release?.checkedAt && hoursSince(release.checkedAt, now) <= 30;
+    const releaseKey = 'release:main_marker';
+    if (releaseFresh) {
+      if (release.matches === false) {
+        const state = await observeSignal(store, releaseKey, { ok: false, error: `main ${String(release.mainSha || '').slice(0, 12)} != marker ${String(release.markerCommit || '').slice(0, 12)}`, now, redThreshold: 1, windowMinutes: 120 });
+        observedStates.set(releaseKey, state);
+        addFinding('critical', 'release_main_marker_mismatch', 'Repository main SHA does not match the public Cloudflare release marker.', releaseKey);
+        const result = await upsertIncident({
+          store, now, policies, actor: 'production-reliability',
+          signal: {
+            fingerprint: releaseKey, signalKey: releaseKey, category: 'release_integrity', service: 'release_marker',
+            severity: 'P1', title: 'Production release marker does not match repository main',
+            summary: 'Private read-only release verification bridge observed main SHA and live release marker mismatch.',
+            firstObservedAt: release.checkedAt, detectedAt: now.toISOString(), customerImpact: 'release_integrity_risk',
+            evidence: { mainSha: release.mainSha, markerCommit: release.markerCommit, checkedAt: release.checkedAt, source: release.source },
+          },
+        });
+        incidents.push({ action: result.action, incidentId: result.record.incidentId, severity: result.record.severity });
+      } else {
+        const state = await observeSignal(store, releaseKey, { ok: true, now, redThreshold: 1, windowMinutes: 120 });
+        observedStates.set(releaseKey, state);
+      }
+    } else {
+      addFinding('warning', 'release_verification_unavailable', `Exact main-vs-release-marker verification unavailable (${release?.reason || 'not collected'}); public marker observed only.`, releaseKey);
+    }
+  } catch (error) {
+    addFinding('warning', 'release_verification_unavailable', `Exact main-vs-release-marker verification unavailable (${error.message}).`, 'release:main_marker');
+  }
+
   const recovered = await reconcileRecoveredIncidents(store, { observedKeys: observedStates, now, actor: 'production-reliability' });
   const snapshot = {
     checkedAt: now.toISOString(),
@@ -192,6 +225,7 @@ export async function evaluateReliability({
       errors: Object.fromEntries(Object.entries(supabase.checks || {}).filter(([, value]) => !value.available).map(([key, value]) => [key, value.error])),
     },
     findings,
+    releaseMarkerCommit: probes.probes.find((probe) => probe.id === 'release-marker')?.markerCommit || null,
     status: findings.some((finding) => finding.severity === 'critical') ? 'critical' : findings.some((finding) => finding.severity === 'warning') ? 'warning' : 'healthy',
     recoveredIncidentIds: recovered.map((record) => record.incidentId),
     incidents,

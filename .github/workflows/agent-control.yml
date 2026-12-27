@@ -18,6 +18,7 @@ on:
           - pause
           - resume
           - resolve-incident
+          - create-replay-task
       reason:
         description: "Audit reason for kill/restore/pause/resume or resolve-incident"
         required: false
@@ -30,6 +31,16 @@ on:
         type: string
       verification_method:
         description: "Verification method for resolve-incident (required evidence method)"
+        required: false
+        default: ""
+        type: string
+      replay_case:
+        description: "Replay case for create-replay-task"
+        required: false
+        default: ""
+        type: string
+      task_id:
+        description: "Optional task id for create-replay-task"
         required: false
         default: ""
         type: string
@@ -66,4 +77,6 @@ jobs:
           CONTROL_REASON: ${{ inputs.reason }}
           CONTROL_INCIDENT_ID: ${{ inputs.incident_id }}
           CONTROL_VERIFICATION_METHOD: ${{ inputs.verification_method }}
-        run: node agents/control.mjs --action "$CONTROL_ACTION" --reason "$CONTROL_REASON" --incident-id "$CONTROL_INCIDENT_ID" --verification-method "$CONTROL_VERIFICATION_METHOD"
+          CONTROL_REPLAY_CASE: ${{ inputs.replay_case }}
+          CONTROL_TASK_ID: ${{ inputs.task_id }}
+        run: node agents/control.mjs --action "$CONTROL_ACTION" --reason "$CONTROL_REASON" --incident-id "$CONTROL_INCIDENT_ID" --verification-method "$CONTROL_VERIFICATION_METHOD" --replay-case "$CONTROL_REPLAY_CASE" --task-id "$CONTROL_TASK_ID"

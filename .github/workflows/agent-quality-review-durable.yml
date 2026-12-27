@@ -28,6 +28,7 @@ jobs:
       GITHUB_REPOSITORY: ${{ github.repository }}
       WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      OPENCODE_CREDENTIAL_EXPIRES_AT: ${{ vars.OPENCODE_CREDENTIAL_EXPIRES_AT }}
       AGENT_REVIEW_PR_NUMBER: ${{ inputs.pr_number }}
     steps:
       - uses: actions/checkout@v4

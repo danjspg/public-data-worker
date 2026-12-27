@@ -2,6 +2,7 @@ import { getIncident, listIncidents, saveIncident, acknowledgeIncident, appendIn
 import { invokeBoundedModel, readKillSwitch, setControl } from './budget.mjs';
 import { redactString } from './redact.mjs';
 import { wrapUntrusted, sanitizeEvidence } from './untrusted.mjs';
+import { createEngineeringTask, dispatchEngineeringTask } from './engineering.mjs';
 
 const ACTION_ENUM = ['none', 'retry_workflow', 'pause_bulk_processing', 'resume_bulk_processing', 'open_fix_pr', 'record_findings', 'request_owner_decision'];
 
@@ -275,6 +276,31 @@ export async function processIncidentQueue({
           incident.ownerInterventionRequired = true;
           incident.escalation = { ...(incident.escalation || {}), ownerNotificationRequired: true, reason: String(modelResult.reason || '').includes('credential_missing') ? 'inference_credential_missing_and_unresolved_red_incident' : 'unresolved_red_incident', requestedAt: now.toISOString() };
         }
+      }
+      // Guarded autonomous engineering task creation for eligible low-risk code fixes.
+      const wantsEngineering = policies?.engineering?.enabled === true && (
+        (modelResult.ok && modelResult.value?.proposedAction?.action === 'open_fix_pr')
+        || (incident.category === 'workflow_failure' && incident.severity === 'P1')
+      ) && !incident.investigation?.engineeringTaskId;
+      if (wantsEngineering) {
+        const targetRepo = incident.category === 'workflow_failure' && String(incident.workflowPath || '').startsWith('.github/workflows/') ? 'danjspg/public-data-worker' : 'danjspg/openlist';
+        const outcome = await createEngineeringTask({
+          store,
+          policies,
+          incident,
+          repo: targetRepo,
+          source: 'incident',
+          ownerAgent: 'incident-response',
+          severity: incident.severity,
+          now,
+          actor: 'incident-response',
+          instructions: `Investigate and fix the root cause of incident ${incident.incidentId} (${incident.title}) in ${targetRepo}. ${incident.summary || ''}`,
+          evidence: { incidentId: incident.incidentId, title: incident.title, summary: incident.summary, category: incident.category, service: incident.service, workflowPath: incident.workflowPath, workflowRunId: incident.workflowRunId, evidence: incident.evidence },
+        });
+        const dispatch = outcome.created ? await dispatchEngineeringTask({ store, task: outcome.task, env, token: githubToken, fetchImpl, now }) : outcome.task.dispatch || null;
+        incident.investigation.engineeringTaskId = outcome.task.taskId;
+        incident.investigation.engineeringDispatch = dispatch;
+        incident.timeline = [...(incident.timeline || []), { at: now.toISOString(), event: outcome.created ? 'engineering_task_created' : 'engineering_task_existing', agent: 'incident-response', detail: `task=${outcome.task.taskId} repo=${targetRepo} dispatch=${dispatch?.dispatched ? 'yes' : dispatch?.reason || 'pending'}` }].slice(-50);
       }
       incident.timeline = [...(incident.timeline || []), { at: now.toISOString(), event: 'incident_triaged', agent: 'incident-response', detail: `model=${modelResult.ok ? 'used' : modelResult.reason || modelResult.status}` }].slice(-50);
       await saveIncident(store, incident, now);

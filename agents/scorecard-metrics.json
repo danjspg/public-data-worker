@@ -21,6 +21,51 @@
       "success": "Real incidents are identified once, accurately and promptly without alert noise."
     },
     {
+      "id": "incidents_investigated",
+      "label": "Incidents investigated",
+      "source": "agent_incident records with investigation evidence (deterministic triage or model investigation) or acknowledgement state; replay incidents excluded from live counts.",
+      "calculation": "Count distinct live incidents in window that have investigation/acknowledgement evidence; compare with detected count. Replay demonstrations are reported separately under engineering_pipeline.",
+      "window": "last 24h and 7d",
+      "thresholds": { "green": "100% of detected incidents investigated", "amber": "any incident lacking investigation evidence", "red": "repeated incidents undiagnosed or investigation failures" },
+      "success": "Every detected incident is triaged and investigated by an accountable owner."
+    },
+    {
+      "id": "engineering_pipeline",
+      "label": "Autonomous engineering pipeline",
+      "source": "agent_engineering_task records (task status, PR, diff scope, validation, independent code review, merge, recovery verification) and private OpenList isolated execution.",
+      "calculation": "Counts live/replay tasks, code fixes produced, PRs opened, independent reviews, merges (main vs isolated replay branch), verified recovery, failed/blocked tasks. Production autonomous release count remains 0 while owner-controlled release policy is disabled.",
+      "window": "last 28d and live task state",
+      "thresholds": { "green": "no failed/blocked tasks; eligible low-risk fixes reviewed/validated and merged; production release correctly blocked pending owner controls", "amber": "queued/running tasks or failed/review-blocked task", "red": "unreviewed/self-reviewed merge, out-of-scope change merged, or unverified recovery claimed" },
+      "success": "Routine low-risk defects are fixed, tested, independently reviewed and verified without owner involvement; production release remains gated."
+    },
+    {
+      "id": "agent_model_consumption",
+      "label": "Agent-specific model consumption",
+      "source": "Worker Postgres agent_usage ledger joined by agentId and provider; OpenCode Go usage endpoint for shared subscription allowance.",
+      "calculation": "Per-agent calls, tokens and provider/estimated costs from autonomous-agent ledger only. Shared allowance (rolling/weekly/monthly) is reported separately because interactive OpenCode usage affects the same subscription meter and is not visible from CI.",
+      "window": "last 24h and current month",
+      "thresholds": { "green": "agent calls within local caps and shared allowance <70% used; credential valid and rotation scheduled", "amber": "shared allowance 70-90% used or credential expiring within 30 days; discretionary deferred", "red": "shared allowance >90%, rate-limited, credential missing/expired, or local cap exceeded" },
+      "success": "Agent inference cost is measurable, attributable, bounded and never silently incurs paid overflow."
+    },
+    {
+      "id": "monitoring_blind_spots",
+      "label": "Monitoring blind spots",
+      "source": "Derived from collector availability, Cloudflare authoritative telemetry bridge, private workflow/release verification bridge, credential expiry and probe classification.",
+      "calculation": "List each unavailable/partial coverage area with reason and mitigation; green only when zero blind spots; amber when any open/partial blind spot exists; never infer healthy from missing data.",
+      "window": "live at publication",
+      "thresholds": { "green": "no open/partial monitoring blind spots", "amber": "one or more blind spots documented and mitigated/owned", "red": "blind spot hides a red/customer-facing condition" },
+      "success": "Missing monitoring information is visible, owned and explicitly unavailable rather than silently healthy."
+    },
+    {
+      "id": "observation_baseline",
+      "label": "Seven-day observation baseline",
+      "source": "policies.json phase2.baselineStartDate and daily agent_metrics snapshots in Worker Postgres.",
+      "calculation": "Elapsed days since baseline start and count of daily snapshots; complete at >=7 days. Live alerting is not deferred while baseline builds.",
+      "window": "7-day baseline",
+      "thresholds": { "green": "baseline complete with >=7 daily snapshots", "amber": "baseline building (<7 days)", "red": "baseline overdue or snapshots missing" },
+      "success": "A full week of measured trend data exists for costs, incidents, engineering and reliability."
+    },
+    {
       "id": "incidents_by_severity",
       "label": "Incidents by severity",
       "source": "agent_incident.result.severity (P0/P1/P2).",
@@ -129,9 +174,18 @@
       "success": "Reasoning is bounded, useful, measurable, respects remaining subscription allowance, prioritises incidents over discretionary work and never silently incurs extra charges."
     },
     {
+      "id": "credential_expiry",
+      "label": "Inference credential expiry",
+      "source": "Repository variable OPENCODE_CREDENTIAL_EXPIRES_AT read by the agent runtime plus credential metadata in policies.json. No secret value is read or exposed.",
+      "calculation": "Parse declared expiry date; compute days remaining. Green when >30 days or explicitly non-expiring Console/service key; amber <=30 days; red <=7 days or expired. Missing/invalid expiry metadata is unavailable, never green.",
+      "window": "live at publication",
+      "thresholds": { "green": ">30 days remaining or declared non-expiring durable Console API key", "amber": "<=30 days remaining", "red": "<=7 days remaining or expired", "unavailable": "expiry metadata missing/invalid" },
+      "success": "Durable Console API credential is in place and rotated before expiry with advance warning."
+    },
+    {
       "id": "rate_limiting_including_1015",
       "label": "Rate limiting including Cloudflare Error 1015",
-      "source": "Cloudflare zone GraphQL firewallEventsAdaptive/httpRequestsAdaptiveGroups via scoped read token; existing OpenList collector reference scripts/report-cloudflare-rate-limits.mjs. If token unavailable, unavailable.",
+      "source": "Authoritative existing OpenList collector scripts/report-cloudflare-rate-limits.mjs via private read-only telemetry bridge stored in Worker Postgres; optional direct public-data-worker Cloudflare GraphQL read token fallback. If neither available, unavailable.",
       "calculation": "Blocked requests, affected unique IP digests (never raw IPs), most affected route families, suspected legitimate-user share, 429 responses and 1015-class edge blocks over 24h vs previous 24h and 7d.",
       "window": "last 24h vs previous 24h; 7d vs previous 7d",
       "thresholds": { "green": "no sustained 1015 blocks of legitimate journeys", "amber": "isolated 1015 blocks confined to automation", "red": "repeated 1015 blocks affecting legitimate users or rising 7d trend" },

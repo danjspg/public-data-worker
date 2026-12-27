@@ -86,7 +86,55 @@ export function inferenceConfigFromEnv(env = process.env, policies = null) {
 // Backward-compatible name for existing callers/tests.
 export const deepSeekConfigFromEnv = inferenceConfigFromEnv;
 
-export function credentialStatus(env = process.env, policies = null) {
+export function credentialExpiryStatus({ env = process.env, policies = null, now = new Date() } = {}) {
+  const credentialPolicy = policies?.inference?.credential || {};
+  const keyEnv = credentialPolicy.keyEnv || 'OPENCODE_API_KEY';
+  const raw = String(env[credentialPolicy.expiryEnv || 'OPENCODE_CREDENTIAL_EXPIRES_AT'] || '').trim();
+  const warningDays = Number(credentialPolicy.warningDays || 30);
+  const criticalDays = Number(credentialPolicy.criticalDays || 7);
+  const recommendedKind = credentialPolicy.recommendedKind || 'OpenCode Console personal/service API key (oc_sk_...)';
+  if (!raw) {
+    return {
+      available: false,
+      declared: false,
+      status: 'unknown',
+      reason: 'credential_expiry_not_declared',
+      keyEnv,
+      recommendedKind,
+      warningDays,
+      criticalDays,
+      detail: 'No credential expiry metadata configured. Set repository variable OPENCODE_CREDENTIAL_EXPIRES_AT for expiry warnings; set to "never" for a non-expiring Console service key.',
+    };
+  }
+  if (/^(never|none|non-expiring)$/i.test(raw)) {
+    return { available: true, declared: true, status: 'green', neverExpires: true, expiresAt: null, daysRemaining: null, keyEnv, recommendedKind, warningDays, criticalDays };
+  }
+  const expiresMs = Date.parse(raw);
+  if (!Number.isFinite(expiresMs)) {
+    return { available: false, declared: true, status: 'unknown', reason: 'credential_expiry_invalid', expiresAt: raw, keyEnv, recommendedKind, warningDays, criticalDays };
+  }
+  const daysRemaining = Math.floor((expiresMs - now.getTime()) / 86400000);
+  const expired = expiresMs <= now.getTime();
+  const status = expired || daysRemaining <= criticalDays ? 'red' : daysRemaining <= warningDays ? 'amber' : 'green';
+  return {
+    available: true,
+    declared: true,
+    status,
+    expiresAt: new Date(expiresMs).toISOString(),
+    daysRemaining,
+    expired,
+    keyEnv,
+    recommendedKind,
+    warningDays,
+    criticalDays,
+    reason: status === 'green' ? null : expired ? 'credential_expired' : status === 'red' ? 'credential_expiry_critical' : 'credential_expiry_warning',
+    detail: status === 'green'
+      ? 'Credential expiry is outside the warning window.'
+      : `Credential expires in ${daysRemaining} day(s) (${new Date(expiresMs).toISOString()}); rotate to a durable ${recommendedKind} before expiry.`,
+  };
+}
+
+export function credentialStatus(env = process.env, policies = null, now = new Date()) {
   const cfg = inferenceConfigFromEnv(env, policies);
   if (cfg.provider === 'opencode') {
     if (!cfg.apiKey) {
@@ -99,8 +147,10 @@ export function credentialStatus(env = process.env, policies = null) {
         reason: 'opencode_credential_missing',
         detail: 'OPENCODE_API_KEY is not configured for unattended execution. Configure an OpenCode Go personal/service API key (or verified existing subscription API credential) as a repository secret; interactive app login alone does not authenticate GitHub Actions.',
         baseUrlConfigured: false,
+        credentialExpiry: credentialExpiryStatus({ env, policies, now }),
       };
     }
+    const expiry = credentialExpiryStatus({ env, policies, now });
     return {
       available: true,
       provider: 'opencode',
@@ -108,8 +158,12 @@ export function credentialStatus(env = process.env, policies = null) {
       model: cfg.model,
       credentialSource: cfg.credentialSource,
       reason: null,
-      detail: 'OpenCode CLI runs non-interactively with --standalone and a restricted JSON-only agent; no tools are permitted.',
+      detail: 'OpenCode CLI runs non-interactively with --standalone and a restricted agent; engineering mode is separately isolated with no secrets and no shell.',
       cliRequired: true,
+      credentialExpiry: expiry,
+      expiresAt: expiry.expiresAt || null,
+      daysRemaining: expiry.daysRemaining ?? null,
+      expiryStatus: expiry.status,
     };
   }
   if (cfg.provider === 'deepseek') {

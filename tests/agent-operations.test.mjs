@@ -8,7 +8,8 @@ import { auditRepository } from '../agents/lib/quality-security.mjs';
 import { createMemoryStore } from '../agents/lib/store.mjs';
 import { upsertIncident } from '../agents/lib/incidents.mjs';
 import { buildScorecard, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
-import { credentialStatus } from '../agents/lib/llm.mjs';
+import { credentialStatus, credentialExpiryStatus } from '../agents/lib/llm.mjs';
+import { evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility } from '../agents/lib/engineering.mjs';
 
 test('controlled isolated agent fixture suite passes all scenarios', async () => {
   const result = await runFixtureSuite();
@@ -148,6 +149,65 @@ test('scorecard never exposes incident evidence and does not treat missing data 
   assert.equal(scorecard.rateLimiting.metric.status, 'unavailable');
   assert.equal(scorecard.githubActions.available, false);
   assert.equal(credentialStatus({}, policies).available, false);
+});
+
+test('guarded engineering scope, workflow diff and merge eligibility enforce safety gates', () => {
+  const policies = loadPolicies();
+  const allowed = evaluateChangeScope({
+    files: [{ path: 'scripts/example.mjs', additions: 10, deletions: 2 }],
+    additions: 10, deletions: 2, repo: 'danjspg/openlist', policies,
+    task: { allowedPathPrefixes: ['scripts/', 'tests/'] },
+  });
+  assert.equal(allowed.allowed, true);
+  assert.equal(allowed.risk, 'low');
+  const forbidden = evaluateChangeScope({
+    files: [{ path: 'supabase/migrations/20261227_test.sql', additions: 1, deletions: 0 }],
+    additions: 1, deletions: 0, repo: 'danjspg/openlist', policies,
+  });
+  assert.equal(forbidden.allowed, false);
+  assert.ok(forbidden.reasons.some((reason) => reason.startsWith('forbidden_path:')));
+  const workflowAudit = auditWorkflowDiff({ file: '.github/workflows/public-worker-active-sync.yml', patch: '+            selected="$(node -e \'JSON.parse(s)\')"', policies });
+  assert.equal(workflowAudit.allowed, true);
+  const unsafeWorkflow = auditWorkflowDiff({ file: '.github/workflows/public-worker-active-sync.yml', patch: '+permissions: write-all\n+run: echo ${{ secrets.TOKEN }}', policies });
+  assert.equal(unsafeWorkflow.allowed, false);
+  const task = { taskId: 'eng-x', source: 'replay', repo: 'danjspg/openlist', baseRef: 'replay/test', prBase: 'replay/test', isolatedReplay: true, incidentId: 'inc-1', ownerAgent: 'incident-response', incidentOwnerVerified: true, severity: 'P2', changedFiles: ['scripts/example.mjs'] };
+  const validation = { passed: true, diffSha256: 'abc123' };
+  const review = { reviewKind: 'engineering_code_review', reviewerAgent: 'quality-security', implementerAgent: 'incident-response', independent: true, decision: 'approved', diffSha256: 'abc123' };
+  const eligible = evaluateMergeEligibility({ task, scope: allowed, validation, review, checks: { requiredChecksPassed: true, validationSatisfiedCi: true }, policies });
+  assert.equal(eligible.eligible, true);
+  assert.equal(eligible.productionRelease.eligible, false, 'production release remains owner-controlled');
+  const selfReview = evaluateMergeEligibility({ task, scope: allowed, validation, review: { ...review, reviewerAgent: 'incident-response' }, checks: { requiredChecksPassed: true, validationSatisfiedCi: true }, policies });
+  assert.equal(selfReview.eligible, false);
+  const mismatch = evaluateMergeEligibility({ task, scope: allowed, validation, review: { ...review, diffSha256: 'other' }, checks: { requiredChecksPassed: true, validationSatisfiedCi: true }, policies });
+  assert.equal(mismatch.eligible, false);
+  assert.ok(mismatch.reasons.includes('review_diff_mismatch'));
+  const p0 = evaluateMergeEligibility({ task: { ...task, severity: 'P0' }, scope: allowed, validation, review, checks: { requiredChecksPassed: true, validationSatisfiedCi: true }, policies });
+  assert.equal(p0.eligible, false);
+  assert.ok(p0.reasons.includes('owner_approval_required'));
+  const badMainReplay = evaluateMergeEligibility({ task: { ...task, prBase: 'main' }, scope: allowed, validation, review, checks: { requiredChecksPassed: true, validationSatisfiedCi: true }, policies });
+  assert.equal(badMainReplay.eligible, false);
+  assert.ok(badMainReplay.reasons.includes('replay_merge_only_to_replay_branch'));
+});
+
+test('credential expiry monitoring reports green/amber/red and never treats missing metadata as healthy', () => {
+  const policies = loadPolicies();
+  const now = new Date('2026-12-27T10:00:00Z');
+  const missing = credentialExpiryStatus({ env: {}, policies, now });
+  assert.equal(missing.status, 'unknown');
+  assert.equal(missing.available, false);
+  const amber = credentialExpiryStatus({ env: { OPENCODE_CREDENTIAL_EXPIRES_AT: '2027-01-20T20:48:22Z' }, policies, now });
+  assert.equal(amber.status, 'amber');
+  assert.equal(amber.daysRemaining, 24);
+  const red = credentialExpiryStatus({ env: { OPENCODE_CREDENTIAL_EXPIRES_AT: '2027-01-02T00:00:00Z' }, policies, now });
+  assert.equal(red.status, 'red');
+  const green = credentialExpiryStatus({ env: { OPENCODE_CREDENTIAL_EXPIRES_AT: '2027-03-01T00:00:00Z' }, policies, now });
+  assert.equal(green.status, 'green');
+  const never = credentialExpiryStatus({ env: { OPENCODE_CREDENTIAL_EXPIRES_AT: 'never' }, policies, now });
+  assert.equal(never.status, 'green');
+  assert.equal(never.neverExpires, true);
+  const credentials = credentialStatus({ OPENCODE_API_KEY: 'fixture-key', OPENCODE_CREDENTIAL_EXPIRES_AT: '2027-01-02T00:00:00Z' }, policies, now);
+  assert.equal(credentials.available, true);
+  assert.equal(credentials.expiryStatus, 'red');
 });
 
 test('first evidence-backed product report exists with at most five fully specified recommendations', () => {

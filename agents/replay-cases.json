@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "cases": {
+    "planning-dev-links-json-output": {
+      "title": "Apply staged active Planning updates fails after batch JSON output",
+      "repo": "danjspg/openlist",
+      "baseRef": "replay/planning-dev-links-20261227",
+      "prBase": "replay/planning-dev-links-20261227",
+      "severity": "P2",
+      "category": "workflow_failure",
+      "service": "workflow:public-worker-active-sync",
+      "incidentSummary": "The Apply staged active Planning updates workflow failed with a JSON SyntaxError after processing batch 1. Batch 1 had already applied 44 records; retries are idempotent. The workflow captures a command's stdout and parses a selected count from it.",
+      "observedEvidence": {
+        "workflow": ".github/workflows/public-worker-active-sync.yml",
+        "command": "node scripts/apply-public-worker-active-agile-official-fallback.mjs",
+        "logExcerpt": "Applying official Agile fallback batch 1\nPlanning development links (agile-apply): {\"processed\":2,\"accepted\":1}\n{\"selected\":44}",
+        "error": "SyntaxError: Unexpected non-whitespace character after JSON at position 179",
+        "note": "Historical sanitized excerpt; no credentials or customer data. The fix must be scoped to the root cause and include regression coverage. Do not modify migrations, infrastructure, credentials, permissions, package manifests, or unrelated workflows."
+      },
+      "allowedPathPrefixes": [
+        "scripts/",
+        "tests/",
+        ".github/workflows/public-worker-active-sync.yml",
+        ".github/workflows/public-worker-eplan-apply.yml"
+      ],
+      "validationCommands": ["npm test", "npm run typecheck"],
+      "replayVerification": "planning-dev-links-json-output"
+    }
+  }
+}
