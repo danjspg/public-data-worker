@@ -1,6 +1,6 @@
 # National land-use zoning PMTiles archive pipeline
 
-Status: **release-candidate implementation; scheduled read-only source check + offline archive build + main-gated atomic publish, no production activation.** The existing Supabase-backed zoning API remains available as the temporary automatic fallback until owner review and release.
+Status: **production archive published and live (27 December 2026).** Generation `zn-20261022-dd1622e15759` (129,613,460 bytes, SHA-256 `b7e6c55036a2e0cb13c6d6f2c43b438606c63b0c34c469e3945467dab3e0415b`) was built and published by `zoning-archive.yml` run `52159754737` (382,979 source = accepted = exported; zero excluded/duplicates; GZT 86,686 + RZLT 296,293; 260 overview features) to shared bucket `openlist-property-boundaries` under `zoning/`. The existing Supabase-backed zoning API and `planning_zoning_*` tables remain available as temporary automatic fallback and must be retained until at least 10 January 2027. Final production browser verification and morning-scorecard activation are tracked in the OpenList checkpoint `docs/handoff/2026-12-27-zoning-archive-checkpoint.md` (OpenList docs branch `docs/zoning-archive-production-checkpoint-20261227`); scheduled read-only source check + offline archive build + main-gated atomic publish remain the operating pipeline.
 
 ## Source and licence
 

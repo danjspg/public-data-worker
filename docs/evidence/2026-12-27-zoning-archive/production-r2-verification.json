@@ -1,0 +1,136 @@
+{
+  "verifiedAt": "2026-12-27T19:49:17.169Z",
+  "generation": "zn-20261022-dd1622e15759",
+  "sourceFingerprint": "dd1622e15759917a09e43606dfbeef27abfdfc3b23260f55aae1df422fcc07fe",
+  "sourceModifiedAt": "2026-10-22T14:27:29.010Z",
+  "builtAt": "2026-12-27T19:45:35.972Z",
+  "archive": {
+    "bytes": 129613460,
+    "sha256": "b7e6c55036a2e0cb13c6d6f2c43b438606c63b0c34c469e3945467dab3e0415b",
+    "tileType": 1
+  },
+  "coverage": {
+    "totalSourceFeatures": 382979,
+    "totalAcceptedFeatures": 382979,
+    "totalExportedFeatures": 382979,
+    "totalOverviewFeatures": 260,
+    "excludedCount": 0,
+    "rejectedCount": 0,
+    "duplicateCount": 0,
+    "repairedCount": 394,
+    "byLayer": {
+      "gzt": {
+        "featureCount": 86686,
+        "overviewCount": 229,
+        "zoneGroupCount": 9,
+        "sourceVersion": "MasterGZTFeatureClass @ 2026-10-22T14:27:29.010Z"
+      },
+      "rzlt": {
+        "featureCount": 296293,
+        "overviewCount": 31,
+        "zoneGroupCount": 1,
+        "sourceVersion": "Residential Zoned Land Tax - Final Map for 2026 - Publication date: 2026-01-31 @ 2026-02-06T16:40:22.633Z"
+      }
+    }
+  },
+  "tileResults": [
+    {
+      "kind": "overview",
+      "z": 7,
+      "x": 60,
+      "y": 40,
+      "bytes": 18270,
+      "r2Reads": 3,
+      "r2ReadBytes": 37341
+    },
+    {
+      "kind": "overview",
+      "z": 7,
+      "x": 60,
+      "y": 41,
+      "bytes": 155070,
+      "r2Reads": 1,
+      "r2ReadBytes": 91341
+    },
+    {
+      "kind": "overview",
+      "z": 7,
+      "x": 60,
+      "y": 42,
+      "bytes": 87295,
+      "r2Reads": 1,
+      "r2ReadBytes": 52760
+    },
+    {
+      "kind": "overview",
+      "z": 7,
+      "x": 61,
+      "y": 40,
+      "bytes": 29605,
+      "r2Reads": 1,
+      "r2ReadBytes": 17141
+    },
+    {
+      "kind": "overview",
+      "z": 7,
+      "x": 61,
+      "y": 41,
+      "bytes": 507227,
+      "r2Reads": 1,
+      "r2ReadBytes": 295028
+    },
+    {
+      "kind": "overview",
+      "z": 7,
+      "x": 61,
+      "y": 42,
+      "bytes": 84516,
+      "r2Reads": 1,
+      "r2ReadBytes": 50340
+    },
+    {
+      "kind": "Cork",
+      "z": 15,
+      "x": 15612,
+      "y": 10838,
+      "bytes": 33003,
+      "r2Reads": 2,
+      "r2ReadBytes": 23810
+    },
+    {
+      "kind": "Dublin",
+      "z": 14,
+      "x": 7907,
+      "y": 5310,
+      "bytes": 42584,
+      "r2Reads": 2,
+      "r2ReadBytes": 29030
+    },
+    {
+      "kind": "Galway",
+      "z": 14,
+      "x": 7779,
+      "y": 5316,
+      "bytes": 32295,
+      "r2Reads": 1,
+      "r2ReadBytes": 16281
+    },
+    {
+      "kind": "Leitrim",
+      "z": 13,
+      "x": 3911,
+      "y": 2632,
+      "bytes": 9631,
+      "r2Reads": 1,
+      "r2ReadBytes": 5604
+    }
+  ],
+  "totalTileBytes": 999496,
+  "totalR2Reads": 15,
+  "totalR2ReadBytes": 624214,
+  "rangeOnlyTileReads": true,
+  "emptyTileStatus": 204,
+  "staleGenerationStatus": 404,
+  "outOfRangeStatus": 204,
+  "methodRejectedStatus": 405
+}
