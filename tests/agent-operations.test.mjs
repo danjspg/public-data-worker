@@ -7,7 +7,8 @@ import { runFixtureSuite } from '../agents/fixture.mjs';
 import { loadRegistry, loadPolicies, loadScorecardMetrics, findAgent, repoPath } from '../agents/lib/config.mjs';
 import { auditRepository } from '../agents/lib/quality-security.mjs';
 import { createMemoryStore } from '../agents/lib/store.mjs';
-import { upsertIncident } from '../agents/lib/incidents.mjs';
+import { upsertIncident, listIncidents } from '../agents/lib/incidents.mjs';
+import { evaluateReliability } from '../agents/lib/reliability.mjs';
 import { buildScorecard, evaluatePropertyBoundariesHealth, evaluateZoningArchiveHealth, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
 import { credentialStatus, credentialExpiryStatus } from '../agents/lib/llm.mjs';
 import {
@@ -157,6 +158,38 @@ test('Land-use zoning archive scorecard metric enforces green, amber and red hea
       overview: { ok: true, invalid: false, status: 200, bytes: 12345, latencyMs: 45, error: null },
       detail: { ok: true, invalid: false, status: 200, bytes: 54321, latencyMs: 65, error: null },
     },
+    legacy: { ok: true, available: true, status: 200, latencyMs: 35, featureCount: 1, error: null },
+    cloudflare: {
+      available: true,
+      reason: null,
+      queryVariant: 'path_filtered',
+      checkedAt: now.toISOString(),
+      window: { from: '2026-12-26T10:00:00.000Z', to: '2026-12-27T10:00:00.000Z', hours: 24 },
+      r2: {
+        available: true,
+        operations24h: 4120,
+        classA24h: 120,
+        classB24h: 4000,
+        putObjects24h: 120,
+        getObject20024h: 3980,
+        getObject40424h: 20,
+        storageBytes: 200000000,
+        storageGiB: 0.186,
+        objectCount: 1200,
+        withinExpectedAllowance: true,
+        reason: null,
+      },
+      fallback: {
+        available: true,
+        archiveHealthy: true,
+        legacyMapRequests24h: 1,
+        manifestRequests24h: 24,
+        tileRequests24h: 500,
+        allowance24h: 5,
+        unexpected: false,
+        reason: null,
+      },
+    },
     source: { available: true, valid: true, licenceOk: true, sourceModifiedAt: '2026-10-22T14:27:29.010Z', sourceAgeDays: 66, totalFeatures: 382979, matchesManifest: true, newerUnpublishedSource: false, processingState: 'current', error: null },
     refreshWorkflow: { available: true, active: false, latestFailed: false, stale: false, latestRun: { conclusion: 'success' }, lastSuccessAt: '2026-12-21T05:17:00.000Z', lastSuccessAgeHours: 148 },
     currency: { sourceAgeDays: 66, sourceStale: false, processingState: 'current' },
@@ -180,11 +213,54 @@ test('Land-use zoning archive scorecard metric enforces green, amber and red hea
   assert.equal(green.metric.id, 'zoning_archive');
   assert.equal(green.metric.value.overviewTileOk, true);
   assert.equal(green.metric.value.detailTileOk, true);
+  assert.equal(green.metric.value.legacyFallbackOk, true);
+  assert.equal(green.metric.value.r2ClassA24h, 120);
+  assert.equal(green.metric.value.r2ClassB24h, 4000);
+  assert.equal(green.metric.value.r2WithinExpectedAllowance, true);
+  assert.equal(green.metric.value.unexpectedLegacyFallback, false);
+  assert.equal(green.metric.value.legacyMapRequests24h, 1);
+  assert.equal(green.cause, null);
+  assert.match(green.customerImpact, /validated national PMTiles archive/);
   assert.equal(green.metric.value.sharedBucket, 'openlist-property-boundaries');
   assert.equal(green.metric.value.incrementalServingCostsMonitored, true);
 
   assert.equal(evaluateZoningArchiveHealth(null, { now }).status, 'amber');
   assert.equal(evaluateZoningArchiveHealth(snapshot({ checkedAt: '2026-12-25T00:00:00.000Z' }), { now }).reason, 'stale_zoning_archive_monitoring_evidence');
+
+  const unexpectedFallback = evaluateZoningArchiveHealth(snapshot({
+    cloudflare: {
+      ...snapshot().cloudflare,
+      fallback: { ...snapshot().cloudflare.fallback, legacyMapRequests24h: 40, unexpected: true, reason: 'unexpected_legacy_map_fallback_while_archive_healthy' },
+    },
+  }), { now });
+  assert.equal(unexpectedFallback.status, 'amber');
+  assert.match(unexpectedFallback.reason, /unexpected_legacy_map_fallback_while_archive_healthy/);
+  assert.match(unexpectedFallback.cause, /legacy \/api\/zoning\/map fallback requests exceeded/);
+  assert.match(unexpectedFallback.customerImpact, /remain available/);
+  assert.match(unexpectedFallback.ownerAction, /Review/);
+
+  const elevatedR2 = evaluateZoningArchiveHealth(snapshot({
+    cloudflare: {
+      ...snapshot().cloudflare,
+      r2: { ...snapshot().cloudflare.r2, withinExpectedAllowance: false, reason: 'r2_class_a_elevated' },
+    },
+  }), { now });
+  assert.equal(elevatedR2.status, 'amber');
+  assert.match(elevatedR2.reason, /r2_class_a_elevated/);
+  assert.match(elevatedR2.cause, /R2 storage\/Class A\/B consumption exceeded/);
+
+  const cloudflareUnavailable = evaluateZoningArchiveHealth(snapshot({
+    cloudflare: { available: false, reason: 'cloudflare_read_token_missing', r2: {}, fallback: {} },
+  }), { now });
+  assert.equal(cloudflareUnavailable.status, 'amber');
+  assert.match(cloudflareUnavailable.reason, /cloudflare_r2_observability_unavailable:cloudflare_read_token_missing/);
+
+  const legacyFailed = evaluateZoningArchiveHealth(snapshot({
+    legacy: { ok: false, available: false, status: 503, latencyMs: 40, error: 'http_503' },
+  }), { now });
+  assert.equal(legacyFailed.status, 'amber');
+  assert.match(legacyFailed.reason, /legacy_fallback_probe_failed:http_503/);
+  assert.equal(legacyFailed.probes.legacy.ok, false);
 
   const failedTiles = { overview: { ok: false, invalid: false, status: 503, error: 'http_503' }, detail: { ok: false, invalid: false, status: 503, error: 'http_503' } };
   const inactiveManifest = evaluateZoningArchiveHealth(snapshot({ manifest: { ok: false, valid: false, invalid: false, status: 503, error: 'http_503' }, tiles: failedTiles, consecutiveCoreFailures: 1 }), { now });
@@ -194,6 +270,16 @@ test('Land-use zoning archive scorecard metric enforces green, amber and red hea
   assert.match(inactiveManifest.reason, /detail_tile_probe_failed/);
   const sustainedManifest = evaluateZoningArchiveHealth(snapshot({ manifest: { ok: false, valid: false, invalid: false, status: 503, error: 'http_503' }, tiles: failedTiles, consecutiveCoreFailures: 2 }), { now });
   assert.equal(sustainedManifest.status, 'red', 'two consecutive core failures are sustained serving failure');
+  const bothUnavailable = evaluateZoningArchiveHealth(snapshot({
+    manifest: { ok: false, valid: false, invalid: false, status: 503, error: 'http_503' },
+    tiles: failedTiles,
+    legacy: { ok: false, available: false, status: 503, error: 'http_503' },
+    consecutiveCoreFailures: 0,
+  }), { now });
+  assert.equal(bothUnavailable.status, 'red', 'archive and legacy fallback both unavailable is immediately red');
+  assert.equal(bothUnavailable.reason, 'archive_and_legacy_map_unavailable');
+  assert.match(bothUnavailable.customerImpact, /unavailable to customers/);
+  assert.match(bothUnavailable.ownerAction, /Restore the PMTiles manifest/);
   assert.equal(evaluateZoningArchiveHealth(snapshot({ manifest: { ok: false, invalid: true, valid: false, status: 200, error: 'invalid_manifest' } }), { now }).status, 'red', 'invalid published generation is immediately red');
 
   const pending = evaluateZoningArchiveHealth(snapshot({
@@ -207,6 +293,61 @@ test('Land-use zoning archive scorecard metric enforces green, amber and red hea
   assert.equal(evaluateZoningArchiveHealth(snapshot({ cost: { ...snapshot().cost, withinExpectedAllowance: false, reason: 'retained_storage_exceeds_expected_free_allowance' } }), { now }).status, 'amber');
   assert.equal(evaluateZoningArchiveHealth(snapshot({ cost: { ...snapshot().cost, incrementalServing: null } }), { now }).reason, 'incremental_serving_cost_model_unavailable');
   assert.equal(evaluateZoningArchiveHealth(snapshot({ refreshWorkflow: { ...snapshot().refreshWorkflow, latestFailed: true, latestRun: { conclusion: 'failure' } } }), { now }).status, 'amber');
+});
+
+test('reliability incident integration deduplicates zoning archive red alerts and closes with verified recovery', async () => {
+  const now = new Date('2026-12-27T10:00:00.000Z');
+  const policies = loadPolicies();
+  const store = createMemoryStore({ now: () => now });
+  const base = (overrides = {}) => ({
+    available: true,
+    checkedAt: now.toISOString(),
+    consecutiveCoreFailures: 0,
+    manifest: { ok: true, valid: true, invalid: false, status: 200, latencyMs: 40, error: null, generation: 'zn-20261022-aaaaaaaaaaaa', sourceModifiedAt: '2026-10-22T14:27:29.010Z', archiveSha256: 'a'.repeat(64), archiveBytes: 40000000 },
+    tiles: {
+      overview: { ok: true, invalid: false, status: 200, bytes: 12345, latencyMs: 45, error: null },
+      detail: { ok: true, invalid: false, status: 200, bytes: 54321, latencyMs: 65, error: null },
+    },
+    legacy: { ok: true, available: true, status: 200, latencyMs: 35, featureCount: 1, error: null },
+    cloudflare: {
+      available: true,
+      reason: null,
+      queryVariant: 'path_filtered',
+      checkedAt: now.toISOString(),
+      r2: { available: true, operations24h: 100, classA24h: 10, classB24h: 90, storageGiB: 0.12, objectCount: 100, withinExpectedAllowance: true, reason: null },
+      fallback: { available: true, archiveHealthy: true, legacyMapRequests24h: 1, manifestRequests24h: 10, tileRequests24h: 100, allowance24h: 5, unexpected: false, reason: null },
+    },
+    source: { available: true, valid: true, licenceOk: true, sourceModifiedAt: '2026-10-22T14:27:29.010Z', sourceAgeDays: 66, totalFeatures: 382979, matchesManifest: true, newerUnpublishedSource: false, processingState: 'current', error: null },
+    refreshWorkflow: { available: true, active: false, latestFailed: false, stale: false, latestRun: { conclusion: 'success' }, lastSuccessAt: '2026-12-21T05:17:00.000Z', lastSuccessAgeHours: 148 },
+    currency: { sourceAgeDays: 66, sourceStale: false, processingState: 'current' },
+    cost: { available: true, storageBytesUpperBound: 80000000, storageGiB: 0.07, freeTierGiB: 10, withinExpectedAllowance: true, sharedBucket: 'openlist-property-boundaries', archivePrefix: 'zoning/', sharedWith: ['property-boundaries'], incrementalServing: { manifestCacheControl: 'public, s-maxage=300' }, reason: null },
+    ...overrides,
+  });
+  const httpResult = { probes: [], okCount: 0, failedCount: 0, challengedCount: 0 };
+  const supabaseResult = { available: true, checks: {} };
+  const red = base({
+    manifest: { ok: false, valid: false, invalid: false, status: 503, error: 'http_503' },
+    tiles: { overview: { ok: false, invalid: false, status: 503, error: 'http_503' }, detail: { ok: false, invalid: false, status: 503, error: 'http_503' } },
+    legacy: { ok: false, available: false, status: 503, error: 'http_503' },
+  });
+  await store.put('agent_health', 'latest:zoning_archive', { input: { key: 'latest:zoning_archive' }, result: red, status: 'completed', completedAt: now.toISOString() });
+  await evaluateReliability({ store, policies, now, httpResult, supabaseResult });
+  let incidents = (await listIncidents(store)).filter(({ record }) => record.service === 'zoning_archive');
+  assert.equal(incidents.length, 1, 'first red snapshot creates one zoning archive incident');
+  assert.equal(incidents[0].record.severity, 'P0');
+  assert.equal(incidents[0].record.customerImpact, 'zoning_map_availability');
+  assert.match(incidents[0].record.summary, /Both the zoning PMTiles archive/);
+  await evaluateReliability({ store, policies, now: new Date(now.getTime() + 60000), httpResult, supabaseResult });
+  incidents = (await listIncidents(store)).filter(({ record }) => record.service === 'zoning_archive');
+  assert.equal(incidents.length, 1, 'repeated red snapshots update the same incident without duplicate alerts');
+  assert.equal(incidents[0].record.dedupeCount, 1);
+  await store.put('agent_health', 'latest:zoning_archive', { input: { key: 'latest:zoning_archive' }, result: base({ checkedAt: new Date(now.getTime() + 120000).toISOString() }), status: 'completed', completedAt: new Date(now.getTime() + 120000).toISOString() });
+  await evaluateReliability({ store, policies, now: new Date(now.getTime() + 120000), httpResult, supabaseResult });
+  incidents = (await listIncidents(store)).filter(({ record }) => record.service === 'zoning_archive');
+  assert.equal(incidents.length, 1);
+  assert.equal(incidents[0].record.status, 'closed');
+  assert.equal(incidents[0].record.verification.outcome, 'verified');
+  assert.equal(incidents[0].record.verification.method, 'deterministic_health_check_recovered');
 });
 
 test('public repository safety audit finds no critical exposure or unsafe agent workflow', () => {

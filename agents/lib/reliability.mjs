@@ -1,5 +1,6 @@
 import { collectHttpProbes, collectSupabaseLight } from './collectors.mjs';
 import { upsertIncident, reconcileRecoveredIncidents } from './incidents.mjs';
+import { evaluateZoningArchiveHealth } from './metrics.mjs';
 import { observeSignal, saveHealthSnapshot } from './runtime.mjs';
 import { hoursSince } from './config.mjs';
 
@@ -208,6 +209,59 @@ export async function evaluateReliability({
     }
   } catch (error) {
     addFinding('warning', 'release_verification_unavailable', `Exact main-vs-release-marker verification unavailable (${error.message}).`, 'release:main_marker');
+  }
+
+  // Consume the private zoning archive health snapshot from the OpenList telemetry
+  // bridge. Red archive state opens/updates one deduplicated incident; amber is
+  // reported as a warning finding without paging; recovery closes only on green.
+  const zoningKey = 'archive:zoning';
+  try {
+    const zoningRow = await store.get('agent_health', 'latest:zoning_archive');
+    const zoning = evaluateZoningArchiveHealth(zoningRow?.result || null, { now });
+    if (zoning.status === 'red') {
+      const state = await observeSignal(store, zoningKey, { ok: false, error: zoning.reason || 'zoning_archive_unhealthy', now, redThreshold: 1, windowMinutes: 30 });
+      observedStates.set(zoningKey, state);
+      addFinding('critical', 'zoning_archive_serving_failure', `Land-use zoning archive: ${zoning.reason || 'unhealthy'}. ${zoning.customerImpact}`, zoningKey);
+      const severity = String(zoning.reason || '').includes('archive_and_legacy_map_unavailable') ? 'P0' : 'P1';
+      const result = await upsertIncident({
+        store, now, policies, actor: 'production-reliability',
+        signal: {
+          fingerprint: zoningKey,
+          signalKey: zoningKey,
+          dedupeGroup: 'customer-facing:zoning-archive',
+          category: 'production',
+          service: 'zoning_archive',
+          severity,
+          title: severity === 'P0' ? 'Land-use zoning maps unavailable (archive and legacy fallback failed)' : 'Land-use zoning archive serving failure',
+          summary: `${zoning.reason || 'zoning_archive_unhealthy'}: ${zoning.cause || 'zoning archive health check failed'} ${zoning.customerImpact || ''}`.trim().slice(0, 500),
+          firstObservedAt: zoningRow?.result?.firstFailureAt || zoning.checkedAt || now.toISOString(),
+          detectedAt: now.toISOString(),
+          customerImpact: 'zoning_map_availability',
+          evidence: {
+            status: zoning.status,
+            reason: zoning.reason,
+            generation: zoning.generation,
+            checkedAt: zoning.checkedAt,
+            evidenceAgeHours: zoning.evidenceAgeHours,
+            manifestOk: zoning.probes?.manifest?.ok,
+            overviewTileOk: zoning.probes?.tiles?.overview?.ok,
+            detailTileOk: zoning.probes?.tiles?.detail?.ok,
+            legacyFallbackOk: zoning.probes?.legacy?.ok,
+            consecutiveCoreFailures: zoning.consecutiveCoreFailures,
+          },
+        },
+      });
+      incidents.push({ action: result.action, incidentId: result.record.incidentId, severity: result.record.severity });
+    } else if (zoning.status === 'green') {
+      const state = await observeSignal(store, zoningKey, { ok: true, now, redThreshold: 1, windowMinutes: 30 });
+      observedStates.set(zoningKey, state);
+    } else {
+      const state = await observeSignal(store, zoningKey, { ok: false, unavailable: true, error: zoning.reason || 'zoning_archive_degraded', now, redThreshold: 1, windowMinutes: 30 });
+      observedStates.set(zoningKey, state);
+      addFinding('warning', 'zoning_archive_degraded', `Land-use zoning archive: ${zoning.reason || 'degraded'}. ${zoning.customerImpact || 'Map remains available via archive or fallback.'}`, zoningKey);
+    }
+  } catch (error) {
+    addFinding('warning', 'zoning_archive_health_unavailable', `Land-use zoning archive health snapshot could not be evaluated (${error.message}); archive health is unverified, not healthy.`, zoningKey);
   }
 
   const recovered = await reconcileRecoveredIncidents(store, { observedKeys: observedStates, now, actor: 'production-reliability' });

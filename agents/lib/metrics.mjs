@@ -187,12 +187,62 @@ export function evaluatePropertyBoundariesHealth(snapshot, { now = new Date(), e
   return make(warnings.length ? 'amber' : 'green', warnings.join('; ') || null);
 }
 
+function zoningArchiveGuidance(status, reason) {
+  if (status === 'green') {
+    return {
+      cause: null,
+      customerImpact: 'Zoning maps are served from the current validated national PMTiles archive; no unexpected legacy fallback detected.',
+      ownerAction: 'None.',
+    };
+  }
+  if (status === 'red') {
+    if (String(reason).includes('archive_and_legacy_map_unavailable')) {
+      return {
+        cause: 'Both the zoning PMTiles archive (manifest/tiles) and the legacy /api/zoning/map fallback probe are unavailable.',
+        customerImpact: 'Zoning maps are unavailable to customers.',
+        ownerAction: 'Restore the PMTiles manifest/tile path (shared R2 binding and edge handler) and/or the legacy zoning API/database; follow the incident response runbook.',
+      };
+    }
+    if (String(reason).includes('invalid_published_zoning_archive_generation')) {
+      return {
+        cause: 'The published zoning manifest or tile metadata failed integrity validation.',
+        customerImpact: 'Archive-backed zoning maps cannot be trusted; users may depend on legacy fallback.',
+        ownerAction: 'Inspect the zoning_archive probe manifest/tile errors, keep fallback serving, and republish or restore the last validated archive generation.',
+      };
+    }
+    return {
+      cause: 'Zoning archive manifest/tile probes failed across consecutive observations.',
+      customerImpact: 'Archive-backed zoning maps are degraded; legacy fallback may be carrying customer traffic.',
+      ownerAction: 'Check the shared R2 manifest/tiles, edge handler and recent release, then restore the archive or confirm legacy fallback health.',
+    };
+  }
+  const causes = String(reason || '').split('; ').filter(Boolean).map((item) => {
+    if (item.startsWith('unexpected_legacy_map_fallback')) return 'legacy /api/zoning/map fallback requests exceeded the monitoring allowance while the archive was healthy';
+    if (item.startsWith('cloudflare_r2_observability_unavailable')) return 'Cloudflare R2/request analytics telemetry is unavailable';
+    if (item.startsWith('r2_') || item.includes('r2_') || item.includes('cost')) return 'measured or estimated R2 storage/Class A/B consumption exceeded the expected allowance';
+    if (item.includes('stale_zoning_archive_monitoring_evidence')) return 'the daily zoning archive health telemetry snapshot is stale';
+    if (item.includes('legacy_fallback')) return 'the legacy fallback probe failed while the archive was available';
+    if (item.includes('refresh') || item.includes('source_')) return 'official source freshness or the refresh workflow needs attention';
+    if (item.includes('probe') || item.includes('manifest')) return 'one or more archive probes are degraded';
+    return item.replace(/_/g, ' ');
+  });
+  return {
+    cause: causes.length ? causes.join('; ') : 'Zoning archive health warning reported by the scorecard.',
+    customerImpact: 'Zoning maps remain available (archive or fallback), but freshness, serving path or cost headroom is degraded.',
+    ownerAction: 'Review the zoning archive health details and refresh workflow; resolve the listed warning(s) and confirm the next probe is green.',
+  };
+}
+
 export function evaluateZoningArchiveHealth(snapshot, { now = new Date(), evidenceMaxAgeHours = 36 } = {}) {
   const checkedMs = parseDate(snapshot?.checkedAt);
   const evidenceAgeHours = checkedMs === null ? null : Math.max(0, (now.getTime() - checkedMs) / 3600000);
   const evidenceFresh = checkedMs !== null && evidenceAgeHours <= evidenceMaxAgeHours;
   const overviewTile = snapshot?.tiles?.overview || {};
   const detailTile = snapshot?.tiles?.detail || {};
+  const legacySnapshot = snapshot?.legacy || {};
+  const cloudflareSnapshot = snapshot?.cloudflare || {};
+  const cloudflareR2 = cloudflareSnapshot.r2 || {};
+  const cloudflareFallback = cloudflareSnapshot.fallback || {};
   const probeSummary = (probe) => ({
     ok: probe.ok === true,
     invalid: probe.invalid === true,
@@ -224,6 +274,14 @@ export function evaluateZoningArchiveHealth(snapshot, { now = new Date(), eviden
         overview: probeSummary(overviewTile),
         detail: probeSummary(detailTile),
       },
+      legacy: {
+        ok: legacySnapshot.ok === true,
+        available: legacySnapshot.available === true || legacySnapshot.ok === true,
+        status: legacySnapshot.status ?? null,
+        latencyMs: legacySnapshot.latencyMs ?? null,
+        featureCount: legacySnapshot.featureCount ?? null,
+        error: legacySnapshot.error || null,
+      },
     },
     source: {
       available: snapshot?.source?.available === true,
@@ -246,6 +304,37 @@ export function evaluateZoningArchiveHealth(snapshot, { now = new Date(), eviden
       lastSuccessAt: snapshot?.refreshWorkflow?.lastSuccessAt || null,
       lastSuccessAgeHours: snapshot?.refreshWorkflow?.lastSuccessAgeHours ?? null,
     },
+    cloudflare: {
+      available: cloudflareSnapshot.available === true,
+      reason: cloudflareSnapshot.reason || null,
+      queryVariant: cloudflareSnapshot.queryVariant || null,
+      checkedAt: cloudflareSnapshot.checkedAt || null,
+      window: cloudflareSnapshot.window || null,
+      r2: {
+        available: cloudflareSnapshot.available === true && cloudflareR2.available === true,
+        operations24h: cloudflareR2.operations24h ?? null,
+        classA24h: cloudflareR2.classA24h ?? null,
+        classB24h: cloudflareR2.classB24h ?? null,
+        putObjects24h: cloudflareR2.putObjects24h ?? null,
+        getObject20024h: cloudflareR2.getObject20024h ?? null,
+        getObject40424h: cloudflareR2.getObject40424h ?? null,
+        storageBytes: cloudflareR2.storage?.totalBytes ?? null,
+        storageGiB: cloudflareR2.storage?.totalGiB ?? null,
+        objectCount: cloudflareR2.storage?.objectCount ?? null,
+        withinExpectedAllowance: cloudflareR2.withinExpectedAllowance === true,
+        reason: cloudflareR2.reason || null,
+      },
+      fallback: {
+        available: cloudflareSnapshot.available === true && cloudflareFallback.available === true,
+        archiveHealthy: cloudflareFallback.archiveHealthy === true,
+        legacyMapRequests24h: cloudflareFallback.legacyMapRequests24h ?? null,
+        manifestRequests24h: cloudflareFallback.manifestRequests24h ?? null,
+        tileRequests24h: cloudflareFallback.tileRequests24h ?? null,
+        allowance24h: cloudflareFallback.legacyFallbackAllowance24h ?? null,
+        unexpected: cloudflareFallback.unexpected === true ? true : cloudflareFallback.unexpected === false ? false : null,
+        reason: cloudflareFallback.reason || null,
+      },
+    },
     cost: {
       storageBytesUpperBound: snapshot?.cost?.storageBytesUpperBound ?? null,
       storageGiB: snapshot?.cost?.storageGiB ?? null,
@@ -258,37 +347,57 @@ export function evaluateZoningArchiveHealth(snapshot, { now = new Date(), eviden
       reason: snapshot?.cost?.reason || null,
     },
   };
-  const make = (status, reason, value = base) => ({
-    ...base,
-    status,
-    reason: reason || null,
-    metric: metric('zoning_archive', 'Land-use zoning archive health', {
-      generation: base.generation,
-      sourceModifiedAt: base.sourceModifiedAt,
-      archiveSha256: base.archiveSha256,
-      archiveBytes: base.archiveBytes,
-      manifestOk: base.probes.manifest.ok,
-      manifestValid: base.probes.manifest.valid,
-      overviewTileOk: base.probes.tiles.overview.ok,
-      overviewTileBytes: base.probes.tiles.overview.bytes,
-      detailTileOk: base.probes.tiles.detail.ok,
-      detailTileBytes: base.probes.tiles.detail.bytes,
-      sourceAvailable: base.source.available,
-      sourceFingerprintMatches: base.source.matchesManifest,
-      newerUnpublishedSource: base.source.newerUnpublishedSource,
-      sourceAgeDays: base.source.sourceAgeDays,
-      processingState: base.source.processingState,
-      refreshWorkflowAvailable: base.refreshWorkflow.available,
-      refreshWorkflowFailed: base.refreshWorkflow.latestFailed,
-      refreshWorkflowStale: base.refreshWorkflow.stale,
-      storageGiB: base.cost.storageGiB,
-      costsWithinExpectedAllowance: base.cost.withinExpectedAllowance,
-      sharedBucket: base.cost.sharedBucket,
-      incrementalServingCostsMonitored: Boolean(base.cost.incrementalServing),
-      evidenceAgeHours: base.evidenceAgeHours,
-      consecutiveCoreFailures: base.consecutiveCoreFailures,
-    }, status, reason),
-  });
+  const make = (status, reason, value = base) => {
+    const guidance = zoningArchiveGuidance(status, reason);
+    return {
+      ...base,
+      status,
+      reason: reason || null,
+      cause: guidance.cause,
+      customerImpact: guidance.customerImpact,
+      ownerAction: guidance.ownerAction,
+      guidance,
+      metric: metric('zoning_archive', 'Land-use zoning archive health', {
+        generation: base.generation,
+        sourceModifiedAt: base.sourceModifiedAt,
+        archiveSha256: base.archiveSha256,
+        archiveBytes: base.archiveBytes,
+        manifestOk: base.probes.manifest.ok,
+        manifestValid: base.probes.manifest.valid,
+        overviewTileOk: base.probes.tiles.overview.ok,
+        overviewTileBytes: base.probes.tiles.overview.bytes,
+        detailTileOk: base.probes.tiles.detail.ok,
+        detailTileBytes: base.probes.tiles.detail.bytes,
+        legacyFallbackOk: base.probes.legacy.ok,
+        legacyFallbackAvailable: base.probes.legacy.available,
+        legacyFallbackStatus: base.probes.legacy.status,
+        sourceAvailable: base.source.available,
+        sourceFingerprintMatches: base.source.matchesManifest,
+        newerUnpublishedSource: base.source.newerUnpublishedSource,
+        sourceAgeDays: base.source.sourceAgeDays,
+        processingState: base.source.processingState,
+        refreshWorkflowAvailable: base.refreshWorkflow.available,
+        refreshWorkflowFailed: base.refreshWorkflow.latestFailed,
+        refreshWorkflowStale: base.refreshWorkflow.stale,
+        storageGiB: base.cost.storageGiB,
+        costsWithinExpectedAllowance: base.cost.withinExpectedAllowance,
+        sharedBucket: base.cost.sharedBucket,
+        incrementalServingCostsMonitored: Boolean(base.cost.incrementalServing),
+        cloudflareObservabilityAvailable: base.cloudflare.available,
+        r2ConsumptionTelemetryAvailable: base.cloudflare.r2.available,
+        r2ClassA24h: base.cloudflare.r2.classA24h,
+        r2ClassB24h: base.cloudflare.r2.classB24h,
+        r2StorageGiBActual: base.cloudflare.r2.storageGiB,
+        r2WithinExpectedAllowance: base.cloudflare.r2.withinExpectedAllowance,
+        fallbackTelemetryAvailable: base.cloudflare.fallback.available,
+        legacyMapRequests24h: base.cloudflare.fallback.legacyMapRequests24h,
+        legacyFallbackAllowance24h: base.cloudflare.fallback.allowance24h,
+        unexpectedLegacyFallback: base.cloudflare.fallback.unexpected,
+        evidenceAgeHours: base.evidenceAgeHours,
+        consecutiveCoreFailures: base.consecutiveCoreFailures,
+      }, status, reason),
+    };
+  };
   if (!snapshot) return make('amber', 'zoning_archive_monitoring_evidence_unavailable');
   if (snapshot.available === false) return make('amber', snapshot.reason || 'zoning_archive_health_probe_unavailable');
   if (!evidenceFresh) return make('amber', 'stale_zoning_archive_monitoring_evidence');
@@ -296,17 +405,22 @@ export function evaluateZoningArchiveHealth(snapshot, { now = new Date(), eviden
   const source = snapshot.source || {};
   const refresh = snapshot.refreshWorkflow || {};
   const cost = snapshot.cost || {};
+  const legacyOk = legacySnapshot.ok === true && legacySnapshot.available !== false && legacySnapshot.invalid !== true;
+  const legacyAvailable = legacySnapshot.available === true || legacySnapshot.ok === true;
+  const cloudflare = cloudflareSnapshot.available === true;
   const coreOk = manifest.ok === true && manifest.valid === true && manifest.invalid !== true
     && overviewTile.ok === true && overviewTile.invalid !== true
     && detailTile.ok === true && detailTile.invalid !== true;
   const invalidGeneration = manifest.invalid === true || overviewTile.invalid === true || detailTile.invalid === true || snapshot.invalidGeneration === true;
   if (invalidGeneration) return make('red', 'invalid_published_zoning_archive_generation');
+  if (!coreOk && !legacyOk) return make('red', 'archive_and_legacy_map_unavailable');
   if (!coreOk && base.consecutiveCoreFailures >= 2) return make('red', 'sustained_zoning_archive_or_tile_serving_failure');
   const warnings = [];
   if (!manifest.ok) warnings.push(manifest.error ? `manifest_unavailable:${manifest.error}` : 'manifest_unavailable');
   else if (!manifest.valid) warnings.push('manifest_invalid');
   if (!overviewTile.ok) warnings.push(overviewTile.error ? `overview_tile_probe_failed:${overviewTile.error}` : 'overview_tile_probe_failed');
   if (!detailTile.ok) warnings.push(detailTile.error ? `detail_tile_probe_failed:${detailTile.error}` : 'detail_tile_probe_failed');
+  if (!legacyOk) warnings.push(legacySnapshot.error ? `legacy_fallback_probe_failed:${legacySnapshot.error}` : 'legacy_fallback_probe_failed');
   if (source.available !== true) warnings.push(source.error ? `source_check_unavailable:${source.error}` : 'source_check_unavailable');
   else {
     if (source.valid === false) warnings.push('source_metadata_invalid');
@@ -328,6 +442,14 @@ export function evaluateZoningArchiveHealth(snapshot, { now = new Date(), eviden
   if (cost.available === false) warnings.push('cost_allowance_unavailable');
   else if (cost.withinExpectedAllowance !== true) warnings.push(cost.reason || 'unexpected_zoning_archive_cost_growth');
   if (cost.incrementalServing === null || cost.incrementalServing === undefined) warnings.push('incremental_serving_cost_model_unavailable');
+  if (!cloudflare) warnings.push(cloudflareSnapshot.reason ? `cloudflare_r2_observability_unavailable:${cloudflareSnapshot.reason}` : 'cloudflare_r2_observability_unavailable');
+  else {
+    if (base.cloudflare.r2.available !== true) warnings.push('r2_consumption_telemetry_unavailable');
+    else if (base.cloudflare.r2.withinExpectedAllowance !== true) warnings.push(base.cloudflare.r2.reason || 'elevated_r2_consumption');
+    if (base.cloudflare.fallback.available !== true) warnings.push('fallback_telemetry_unavailable');
+    else if (coreOk && base.cloudflare.fallback.unexpected === true) warnings.push(base.cloudflare.fallback.reason || 'unexpected_legacy_map_fallback');
+    else if (coreOk && base.cloudflare.fallback.unexpected !== false) warnings.push('fallback_telemetry_unavailable');
+  }
   return make(warnings.length ? 'amber' : 'green', warnings.join('; ') || null);
 }
 
@@ -1293,9 +1415,12 @@ export function renderScorecardMarkdown(scorecard) {
     '',
     `- Status: **${icon(scorecard.zoningArchive?.status || 'amber')}**; checked ${scorecard.zoningArchive?.checkedAt || 'never'} (${scorecard.zoningArchive?.evidenceAgeHours ?? 'n/a'}h old)${scorecard.zoningArchive?.reason ? `; reason: ${scorecard.zoningArchive.reason}` : ''}`,
     `- Generation: ${scorecard.zoningArchive?.generation || 'unavailable'}; source date: ${scorecard.zoningArchive?.sourceModifiedAt || 'unavailable'}; archive: ${scorecard.zoningArchive?.archiveBytes ?? 'n/a'} bytes (${String(scorecard.zoningArchive?.archiveSha256 || 'n/a').slice(0, 16)}...)`,
-    `- Probes: manifest ${scorecard.zoningArchive?.probes?.manifest?.ok ? 'OK' : 'FAIL'} (valid=${scorecard.zoningArchive?.probes?.manifest?.valid}); overview tile ${scorecard.zoningArchive?.probes?.tiles?.overview?.ok ? `OK (${scorecard.zoningArchive.probes.tiles.overview.bytes ?? 'n/a'} bytes)` : 'FAIL'}; detail tile ${scorecard.zoningArchive?.probes?.tiles?.detail?.ok ? `OK (${scorecard.zoningArchive.probes.tiles.detail.bytes ?? 'n/a'} bytes)` : 'FAIL'}; consecutive core failures ${scorecard.zoningArchive?.consecutiveCoreFailures ?? 0}`,
+    `- Probes: manifest ${scorecard.zoningArchive?.probes?.manifest?.ok ? 'OK' : 'FAIL'} (valid=${scorecard.zoningArchive?.probes?.manifest?.valid}); overview tile ${scorecard.zoningArchive?.probes?.tiles?.overview?.ok ? `OK (${scorecard.zoningArchive.probes.tiles.overview.bytes ?? 'n/a'} bytes)` : 'FAIL'}; detail tile ${scorecard.zoningArchive?.probes?.tiles?.detail?.ok ? `OK (${scorecard.zoningArchive.probes.tiles.detail.bytes ?? 'n/a'} bytes)` : 'FAIL'}; legacy fallback ${scorecard.zoningArchive?.probes?.legacy?.ok ? `OK (status ${scorecard.zoningArchive.probes.legacy.status ?? 'n/a'})` : `FAIL (${scorecard.zoningArchive?.probes?.legacy?.error || 'unavailable'})`}; consecutive core failures ${scorecard.zoningArchive?.consecutiveCoreFailures ?? 0}`,
     `- Source refresh: source check ${scorecard.zoningArchive?.source?.available ? (scorecard.zoningArchive.source.matchesManifest ? 'current' : 'newer source pending') : 'unavailable'}; source age ${scorecard.zoningArchive?.source?.sourceAgeDays ?? 'n/a'} day(s); refresh workflow ${scorecard.zoningArchive?.refreshWorkflow?.available ? `${scorecard.zoningArchive.refreshWorkflow.latestFailed ? 'latest failed' : 'available'} (last success ${scorecard.zoningArchive.refreshWorkflow.lastSuccessAt || 'never'}, stale=${scorecard.zoningArchive.refreshWorkflow.stale})` : 'unavailable'}`,
     `- Cost: estimated retained storage ${scorecard.zoningArchive?.cost?.storageGiB ?? 'n/a'} GiB in shared bucket ${scorecard.zoningArchive?.cost?.sharedBucket || 'openlist-property-boundaries'} (prefix ${scorecard.zoningArchive?.cost?.archivePrefix || 'zoning/'}, shared with ${(scorecard.zoningArchive?.cost?.sharedWith || ['property-boundaries']).join(', ')}); within expected allowance=${scorecard.zoningArchive?.cost?.withinExpectedAllowance}; incremental serving monitored=${Boolean(scorecard.zoningArchive?.cost?.incrementalServing)}`,
+    `- Cloudflare R2 actual (24h): available=${Boolean(scorecard.zoningArchive?.cloudflare?.available)}; Class A ${scorecard.zoningArchive?.cloudflare?.r2?.classA24h ?? 'n/a'}, Class B ${scorecard.zoningArchive?.cloudflare?.r2?.classB24h ?? 'n/a'}, storage ${scorecard.zoningArchive?.cloudflare?.r2?.storageGiB ?? 'n/a'} GiB (${scorecard.zoningArchive?.cloudflare?.r2?.objectCount ?? 'n/a'} objects); within expected allowance=${scorecard.zoningArchive?.cloudflare?.r2?.withinExpectedAllowance}${scorecard.zoningArchive?.cloudflare?.r2?.reason ? `; reason: ${scorecard.zoningArchive.cloudflare.r2.reason}` : ''}`,
+    `- Legacy fallback detection (24h): archive healthy=${scorecard.zoningArchive?.cloudflare?.fallback?.archiveHealthy}; /api/zoning/map requests ${scorecard.zoningArchive?.cloudflare?.fallback?.legacyMapRequests24h ?? 'n/a'} (allowance ${scorecard.zoningArchive?.cloudflare?.fallback?.allowance24h ?? 'n/a'}); manifest requests ${scorecard.zoningArchive?.cloudflare?.fallback?.manifestRequests24h ?? 'n/a'}, tile requests ${scorecard.zoningArchive?.cloudflare?.fallback?.tileRequests24h ?? 'n/a'}; unexpected fallback=${scorecard.zoningArchive?.cloudflare?.fallback?.unexpected ?? 'unavailable'}`,
+    `- Cause / customer impact / owner action: ${scorecard.zoningArchive?.cause || 'n/a'} / ${scorecard.zoningArchive?.customerImpact || 'n/a'} / ${scorecard.zoningArchive?.ownerAction || 'n/a'}`,
     '',
     '## Monitoring blind spots',
     '',
