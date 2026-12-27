@@ -9,7 +9,7 @@ import { auditRepository } from '../agents/lib/quality-security.mjs';
 import { createMemoryStore } from '../agents/lib/store.mjs';
 import { upsertIncident, listIncidents } from '../agents/lib/incidents.mjs';
 import { evaluateReliability } from '../agents/lib/reliability.mjs';
-import { buildScorecard, evaluatePropertyBoundariesHealth, evaluateZoningArchiveHealth, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
+import { buildScorecard, evaluatePropertyBoundariesHealth, evaluatePlanningMapArchiveHealth, evaluateZoningArchiveHealth, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
 import { credentialStatus, credentialExpiryStatus } from '../agents/lib/llm.mjs';
 import {
   evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility, evaluateReplayVerification,
@@ -354,6 +354,47 @@ test('reliability incident integration deduplicates zoning archive red alerts an
   assert.equal(incidents[0].record.status, 'closed');
   assert.equal(incidents[0].record.verification.outcome, 'verified');
   assert.equal(incidents[0].record.verification.method, 'deterministic_health_check_recovered');
+});
+
+test('Hybrid planning map archive scorecard metric enforces green, amber and red health criteria', () => {
+  const now = new Date('2026-12-27T16:00:00.000Z');
+  const snapshot = (overrides = {}) => ({
+    available: true,
+    checkedAt: now.toISOString(),
+    consecutiveCoreFailures: 0,
+    manifest: { ok: true, valid: true, invalid: false, status: 200, latencyMs: 40, error: null, generation: 'pm-20261227-aaaaaaaaaaaa', builtAt: '2026-12-27T15:30:00.000Z', sourceCutoffAt: '2026-12-27T15:25:00.000Z', archiveSha256: 'a'.repeat(64), archiveBytes: 200000000, overlay: { generation: 'po-20261227-bbbbbbbbbbbb', builtAt: '2026-12-27T15:45:00.000Z', bytes: 2000000 } },
+    tile: { ok: true, invalid: false, status: 200, bytes: 12345, latencyMs: 45, error: null },
+    overlay: { present: true, generation: 'po-20261227-bbbbbbbbbbbb', builtAt: '2026-12-27T15:45:00.000Z', ageMinutes: 15, maxExpectedLagMinutes: 45, stale: false },
+    metadata: { available: true, disabled: false, status: 200, latencyMs: 180, parityOk: true, parityFailure: false, latencyRed: false, latencyOk: true, error: null },
+    refreshWorkflow: { available: true, active: false, latestFailed: false, stale: false, latestRun: { conclusion: 'success' }, lastSuccessAt: '2026-12-27T15:50:00.000Z', lastSuccessAgeMinutes: 10 },
+    fallbackUsage: { available: true, fallbackCount: 0, parityFailureCount: 0, checkedAt: now.toISOString(), error: null },
+    parity: { reconciliationPassed: true, apasGated: true, metadataParityOk: true, metadataParityFailure: false, clientParityFailureCount: 0 },
+    cost: { available: true, storageBytesUpperBound: 404000000, storageGiB: 0.38, freeTierGiB: 10, withinExpectedAllowance: true, sharedBucket: 'openlist-property-boundaries', archivePrefix: 'planning-boundaries/', sharedWith: ['property-boundaries', 'zoning'], incrementalServing: { manifestCacheControl: 'public, s-maxage=300' }, reason: null },
+    ...overrides,
+  });
+  const green = evaluatePlanningMapArchiveHealth(snapshot(), { now });
+  assert.equal(green.status, 'green');
+  assert.equal(green.reason, null);
+  assert.equal(green.metric.id, 'planning_map_archive');
+  assert.equal(green.metric.value.baseTileOk, true);
+  assert.equal(green.metric.value.metadataLatencyMs, 180);
+  assert.equal(green.metric.value.apasGated, true);
+  assert.equal(green.metric.value.incrementalServingCostsMonitored, true);
+
+  assert.equal(evaluatePlanningMapArchiveHealth(null, { now }).status, 'amber');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ checkedAt: '2026-12-25T00:00:00.000Z' }), { now }).reason, 'stale_planning_map_archive_monitoring_evidence');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ manifest: { ...snapshot().manifest, ok: false, valid: false, status: 503 }, tile: { ok: false, invalid: false, status: 503 }, consecutiveCoreFailures: 1 }), { now }).status, 'amber');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ manifest: { ...snapshot().manifest, ok: false, valid: false, status: 503 }, tile: { ok: false, invalid: false, status: 503 }, consecutiveCoreFailures: 2 }), { now }).status, 'red');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ manifest: { ...snapshot().manifest, ok: true, valid: false, invalid: true, status: 200 } }), { now }).status, 'red');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ metadata: { ...snapshot().metadata, latencyMs: 4500, latencyRed: true } }), { now }).reason, 'planning_map_archive_metadata_latency_exceeded');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ metadata: { ...snapshot().metadata, parityOk: false, parityFailure: true }, parity: { ...snapshot().parity, metadataParityOk: false, metadataParityFailure: true } }), { now }).reason, 'planning_map_archive_metadata_parity_failure');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ parity: { ...snapshot().parity, clientParityFailureCount: 1 }, fallbackUsage: { ...snapshot().fallbackUsage, parityFailureCount: 1 } }), { now }).reason, 'planning_map_archive_client_parity_failure');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ metadata: { ...snapshot().metadata, available: false, disabled: true, status: 404 }, parity: { ...snapshot().parity, metadataParityOk: null } }), { now }).status, 'amber');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ fallbackUsage: { available: true, fallbackCount: 2, parityFailureCount: 0 } }), { now }).status, 'amber');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ fallbackUsage: { available: false, error: 'client_telemetry_not_configured' } }), { now }).status, 'amber');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ refreshWorkflow: { ...snapshot().refreshWorkflow, latestFailed: true, stale: true } }), { now }).status, 'amber');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ cost: { ...snapshot().cost, withinExpectedAllowance: false, reason: 'retained_storage_exceeds_expected_free_allowance' } }), { now }).status, 'amber');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ cost: { ...snapshot().cost, incrementalServing: null } }), { now }).reason, 'incremental_serving_cost_model_unavailable');
 });
 
 test('public repository safety audit finds no critical exposure or unsafe agent workflow', () => {

@@ -39,6 +39,8 @@
     "check:property-boundaries": "node src/property-boundaries/refresh.mjs",
     "work:zoning-archive": "node src/zoning-archive/build.mjs",
     "check:zoning-archive": "node src/zoning-archive/refresh.mjs",
+    "work:planning-archive": "node src/planning-archive/build.mjs",
+    "check:planning-archive": "node src/planning-archive/refresh.mjs",
     "work:commercial-classifier": "node src/commercial-classifier.mjs"
   },
   "dependencies": {
