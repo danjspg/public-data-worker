@@ -75,19 +75,23 @@ function run(command, args, { cwd, env = {}, timeoutMs = 120000, input = undefin
   };
 }
 
-function cleanValidationEnv(workdir) {
+function cleanValidationEnv() {
   const env = {};
   for (const key of ['PATH', 'Path', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'TZ', 'CI', 'APPDATA', 'LOCALAPPDATA']) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   env.CI = 'true';
   env.TZ = 'UTC';
-  env.NPM_CONFIG_CACHE = path.join(workdir, '.npm-cache');
+  // Keep npm's cache outside the repository worktree so validation artifacts
+  // can never be mistaken for agent changes on the next staging pass.
+  const cacheDir = path.join(os.tmpdir(), 'openlist-eng-npm-cache');
+  mkdirSync(cacheDir, { recursive: true });
+  env.NPM_CONFIG_CACHE = cacheDir;
   return env;
 }
 
 function runClean(command, args, { cwd, timeoutMs = 600000 } = {}) {
-  const env = cleanValidationEnv(cwd);
+  const env = cleanValidationEnv();
   const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
   return {
     status: result.status,
@@ -318,8 +322,10 @@ async function main() {
         throw error;
       }
 
-      // Stage and inspect changes.
-      git(['add', '-A'], worktree);
+      // Stage and inspect changes. Remove any harness-created cache dir that
+      // could exist in older worktrees, and never stage dependency/cache dirs.
+      rmSync(path.join(worktree, '.npm-cache'), { recursive: true, force: true });
+      git(['add', '-A', '--', '.', ':!.npm-cache', ':!node_modules'], worktree);
       const numstat = safeGit(['diff', '--cached', '--numstat'], worktree).split('\n').filter(Boolean);
       const files = numstat.map((line) => {
         const [added, removed, file] = line.split('\t');
