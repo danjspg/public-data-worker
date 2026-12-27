@@ -166,10 +166,15 @@ jobs:
     needs: [check, build]
     if: >-
       ${{
+        always() &&
+        !cancelled() &&
         github.ref == 'refs/heads/main' &&
         vars.PROPERTY_BOUNDARIES_PUBLISH_ENABLED == 'true' &&
+        needs.build.result == 'success' &&
         (inputs.mode == 'publish' ||
-         ((github.event_name == 'schedule' || inputs.mode == 'auto') && needs.check.outputs.changed == 'true'))
+         ((github.event_name == 'schedule' || inputs.mode == 'auto') &&
+          needs.check.result == 'success' &&
+          needs.check.outputs.changed == 'true'))
       }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
