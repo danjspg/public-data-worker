@@ -70,7 +70,12 @@ export async function evaluateDataOps({
   }
 
   // Queues: respect source-blocked caveat and distinguish actionable backlog.
+  // Backfill/auxiliary enrichment queues (e.g. planning_professional_backfill)
+  // are intentionally long-running and are not part of the authoritative
+  // pipeline-health critical backlog set; they are reported informationally.
+  const OBSERVATIONAL_QUEUE_TYPES = new Set(['planning_professional_backfill']);
   for (const [jobType, queue] of Object.entries(worker.queues || {})) {
+    if (OBSERVATIONAL_QUEUE_TYPES.has(jobType)) continue;
     const key = `queue:${jobType}`;
     const pendingAge = hoursSince(queue.oldestPendingAt, now);
     const runningAge = hoursSince(queue.oldestRunningAt, now);
@@ -232,6 +237,11 @@ export async function evaluateDataOps({
   });
   if (eventFailedRun && failures.available && !(failures.runs || []).some((run) => String(run.id) === String(eventFailedRun.id))) {
     failures.runs = [eventFailedRun, ...(failures.runs || [])].slice(0, 60);
+  }
+  if (failures.available) {
+    // Agent-runtime workflows are monitored by their own run records, heartbeat/watchdog
+    // and durable review workflow; investigating them here would be recursive noise.
+    failures.runs = (failures.runs || []).filter((run) => !String(run.workflowPath || '').includes('/agent-') && !String(run.name || '').startsWith('OpenList agent'));
   }
   const killSwitch = await readKillSwitch({ store, policies, env });
   const allowedWorkflows = new Set(policies?.remediation?.allowedWorkflows || []);

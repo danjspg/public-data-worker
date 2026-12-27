@@ -17,8 +17,19 @@ on:
           - restore
           - pause
           - resume
+          - resolve-incident
       reason:
-        description: "Audit reason for kill/restore/pause/resume"
+        description: "Audit reason for kill/restore/pause/resume or resolve-incident"
+        required: false
+        default: ""
+        type: string
+      incident_id:
+        description: "Incident ID for resolve-incident"
+        required: false
+        default: ""
+        type: string
+      verification_method:
+        description: "Verification method for resolve-incident (required evidence method)"
         required: false
         default: ""
         type: string
@@ -53,4 +64,6 @@ jobs:
         env:
           CONTROL_ACTION: ${{ inputs.action }}
           CONTROL_REASON: ${{ inputs.reason }}
-        run: node agents/control.mjs --action "$CONTROL_ACTION" --reason "$CONTROL_REASON"
+          CONTROL_INCIDENT_ID: ${{ inputs.incident_id }}
+          CONTROL_VERIFICATION_METHOD: ${{ inputs.verification_method }}
+        run: node agents/control.mjs --action "$CONTROL_ACTION" --reason "$CONTROL_REASON" --incident-id "$CONTROL_INCIDENT_ID" --verification-method "$CONTROL_VERIFICATION_METHOD"

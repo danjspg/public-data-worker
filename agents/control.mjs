@@ -3,17 +3,19 @@ import { loadRegistry, loadPolicies, loadScorecardMetrics, redactErrorMessage } 
 import { createPgStore, createMemoryStore, connectPgClient } from './lib/store.mjs';
 import { readKillSwitch, readBulkControl, setControl, budgetSummary } from './lib/budget.mjs';
 import { buildScorecard, renderScorecardMarkdown } from './lib/metrics.mjs';
-import { listIncidents, isOpenIncident } from './lib/incidents.mjs';
+import { listIncidents, isOpenIncident, getIncident, closeIncidentWithVerification } from './lib/incidents.mjs';
 import { redactString } from './lib/redact.mjs';
 
 function parseArgs(argv) {
-  const args = { action: 'status', reason: '', limit: 20 };
+  const args = { action: 'status', reason: '', limit: 20, incidentId: '', verificationMethod: '' };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--action') args.action = argv[++i];
     else if (argv[i] === '--reason') args.reason = argv[++i];
     else if (argv[i] === '--limit') args.limit = Number(argv[++i]);
+    else if (argv[i] === '--incident-id') args.incidentId = argv[++i];
+    else if (argv[i] === '--verification-method') args.verificationMethod = argv[++i];
     else if (argv[i] === '--help' || argv[i] === '-h') {
-      console.log('Usage: node agents/control.mjs --action <status|kill|restore|pause|resume|incidents|scorecard|register> [--reason TEXT] [--limit N]');
+      console.log('Usage: node agents/control.mjs --action <status|kill|restore|pause|resume|incidents|scorecard|register|resolve-incident> [--incident-id ID --verification-method METHOD --reason TEXT] [--limit N]');
       process.exit(0);
     }
   }
@@ -55,6 +57,31 @@ async function main() {
     if (args.action === 'resume') {
       await setControl(store, 'bulk_processing', { state: 'normal', reason: args.reason || 'manual_resume', since: now.toISOString(), updatedAt: now.toISOString(), updatedBy: 'operator' });
       console.log(JSON.stringify({ ok: true, action: 'resume' }));
+      return;
+    }
+    if (args.action === 'resolve-incident') {
+      if (!args.incidentId || !args.verificationMethod || !args.reason) throw new Error('resolve-incident requires --incident-id, --verification-method and --reason');
+      const existing = await getIncident(store, args.incidentId);
+      if (!existing) throw new Error(`Unknown incident ${args.incidentId}`);
+      if (!isOpenIncident(existing)) {
+        console.log(JSON.stringify({ ok: true, action: 'resolve-incident', alreadyClosed: true, incidentId: args.incidentId }));
+        return;
+      }
+      const record = await closeIncidentWithVerification(store, args.incidentId, {
+        verification: {
+          outcome: 'verified',
+          method: args.verificationMethod,
+          verifiedAt: now.toISOString(),
+          evidence: { reason: args.reason, verifiedBy: 'operator_control', incidentId: args.incidentId },
+        },
+        resolutionMode: 'external_observed',
+        rootCause: existing.rootCause || args.reason,
+        rootCauseKey: existing.rootCauseKey || `${args.verificationMethod}:${existing.category}:${existing.service}`,
+        preventionActions: [{ action: 'correct_monitoring_rule_or_self_monitoring_boundary', detail: args.reason }],
+        agent: 'operator-control',
+        now,
+      });
+      console.log(JSON.stringify({ ok: true, action: 'resolve-incident', incidentId: record.incidentId, verification: record.verification.method, rootCauseKey: record.rootCauseKey }));
       return;
     }
     if (args.action === 'incidents') {
