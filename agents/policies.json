@@ -28,7 +28,7 @@
     },
     "maxOutputTokens": 1600,
     "timeoutMs": 60000,
-    "dailyTokenLimit": 150000,
+    "dailyTokenLimit": 300000,
     "monthlyTokenLimit": 2500000,
     "monthlyCostLimitUsd": 8,
     "maxCallsPerRun": 2,
