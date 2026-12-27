@@ -1,4 +1,10 @@
 import pg from 'pg';
+import {
+  AGILE_SOURCE_BLOCKED_ERROR,
+  agileAccessBlocked,
+  descriptionClaimableSql,
+  isSourceBlockedMessage,
+} from './planning-description-source-policy.mjs';
 
 const { Client } = pg;
 const connectionString = process.env.WORKER_DATABASE_URL;
@@ -19,6 +25,9 @@ const AGILE = {
   CORKCOCO:{ client:'CORKCOCO', tenant:'corkcoco' },
   CORKCITY:{ client:'CORKCITY', tenant:'corkcity' },
 };
+const AGILE_AUTHORITY_CODES = Object.keys(AGILE);
+const AGILE_ACCESS_BLOCKED = agileAccessBlocked();
+let agileAccessDenied = AGILE_ACCESS_BLOCKED;
 const SOURCE_NAMES = {
   DUBLINCITY:'Dublin City Council', SOUTHDUBLIN:'South Dublin County Council', KILDARE:'Kildare County Council',
   GALWAYCOCO:'Galway County Council', GALWAYCITY:'Galway City Council', MEATH:'Meath County Council', WICKLOW:'Wicklow County Council',
@@ -57,6 +66,10 @@ async function fetchJson(url, headers={}) {
         signal: AbortSignal.timeout(20000),
       });
       if (response.ok) return response.json();
+      if (response.status === 403 && url.includes('planningapi.agileapplications.ie')) {
+        last = new Error(AGILE_SOURCE_BLOCKED_ERROR);
+        break;
+      }
       last = new Error(`HTTP ${response.status}`);
       if (![408,425,429,500,502,503,504].includes(response.status)) break;
       if (response.status === 429) retryDelay = Math.max(retryDelay, retryAfterMs(response));
@@ -90,6 +103,71 @@ async function failItem(client, itemId, message) {
   `,[itemId,String(message).slice(0,500)]);
 }
 
+async function parkSourceBlockedItem(client, itemId, message = AGILE_SOURCE_BLOCKED_ERROR) {
+  await client.query(`
+    update work_items
+    set status='pending', last_error=$2, available_at=now(), completed_at=null, updated_at=now()
+    where id=$1
+  `,[itemId,String(message).slice(0,500)]);
+}
+
+async function classifyAgileSourceBacklog(client) {
+  if (AGILE_ACCESS_BLOCKED) {
+    const recovered = await client.query(`
+      update work_items
+      set status='pending', available_at=now(), completed_at=null,
+          last_error=$2, updated_at=now()
+      where job_type='planning_description'
+        and applied_at is null
+        and input->>'local_authority_code' = any($1::text[])
+        and status='failed'
+        and lower(coalesce(last_error,'')) in ('http 403','agile_access_denied_http_403')
+    `, [AGILE_AUTHORITY_CODES, AGILE_SOURCE_BLOCKED_ERROR]);
+    const marked = await client.query(`
+      update work_items
+      set last_error=$2, updated_at=now()
+      where job_type='planning_description'
+        and applied_at is null
+        and input->>'local_authority_code' = any($1::text[])
+        and status='pending'
+        and coalesce(last_error,'') <> $2
+    `, [AGILE_AUTHORITY_CODES, AGILE_SOURCE_BLOCKED_ERROR]);
+    if (recovered.rowCount || marked.rowCount) {
+      console.error(JSON.stringify({
+        classification: 'agile_source_blocked',
+        recoveredFromFailed403: recovered.rowCount || 0,
+        newlyClassifiedPending: marked.rowCount || 0,
+      }));
+    }
+  } else {
+    const resumed = await client.query(`
+      update work_items
+      set last_error=null, available_at=now(), updated_at=now()
+      where job_type='planning_description'
+        and applied_at is null
+        and input->>'local_authority_code' = any($1::text[])
+        and status='pending'
+        and last_error=$2
+    `, [AGILE_AUTHORITY_CODES, AGILE_SOURCE_BLOCKED_ERROR]);
+    if (resumed.rowCount) {
+      console.error(JSON.stringify({ classification: 'agile_source_resumed', recovered: resumed.rowCount || 0 }));
+    }
+  }
+}
+
+async function parkPendingAgileItems(client) {
+  const routed = await client.query(`
+    update work_items
+    set last_error=$2, updated_at=now()
+    where job_type='planning_description'
+      and applied_at is null
+      and input->>'local_authority_code' = any($1::text[])
+      and status='pending'
+      and coalesce(last_error,'') <> $2
+  `, [AGILE_AUTHORITY_CODES, AGILE_SOURCE_BLOCKED_ERROR]);
+  return routed.rowCount || 0;
+}
+
 async function runConcurrent(items, concurrency, worker) {
   let cursor = 0;
   let stoppedForTime = false;
@@ -110,11 +188,12 @@ async function runConcurrent(items, concurrency, worker) {
 
 const client = new Client({ connectionString, ssl:{ rejectUnauthorized:false } });
 await client.connect();
-let selected=0, completed=0, deferred=0, failed=0, claimBatches=0, stoppedForTime=false;
+let selected=0, completed=0, deferred=0, failed=0, sourceBlocked=0, claimBatches=0, stoppedForTime=false;
 const selectedByAuthority = {};
 const completedByAuthority = {};
 
 try {
+  await classifyAgileSourceBacklog(client);
   // Emit an immediate queue/source snapshot before doing any work. This makes source behaviour
   // observable even when a long catch-up run is still in progress.
   const { rows: startupBacklogRows } = await client.query(`
@@ -180,6 +259,7 @@ try {
         and applied_at is null
         and available_at<=now()
         and not (coalesce(input->>'local_authority_code','') = any($2::text[]))
+        and ${descriptionClaimableSql()}
       order by id
       limit $1
     `, [CLAIM_LIMIT, SPECIAL_AGILE_AUTHORITIES]);
@@ -205,8 +285,18 @@ try {
 
       const agile=AGILE[code];
       if (agile) {
+        if (agileAccessDenied) {
+          sourceBlocked += items.length;
+          await parkPendingAgileItems(client);
+          continue;
+        }
         const result = await runConcurrent(items, AGILE_CONCURRENCY, async (item) => {
           try {
+            if (agileAccessDenied) {
+              await parkSourceBlockedItem(client,item.id);
+              sourceBlocked++;
+              return;
+            }
             const id=agileId(agile,item.input);
             if(!id) throw new Error('missing_source_application_id');
             const json=await fetchJson(`${AGILE_DETAIL}/${id}`,{
@@ -223,7 +313,11 @@ try {
             completedByAuthority[code]=(completedByAuthority[code]||0)+1;
           } catch(error) {
             const msg=error instanceof Error?error.message:String(error);
-            if (isTransientMessage(msg)) {
+            if (isSourceBlockedMessage(msg)) {
+              agileAccessDenied=true;
+              await parkSourceBlockedItem(client,item.id,msg);
+              sourceBlocked++;
+            } else if (isTransientMessage(msg)) {
               await deferItem(client,item.id,msg);
               deferred++;
             } else {
@@ -236,6 +330,7 @@ try {
             await sleep(150);
           }
         });
+        if (agileAccessDenied) await parkPendingAgileItems(client);
         if (result.stoppedForTime) stoppedForTime=true;
         if (stoppedForTime) break;
         continue;
@@ -331,6 +426,7 @@ try {
     completed,
     deferred,
     failed,
+    sourceBlocked,
     claimBatches,
     agileConcurrency:AGILE_CONCURRENCY,
     stoppedForTime,

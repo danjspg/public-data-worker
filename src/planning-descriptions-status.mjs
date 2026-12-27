@@ -28,8 +28,18 @@ try {
           and coalesce(last_error,'') like 'unresolved:%'
       )::int as unresolved,
       count(*) filter (where status='pending' and applied_at is null)::int as pending,
-      count(*) filter (where status='pending' and applied_at is null and available_at<=now())::int as pending_ready,
-      count(*) filter (where status='pending' and applied_at is null and available_at>now())::int as pending_deferred
+      count(*) filter (
+        where status='pending' and applied_at is null
+          and coalesce(last_error,'') like 'source_blocked:%'
+      )::int as pending_source_blocked,
+      count(*) filter (
+        where status='pending' and applied_at is null
+          and available_at<=now() and coalesce(last_error,'') not like 'source_blocked:%'
+      )::int as pending_ready,
+      count(*) filter (
+        where status='pending' and applied_at is null
+          and available_at>now() and coalesce(last_error,'') not like 'source_blocked:%'
+      )::int as pending_deferred
     from work_items
     where job_type='planning_description'
   `);
@@ -55,8 +65,9 @@ try {
     select
       coalesce(nullif(input->>'local_authority_code',''),'unknown') as authority,
       count(*)::int as pending,
-      count(*) filter (where available_at<=now())::int as ready,
-      count(*) filter (where available_at>now())::int as deferred
+      count(*) filter (where coalesce(last_error,'') like 'source_blocked:%')::int as source_blocked,
+      count(*) filter (where available_at<=now() and coalesce(last_error,'') not like 'source_blocked:%')::int as ready,
+      count(*) filter (where available_at>now() and coalesce(last_error,'') not like 'source_blocked:%')::int as deferred
     from work_items
     where job_type='planning_description'
       and status='pending'

@@ -48,6 +48,8 @@ jobs:
           DESCRIPTION_SPECIAL_WORKER_LIMIT: "500"
           DESCRIPTION_SPECIAL_AGILE_CONCURRENCY: "2"
           DESCRIPTION_SPECIAL_MAX_RUNTIME_MS: "2100000"
+          # Provider explicitly blocks Agile API requests; keep official council lists active.
+          AGILE_ACCESS_BLOCKED: "true"
         run: node src/planning-description-agile-special.mjs
       - name: Classify specialist source misses
         id: classify_specialist
@@ -114,6 +116,8 @@ jobs:
           DESCRIPTION_WORKER_LIMIT: "400"
           DESCRIPTION_WORKER_MAX_RUNTIME_MS: "900000"
           DESCRIPTION_AGILE_CONCURRENCY: "2"
+          # Provider explicitly blocks Agile API requests; park source_blocked records instead of retrying.
+          AGILE_ACCESS_BLOCKED: "true"
         run: npm run work:planning-descriptions
       - name: Surface specialist operational failure
         if: ${{ steps.specialist.outcome == 'failure' && (steps.classify_specialist.outputs.operational_failures != '0' || steps.classify_specialist.outputs.classified_total == '0') }}
