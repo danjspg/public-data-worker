@@ -1,5 +1,12 @@
 import pg from 'pg';
 import pdfParse from 'pdf-parse/lib/pdf-parse.js';
+import {
+  AGILE_SOURCE_BLOCKED_ERROR,
+  AGILE_SPECIAL_AUTHORITIES,
+  agileAccessBlocked,
+  descriptionClaimableSql,
+  isSourceBlockedMessage,
+} from './planning-description-source-policy.mjs';
 
 const { Client } = pg;
 const connectionString = process.env.WORKER_DATABASE_URL;
@@ -20,6 +27,8 @@ const CONFIG = {
   FINGAL: { client: 'FG' },
   WEXFORD: { client: 'WEXFORD' },
 };
+const AGILE_ACCESS_BLOCKED = agileAccessBlocked();
+let agileAccessDenied = AGILE_ACCESS_BLOCKED;
 
 const startedAt = Date.now();
 const timeRemaining = () => Date.now() - startedAt < MAX_RUNTIME_MS;
@@ -51,7 +60,9 @@ async function fetchJson(url, config, { allowNotFound = false } = {}) {
       });
       if (response.ok) return await response.json();
       if (response.status === 404 && allowNotFound) return null;
-      lastError = new Error(`HTTP ${response.status}`);
+      lastError = response.status === 403
+        ? new Error(AGILE_SOURCE_BLOCKED_ERROR)
+        : new Error(`HTTP ${response.status}`);
       if (!RETRYABLE.has(response.status)) break;
       const retryAfter = Number(response.headers.get('retry-after'));
       if (Number.isFinite(retryAfter) && retryAfter > 0) await sleep(Math.min(retryAfter * 1000, 30000));
@@ -237,7 +248,7 @@ async function wexfordPlanningListProposal(input) {
   return null;
 }
 
-async function loadProposal(input, config) {
+async function loadProposal(input, config, { agileAvailable = true } = {}) {
   const expected = normaliseReference(input.reference);
 
   // Wexford's council planning lists are the most stable authoritative description source.
@@ -258,6 +269,13 @@ async function loadProposal(input, config) {
     } catch (error) {
       wexfordListError = error;
     }
+  }
+
+  if (!agileAvailable) {
+    if (wexfordListError && isTransient(wexfordListError instanceof Error ? wexfordListError.message : String(wexfordListError))) {
+      throw wexfordListError;
+    }
+    throw new Error(AGILE_SOURCE_BLOCKED_ERROR);
   }
 
   const sourceUrlId = String(input.source_url || '').match(/\/application-details\/(\d+)/)?.[1];
@@ -316,6 +334,71 @@ async function failItem(client, itemId, message) {
   `, [itemId, String(message).slice(0, 500)]);
 }
 
+async function parkSourceBlockedItem(client, itemId, message = AGILE_SOURCE_BLOCKED_ERROR) {
+  await client.query(`
+    update work_items
+    set status='pending', last_error=$2, available_at=now(), completed_at=null, updated_at=now()
+    where id=$1
+  `, [itemId, String(message).slice(0, 500)]);
+}
+
+async function classifySpecialAgileBacklog(client) {
+  if (AGILE_ACCESS_BLOCKED) {
+    const recovered = await client.query(`
+      update work_items
+      set status='pending', available_at=now(), completed_at=null,
+          last_error=$2, updated_at=now()
+      where job_type='planning_description'
+        and applied_at is null
+        and input->>'local_authority_code' = any($1::text[])
+        and status='failed'
+        and lower(coalesce(last_error,'')) in ('http 403','agile_access_denied_http_403')
+    `, [SPECIAL_AUTHORITIES, AGILE_SOURCE_BLOCKED_ERROR]);
+    const marked = await client.query(`
+      update work_items
+      set last_error=$2, updated_at=now()
+      where job_type='planning_description'
+        and applied_at is null
+        and input->>'local_authority_code' = any($1::text[])
+        and status='pending'
+        and coalesce(last_error,'') <> $2
+    `, [AGILE_SPECIAL_AUTHORITIES, AGILE_SOURCE_BLOCKED_ERROR]);
+    if (recovered.rowCount || marked.rowCount) {
+      console.error(JSON.stringify({
+        classification: 'special_agile_source_blocked',
+        recoveredFromFailed403: recovered.rowCount || 0,
+        newlyClassifiedPending: marked.rowCount || 0,
+      }));
+    }
+  } else {
+    const resumed = await client.query(`
+      update work_items
+      set last_error=null, available_at=now(), updated_at=now()
+      where job_type='planning_description'
+        and applied_at is null
+        and input->>'local_authority_code' = any($1::text[])
+        and status='pending'
+        and last_error=$2
+    `, [SPECIAL_AUTHORITIES, AGILE_SOURCE_BLOCKED_ERROR]);
+    if (resumed.rowCount) {
+      console.error(JSON.stringify({ classification: 'special_agile_source_resumed', recovered: resumed.rowCount || 0 }));
+    }
+  }
+}
+
+async function parkPendingAgileSpecialItems(client) {
+  const routed = await client.query(`
+    update work_items
+    set last_error=$2, updated_at=now()
+    where job_type='planning_description'
+      and applied_at is null
+      and input->>'local_authority_code' = any($1::text[])
+      and status='pending'
+      and coalesce(last_error,'') <> $2
+  `, [AGILE_SPECIAL_AUTHORITIES, AGILE_SOURCE_BLOCKED_ERROR]);
+  return routed.rowCount || 0;
+}
+
 async function runConcurrent(items, worker) {
   let cursor = 0;
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
@@ -334,11 +417,13 @@ let selected = 0;
 let completed = 0;
 let deferred = 0;
 let failed = 0;
+let sourceBlocked = 0;
 let recoveredLegacy = 0;
 let reprocessedPdf = 0;
 const byAuthority = {};
 
 try {
+  await classifySpecialAgileBacklog(client);
   // Re-open any earlier Wexford PDF results produced before strict record boundaries were
   // introduced. They are worker-only/unapplied rows, so this repairs them before publication.
   const reprocess = await client.query(`
@@ -391,6 +476,7 @@ try {
         and applied_at is null
         and available_at <= now()
         and input->>'local_authority_code' = any($2::text[])
+        and ${descriptionClaimableSql()}
       order by coalesce((input->>'registration_date')::date, date '1900-01-01') desc, id
       limit $1
     `, [CLAIM_LIMIT, SPECIAL_AUTHORITIES]);
@@ -401,10 +487,10 @@ try {
     await runConcurrent(rows, async (item) => {
       const code = item.input.local_authority_code;
       const config = CONFIG[code];
-      byAuthority[code] ||= { selected: 0, completed: 0, deferred: 0, failed: 0 };
+      byAuthority[code] ||= { selected: 0, completed: 0, deferred: 0, failed: 0, sourceBlocked: 0 };
       byAuthority[code].selected += 1;
       try {
-        const source = await loadProposal(item.input, config);
+        const source = await loadProposal(item.input, config, { agileAvailable: !agileAccessDenied });
         await client.query(
           `update work_items
            set status='completed', result=$2::jsonb, completed_at=now(), last_error=null,
@@ -424,7 +510,12 @@ try {
         byAuthority[code].completed += 1;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        if (isTransient(message)) {
+        if (isSourceBlockedMessage(message)) {
+          if (message.includes('agile_http_403')) agileAccessDenied = true;
+          await parkSourceBlockedItem(client, item.id, message);
+          sourceBlocked += 1;
+          byAuthority[code].sourceBlocked += 1;
+        } else if (isTransient(message)) {
           await deferItem(client, item.id, message);
           deferred += 1;
           byAuthority[code].deferred += 1;
@@ -437,6 +528,7 @@ try {
         await sleep(150);
       }
     });
+    if (agileAccessDenied) await parkPendingAgileSpecialItems(client);
   }
 
   const { rows: remainingRows } = await client.query(`
@@ -447,6 +539,7 @@ try {
       and applied_at is null
       and available_at <= now()
       and input->>'local_authority_code' = any($1::text[])
+      and ${descriptionClaimableSql()}
   `, [SPECIAL_AUTHORITIES]);
   const remainingReady = Number(remainingRows[0]?.count || 0);
   const stoppedForTime = remainingReady > 0 && !timeRemaining();
@@ -458,6 +551,7 @@ try {
     completed,
     deferred,
     failed,
+    sourceBlocked,
     remainingReady,
     stoppedForTime,
     runtimeSeconds: Math.round((Date.now() - startedAt) / 1000),
