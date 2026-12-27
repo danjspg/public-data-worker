@@ -93,6 +93,7 @@
           ".github/workflows/public-worker-active-sync.yml",
           ".github/workflows/public-worker-eplan-apply.yml"
         ],
+        "readOnlyPathPrefixes": [".github/workflows/"],
         "validationCommands": ["npm test", "npm run typecheck"],
         "workflowAllowedFiles": [
           ".github/workflows/public-worker-active-sync.yml",
@@ -103,13 +104,14 @@
         "private": false,
         "defaultBranch": "main",
         "allowedPathPrefixes": ["src/", "tests/", "scripts/"],
+        "readOnlyPathPrefixes": [".github/workflows/"],
         "validationCommands": ["npm test", "npm run test:syntax"],
         "workflowAllowedFiles": []
       }
     },
     "forbiddenPathPatterns": [
       "supabase/migrations/", ".env", ".env.", "package.json", "package-lock.json",
-      "cloudflare/", "infra/", "docs/legal", "AGENTS.md", ".github/workflows/agent-",
+      "cloudflare/", "infra/", "docs/legal", "AGENTS.md", ".github/workflows/",
       "agents/policies.json", "agents/registry.json", "agents/lib/budget.mjs",
       "agents/lib/llm.mjs", "agents/lib/opencode-cli.mjs", "agents/lib/quality-security.mjs",
       "agents/lib/review.mjs", "agents/control.mjs"
@@ -131,7 +133,7 @@
       "p0RequiresOwnerApproval": true,
       "allowedBaseBranchPatterns": ["main", "replay/*"],
       "excludedPathPatterns": [
-        "supabase/migrations/", ".github/workflows/agent-", "agents/policies.json",
+        "supabase/migrations/", ".github/workflows/", "agents/policies.json",
         "agents/registry.json", "cloudflare/", "infra/", "docs/legal", "package.json", "package-lock.json"
       ]
     },

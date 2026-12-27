@@ -44,20 +44,22 @@ function editResourceForPrefix(prefix) {
   return normalized;
 }
 
-export function buildEngineeringOpenCodeConfig({ model, agent = 'openlist-engineering', allowedPathPrefixes = [], maxSteps = 35 } = {}) {
+export function buildEngineeringOpenCodeConfig({ model, agent = 'openlist-engineering', allowedPathPrefixes = [], readOnlyPathPrefixes = [], maxSteps = 35 } = {}) {
   const safeModel = validateModelName(model);
-  const allowedResources = [...new Set((allowedPathPrefixes || []).map((prefix) => editResourceForPrefix(prefix)).filter(Boolean))];
+  const editResources = [...new Set((allowedPathPrefixes || []).map((prefix) => editResourceForPrefix(prefix)).filter(Boolean))];
+  const readResources = [...new Set([...(allowedPathPrefixes || []), ...(readOnlyPathPrefixes || [])].map((prefix) => editResourceForPrefix(prefix)).filter(Boolean))];
   const permissions = [
     { action: '*', resource: '*', effect: 'deny' },
     // Scope every tool to the task's allowed paths. This is least-privilege
     // isolation for private source and also keeps repository exploration
-    // focused so token budgets remain bounded.
-    ...allowedResources.flatMap((resource) => [
+    // focused so token budgets remain bounded. Workflow files can be inspected
+    // but not edited autonomously because they are protected release/security surfaces.
+    ...readResources.flatMap((resource) => [
       { action: 'read', resource, effect: 'allow' },
       { action: 'glob', resource, effect: 'allow' },
       { action: 'grep', resource, effect: 'allow' },
-      { action: 'edit', resource, effect: 'allow' },
     ]),
+    ...editResources.map((resource) => ({ action: 'edit', resource, effect: 'allow' })),
     { action: 'external_directory', resource: '*', effect: 'deny' },
     { action: 'read', resource: '*.env', effect: 'deny' },
     { action: 'read', resource: '*.env.*', effect: 'deny' },
@@ -242,6 +244,7 @@ export async function runOpenCodeEngineering({
   model,
   apiKey,
   allowedPathPrefixes = [],
+  readOnlyPathPrefixes = [],
   agent = 'openlist-engineering',
   maxSteps = 35,
   timeoutMs = 900000,
@@ -254,7 +257,7 @@ export async function runOpenCodeEngineering({
   const root = await mkdtemp(path.join(os.tmpdir(), 'openlist-engineering-'));
   try {
     for (const dir of ['data', 'config/opencode', 'cache', 'state']) await mkdir(path.join(root, dir), { recursive: true });
-    const config = buildEngineeringOpenCodeConfig({ model: safeModel, agent, allowedPathPrefixes, maxSteps });
+    const config = buildEngineeringOpenCodeConfig({ model: safeModel, agent, allowedPathPrefixes, readOnlyPathPrefixes, maxSteps });
     await writeFile(path.join(root, 'config', 'opencode', 'opencode.json'), JSON.stringify(config, null, 2), 'utf8');
     const env = buildIsolatedOpenCodeEnv({ baseEnv, apiKey, dataRoot: root });
     env.XDG_CONFIG_HOME = path.join(root, 'config');
