@@ -176,7 +176,7 @@ try {
            count(*) filter (where updated_at >= now() - interval '7 days')::bigint as updated_7d
     from work_items
     group by job_type
-    order by input_bytes + result_bytes + error_bytes desc
+    order by sum(pg_column_size(input) + pg_column_size(result) + coalesce(pg_column_size(last_error), 0)) desc
   `);
 
   report.workItemsTotals = await q(`
