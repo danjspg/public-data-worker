@@ -668,13 +668,15 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   const tasks = engineeringRows.map((row) => row.result || {});
   const replayTasks = tasks.filter((task) => task.isolatedReplay === true);
   const liveTasks = tasks.filter((task) => task.isolatedReplay !== true);
-  const codeFixesProduced = tasks.filter((task) => ['changes_ready', 'reviewed', 'merged', 'verified', 'review_changes_requested', 'blocked'].includes(task.status) || task.changedFiles?.length).length;
+  const codeFixesProduced = tasks.filter((task) => Boolean(task.pr?.number) || ['changes_ready', 'reviewed', 'merged', 'verified'].includes(task.status)).length;
   const prsOpened = tasks.filter((task) => task.pr?.number).length;
   const fixesReviewed = tasks.filter((task) => task.review?.decision).length;
   const fixesMerged = tasks.filter((task) => task.merge?.merged === true).length;
   const fixesMergedToMain = tasks.filter((task) => task.merge?.merged === true && task.merge?.baseBranch === 'main').length;
   const recoveredVerified = tasks.filter((task) => task.recoveryVerification?.passed === true).length;
-  const failedEngineeringTasks = tasks.filter((task) => ['failed', 'scope_violation', 'review_changes_requested', 'blocked'].includes(task.status)).length;
+  const recoveredVerifiedLive = liveTasks.filter((task) => task.recoveryVerification?.passed === true).length;
+  const recoveredVerifiedReplay = replayTasks.filter((task) => task.recoveryVerification?.passed === true).length;
+  const failedEngineeringTasks = tasks.filter((task) => ['failed', 'validation_failed', 'scope_violation', 'merge_failed', 'review_changes_requested', 'blocked'].includes(task.status)).length;
   const suspendedOrBlocked = tasks.filter((task) => ['queued', 'running', 'awaiting_dispatch', 'awaiting_owner_approval'].includes(task.status)).length;
   const engineeringStatus = failedEngineeringTasks > 0 ? 'amber' : suspendedOrBlocked > 0 ? 'amber' : 'green';
   const engineering = {
@@ -690,6 +692,8 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     fixesMergedToMain,
     fixesReplayedMerged: tasks.filter((task) => task.isolatedReplay === true && task.merge?.merged === true).length,
     verifiedRecovery: recoveredVerified,
+    verifiedRecoveryLive: recoveredVerifiedLive,
+    verifiedRecoveryReplay: recoveredVerifiedReplay,
     productionReleasesDeployedAutonomously: 0,
     productionReleasePolicy: policies?.engineering?.productionRelease || { autonomousEnabled: false },
     ownerApprovalRequired: tasks.filter((task) => task.mergeEligibility?.requiresOwnerApproval || task.status === 'awaiting_owner_approval').length,
@@ -719,6 +723,8 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
       fixesMergedToMain,
       fixesReplayedMerged: tasks.filter((task) => task.isolatedReplay === true && task.merge?.merged === true).length,
       verifiedRecovery: recoveredVerified,
+      verifiedRecoveryLive: recoveredVerifiedLive,
+      verifiedRecoveryReplay: recoveredVerifiedReplay,
       productionReleasesDeployedAutonomously: 0,
       failedOrBlockedTasks: failedEngineeringTasks,
     }, engineeringStatus, failedEngineeringTasks ? `${failedEngineeringTasks} engineering task(s) failed or blocked` : null),
@@ -927,7 +933,7 @@ export function renderScorecardMarkdown(scorecard) {
     '',
     '## Autonomous engineering',
     '',
-    `- Tasks: ${scorecard.engineering?.totalTasks ?? 0} (live ${scorecard.engineering?.liveTasks ?? 0}, replay ${scorecard.engineering?.replayTasks ?? 0}); code fixes ${scorecard.engineering?.codeFixesProduced ?? 0}; PRs ${scorecard.engineering?.prsOpened ?? 0}; independently reviewed ${scorecard.engineering?.fixesIndependentlyReviewed ?? 0}; merged ${scorecard.engineering?.fixesMerged ?? 0} (main ${scorecard.engineering?.fixesMergedToMain ?? 0}); replay merged ${scorecard.engineering?.fixesReplayedMerged ?? 0}; verified recovery ${scorecard.engineering?.verifiedRecovery ?? 0}`,
+    `- Tasks: ${scorecard.engineering?.totalTasks ?? 0} (live ${scorecard.engineering?.liveTasks ?? 0}, replay ${scorecard.engineering?.replayTasks ?? 0}); code fixes ${scorecard.engineering?.codeFixesProduced ?? 0}; PRs ${scorecard.engineering?.prsOpened ?? 0}; independently reviewed ${scorecard.engineering?.fixesIndependentlyReviewed ?? 0}; merged ${scorecard.engineering?.fixesMerged ?? 0} (main ${scorecard.engineering?.fixesMergedToMain ?? 0}); replay merged ${scorecard.engineering?.fixesReplayedMerged ?? 0}; verified recovery live ${scorecard.engineering?.verifiedRecoveryLive ?? 0} / replay ${scorecard.engineering?.verifiedRecoveryReplay ?? 0}`,
     `- Production autonomous release: ${scorecard.engineering?.productionReleasePolicy?.autonomousEnabled ? 'enabled' : 'disabled (owner-controlled exact-SHA release)'}`,
     ...(scorecard.engineering?.recentTasks?.length ? scorecard.engineering.recentTasks.map((task) => `  - ${task.taskId} [${task.repo}] ${task.source}${task.isolatedReplay ? ' (replay)' : ''}: ${task.status}${task.prNumber ? ` PR #${task.prNumber}` : ''}${task.reviewDecision ? ` review=${task.reviewDecision}` : ''}${task.merged ? ` merged=${task.mergedToMain ? 'main' : 'replay-branch'}` : ''}${task.recoveryVerified ? ' recovery=verified' : ''}`) : []),
     '',

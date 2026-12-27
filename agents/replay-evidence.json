@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "recordedAt": "2026-12-27T14:05:00.000Z",
+  "replays": [
+    {
+      "taskId": "replay-planning-dev-links-20261227",
+      "replayCase": "planning-dev-links-json-output",
+      "classification": "isolated_historical_replay",
+      "notLiveIncident": true,
+      "repo": "danjspg/openlist",
+      "baseRef": "replay/planning-dev-links-20261227",
+      "baseCommit": "8483009dccc4d9dcbf7070a5d463b0f46a5c02a0",
+      "prBase": "replay/planning-dev-links-20261227",
+      "prNumber": 755,
+      "mergedToReplayBranch": true,
+      "mergedToMain": false,
+      "mergeCommit": "67a86d53503aba08e68f30d95057b73ea5d93fa6",
+      "mergedAt": "2026-12-27T13:59:33.860Z",
+      "implementerAgent": "incident-response",
+      "independentReviewerAgent": "quality-security",
+      "reviewDecision": "approved",
+      "independentReview": true,
+      "changedFileCount": 2,
+      "additions": 43,
+      "deletions": 2,
+      "validation": {
+        "commands": [
+          { "command": "npm ci --no-audit --no-fund", "exitCode": 0 },
+          { "command": "npm test", "exitCode": 0 },
+          { "command": "npm run typecheck", "exitCode": 0 }
+        ],
+        "replayVerification": {
+          "passed": true,
+          "checks": [
+            { "name": "incident_output_reproduces_original_failure", "passed": true },
+            { "name": "workflow_parser_handles_incident_output:public-worker-active-sync.yml", "passed": true },
+            { "name": "workflow_parser_handles_incident_output:public-worker-eplan-apply.yml", "passed": true },
+            { "name": "regression_test_present", "passed": true }
+          ]
+        }
+      },
+      "recoveryVerified": true,
+      "incidentId": "inc-replay:planning-",
+      "incidentCategory": "replay_demonstration",
+      "incidentStatus": "closed",
+      "incidentVerification": "verified",
+      "incidentResolutionMode": "replay_demonstration",
+      "productionReleaseEligible": false,
+      "productionReleaseAutonomousEnabled": false,
+      "productionReleaseGuardRefused": true,
+      "productionReleasePerformed": false,
+      "protectedLimitNotes": [
+        "GitHub Actions PR creation is disabled by repository setting; owner/operator created PR from the validated pushed branch and the runner re-validated and resumed independent review/merge without weakening the setting.",
+        "Private automatic dispatch requires an owner-provided OPENLIST_OPS_TOKEN; this replay was manually dispatched.",
+        "Protected .github/workflows files are read-only/forbidden for autonomous edits."
+      ],
+      "evidence": "Detailed private evidence is retained in private OpenList repository release notes and private Worker Postgres task/review/incident records; replay is excluded from live incident and verified live recovery counts."
+    }
+  ]
+}
