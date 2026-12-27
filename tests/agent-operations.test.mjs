@@ -16,6 +16,7 @@ import {
   dispatchPendingEngineeringTasks, privateEngineeringDispatchTarget,
 } from '../agents/lib/engineering.mjs';
 import { buildEngineeringOpenCodeConfig, buildIsolatedOpenCodeEnv } from '../agents/lib/opencode-cli.mjs';
+import { isProductionWorkflowFailureRun } from '../agents/lib/data-ops.mjs';
 
 test('controlled isolated agent fixture suite passes all scenarios', async () => {
   const result = await runFixtureSuite();
@@ -495,6 +496,49 @@ test('engineering task creation is idempotent across statuses and replay cases k
   assert.ok(replay.allowedPathPrefixes.includes('lib/planning-geo-enrichment-presentation.ts'));
   assert.ok(!replay.allowedPathPrefixes.some((prefix) => prefix.startsWith('.github/workflows')));
   assert.ok(replay.readOnlyPathPrefixes.includes('components/planning/PlanningSiteIntelligence.tsx'));
+});
+
+test('pull-request CI failures are not production incidents and closed-incident engineering tasks are cancelled before dispatch', async () => {
+  assert.equal(isProductionWorkflowFailureRun({ event: 'pull_request', headBranch: 'feat/example' }), false);
+  assert.equal(isProductionWorkflowFailureRun({ event: 'pull_request_target' }), false);
+  assert.equal(isProductionWorkflowFailureRun({ event: 'merge_group' }), false);
+  assert.equal(isProductionWorkflowFailureRun({ event: 'push', headBranch: 'feat/example' }), false);
+  assert.equal(isProductionWorkflowFailureRun({ event: 'push', headBranch: 'main' }), true);
+  assert.equal(isProductionWorkflowFailureRun({ event: 'schedule', headBranch: 'main' }), true);
+  assert.equal(isProductionWorkflowFailureRun({ event: 'workflow_dispatch', headBranch: 'main' }), true);
+
+  const policies = loadPolicies();
+  const now = new Date('2026-12-28T00:10:00.000Z');
+  const store = createMemoryStore({ now: () => now });
+  await store.put('agent_incident', 'inc-test-closed', {
+    input: { incidentId: 'inc-test-closed' },
+    result: { incidentId: 'inc-test-closed', status: 'closed', category: 'workflow_failure', ownerAgent: 'incident-response', severity: 'P2' },
+    status: 'completed',
+  });
+  const created = await createEngineeringTask({
+    store,
+    policies,
+    incident: { incidentId: 'inc-test-closed', ownerAgent: 'incident-response', severity: 'P2', title: 'Closed incident task', summary: 'Already resolved' },
+    repo: 'danjspg/public-data-worker',
+    source: 'incident',
+    ownerAgent: 'incident-response',
+    severity: 'P2',
+    now,
+    actor: 'data-workflow-operations',
+  });
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return { ok: true, status: 204, text: async () => '' }; };
+  const result = await dispatchPendingEngineeringTasks({
+    store, policies, env: { GITHUB_TOKEN: 'public-token' }, now,
+    allowance: { available: true, maxPercent: 5, remainingPercent: 95, highestMeter: 'weekly', resetsAt: '2027-01-04T00:00:00.000Z' },
+    githubToken: 'public-token', fetchImpl,
+  });
+  assert.equal(result.dispatched.length, 0);
+  assert.equal(result.skipped[0].reason, 'incident_closed_before_dispatch');
+  assert.equal(calls, 0);
+  const row = (await store.get('agent_engineering_task', created.task.taskId)).result;
+  assert.equal(row.status, 'cancelled');
+  assert.equal(row.cancellation.reason, 'incident_closed_before_dispatch');
 });
 
 test('OPENLIST_OPS_TOKEN is restricted to coordinator orchestration steps and scrubbed from coding agent environment', () => {

@@ -6,6 +6,13 @@ import { readKillSwitch } from './budget.mjs';
 import { redactString } from './redact.mjs';
 import { createEngineeringTask } from './engineering.mjs';
 
+export function isProductionWorkflowFailureRun(run = {}) {
+  const event = String(run.event || '').trim();
+  if (['pull_request', 'pull_request_target', 'merge_group'].includes(event)) return false;
+  if (event === 'push' && run.headBranch && String(run.headBranch) !== 'main') return false;
+  return true;
+}
+
 async function fetchFailedRunJobs({ token, repo, runId, fetchImpl }) {
   if (!token || !runId) return null;
   try {
@@ -241,8 +248,11 @@ export async function evaluateDataOps({
   }
   if (failures.available) {
     // Agent-runtime workflows are monitored by their own run records, heartbeat/watchdog
-    // and durable review workflow; investigating them here would be recursive noise.
-    failures.runs = (failures.runs || []).filter((run) => !String(run.workflowPath || '').includes('/agent-') && !String(run.name || '').startsWith('OpenList agent'));
+    // and durable review workflow; pull-request/merge-group CI failures are developer
+    // feedback, not production incidents, and must not create engineering tasks.
+    failures.runs = (failures.runs || []).filter((run) => isProductionWorkflowFailureRun(run)
+      && !String(run.workflowPath || '').includes('/agent-')
+      && !String(run.name || '').startsWith('OpenList agent'));
   }
   const killSwitch = await readKillSwitch({ store, policies, env });
   const allowedWorkflows = new Set(policies?.remediation?.allowedWorkflows || []);
