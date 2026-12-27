@@ -290,17 +290,26 @@ export async function collectGitHubWorkflowFailures({ token, repo, lookbackMinut
 
 export async function collectGitHubAgentUsage({ token, repo, now = new Date(), fetchImpl = globalThis.fetch } = {}) {
   if (!token) return { available: false, reason: 'github_token_missing', checkedAt: now.toISOString() };
-  const since = new Date(now.getTime() - 24 * 3600_000).toISOString().slice(0, 10);
+  const cutoffMs = now.getTime() - 24 * 3600_000;
+  const cutoff = new Date(cutoffMs);
+  const since = cutoff.toISOString().slice(0, 10);
+  const today = now.toISOString().slice(0, 10);
+  const createdRange = `${since}..${today}`;
   try {
     const headers = { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'x-github-api-version': '2022-11-28', 'user-agent': USER_AGENT };
-    const response = await fetchImpl(`https://api.github.com/repos/${repo}/actions/runs?created=${since}&per_page=100`, {
-      headers,
-      signal: timeoutSignal(15000),
-    });
-    if (!response.ok) throw new Error(`GitHub API HTTP ${response.status}`);
-    const body = await response.json();
-    const runs = body.workflow_runs || [];
-    const totalRuns = Number.isFinite(Number(body.total_count)) ? Number(body.total_count) : runs.length;
+    const runs = [];
+    for (let page = 1; page <= 5; page += 1) {
+      const response = await fetchImpl(`https://api.github.com/repos/${repo}/actions/runs?created=${createdRange}&per_page=100&page=${page}`, {
+        headers,
+        signal: timeoutSignal(15000),
+      });
+      if (!response.ok) throw new Error(`GitHub API HTTP ${response.status}`);
+      const body = await response.json();
+      const pageRuns = (body.workflow_runs || []).filter((run) => Date.parse(run.created_at || 0) >= cutoffMs);
+      runs.push(...pageRuns);
+      if (!Array.isArray(body.workflow_runs) || body.workflow_runs.length < 100 || pageRuns.length === 0) break;
+    }
+    const totalRuns = runs.length;
     const durationMinutes = (run) => {
       const duration = (Date.parse(run.updated_at || 0) - Date.parse(run.created_at || 0)) / 60000;
       return Number.isFinite(duration) && duration > 0 ? duration : 0;
@@ -322,24 +331,26 @@ export async function collectGitHubAgentUsage({ token, repo, now = new Date(), f
       const workflows = (await workflowsResponse.json()).workflows || [];
       const agentWorkflows = workflows.filter((workflow) => /\/agent-/i.test(workflow.path || '') || /^OpenList agent/i.test(workflow.name || '')).slice(0, 20);
       for (const workflow of agentWorkflows) {
-        const runResponse = await fetchImpl(`https://api.github.com/repos/${repo}/actions/workflows/${workflow.id}/runs?created=${since}&per_page=100`, { headers, signal: timeoutSignal(15000) });
+        const runResponse = await fetchImpl(`https://api.github.com/repos/${repo}/actions/workflows/${workflow.id}/runs?created=${createdRange}&per_page=100`, { headers, signal: timeoutSignal(15000) });
         if (!runResponse.ok) continue;
         const runBody = await runResponse.json();
-        agentRuns.push(...(runBody.workflow_runs || []));
+        agentRuns.push(...(runBody.workflow_runs || []).filter((run) => Date.parse(run.created_at || 0) >= cutoffMs));
       }
     }
     return {
       available: true,
       checkedAt: now.toISOString(),
       repo,
-      windowStart: since,
+      windowStart: cutoff.toISOString(),
+      windowEnd: now.toISOString(),
       totalRuns,
       totalRunDurationMinutes: totalMinutes(runs),
       durationSampledRuns: runs.length,
       agentRuns: agentRuns.length,
       agentRunDurationMinutes: totalMinutes(agentRuns),
+      agentWorkflowCount: agentRuns.length ? new Set(agentRuns.map((run) => run.path)).size : 0,
       byWorkflow,
-      note: 'Run duration is elapsed workflow time, not billable runner minutes; total run duration is sampled from the most recent 100 runs, while agent workflow runs are queried specifically. Standard GitHub-hosted runners on the public repository are free within public allowances.',
+      note: 'Last 24h UTC runs (up to 500 fetched); run duration is elapsed workflow time, not billable runner minutes. Agent workflow runs are queried specifically. Standard GitHub-hosted runners on the public repository are free within public allowances.',
     };
   } catch (error) {
     return { available: false, reason: 'github_api_unavailable', error: safeError(error), checkedAt: now.toISOString() };
