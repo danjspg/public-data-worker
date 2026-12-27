@@ -77,7 +77,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: openlist-agent-runtime
+  group: openlist-agent-runtime-workflow-failure
   cancel-in-progress: false
 
 jobs:

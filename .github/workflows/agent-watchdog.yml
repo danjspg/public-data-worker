@@ -11,7 +11,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: openlist-agent-runtime
+  group: openlist-agent-runtime-watchdog
   cancel-in-progress: false
 
 jobs:
