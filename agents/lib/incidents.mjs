@@ -137,7 +137,7 @@ export async function upsertIncident({
     signalKeys: [signal.signalKey || signal.fingerprint || `${signal.category}:${signal.service || 'general'}`],
     firstObservedAt: signal.firstObservedAt || signal.observedAt || nowIso,
     detectedAt: signal.detectedAt || nowIso,
-    acknowledgedAt: signal.acknowledgedAt || null,
+    acknowledgedAt: signal.acknowledgedAt || (ownerAgent === 'incident-response' ? null : nowIso),
     resolvedAt: null,
     closedAt: null,
     lastObservedAt: nowIso,

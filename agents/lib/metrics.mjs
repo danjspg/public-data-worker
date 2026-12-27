@@ -110,7 +110,7 @@ function computeIncidentMetrics(incidents, now, { monitoringHealthy }) {
   }
   const recurringPrev = [...rootKeysPrev.entries()].filter(([, count]) => count >= 2).length;
   const recurringStatus = recurring.length < recurringPrev ? 'green' : recurring.length > recurringPrev ? 'red' : recurring.length === 0 ? 'green' : 'amber';
-  const sameRootP0P1 = [...rootKeys14.keys()].some((key) => all.some((record) => record.rootCauseKey === key && ['P0', 'P1'].includes(record.severity) && inWindow(record.detectedAt, nowMs, 14 * 24)));
+  const sameRootP0P1 = recurring.some(([key]) => all.some((record) => record.rootCauseKey === key && ['P0', 'P1'].includes(record.severity) && inWindow(record.detectedAt, nowMs, 14 * 24)));
 
   const detectedStatus = last24.some((record) => record.severity === 'P0') || bySeverity7d.P0 > 0
     ? 'red'

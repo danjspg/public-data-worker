@@ -485,6 +485,35 @@ export async function runFixtureSuite({ out = null } = {}) {
     return { providers: ['opencode', 'deepseek', 'openai-compatible'], restrictedTools: true, envIsolated: true };
   });
 
+  await record('observational_backfill_and_agent_workflow_failures_do_not_trigger_noise', async () => {
+    const store = createMemoryStore({ now: () => baseNow });
+    const worker = {
+      available: true, checkedAt: baseNow.toISOString(), databaseMb: 650, databaseBytes: 1, storage: { status: 'ok', warningMb: 900, alarmMb: 1024 },
+      queues: {
+        planning_professional_backfill: { pending: 5000, sourceBlocked: 0, actionablePending: 5000, running: 0, completedUnapplied: 0, withError: 0, oldestPendingAt: new Date(baseNow.getTime() - 300 * 3600_000).toISOString(), oldestRunningAt: null, oldestCompletedAt: null },
+        planning_description: { pending: 10, sourceBlocked: 10, actionablePending: 0, running: 0, completedUnapplied: 0, withError: 10, oldestPendingAt: null, oldestRunningAt: null, oldestCompletedAt: null },
+      },
+      checkpoints: [{ jobKey: 'geo:precompute:incremental', lastStatus: 'ok', lastCompletedAt: new Date(baseNow.getTime() - 3600_000).toISOString(), updatedAt: new Date(baseNow.getTime() - 3600_000).toISOString() }],
+      sourceHealth: [],
+    };
+    const failures = [
+      { id: 9001, name: 'OpenList agent credential verification', workflowPath: '.github/workflows/agent-verify-credentials.yml', event: 'workflow_dispatch', createdAt: new Date(baseNow.getTime() - 60_000).toISOString(), updatedAt: new Date(baseNow.getTime() - 30_000).toISOString() },
+      { id: 9002, name: 'Public worker maintenance', workflowPath: '.github/workflows/worker-maintenance.yml', event: 'schedule', createdAt: new Date(baseNow.getTime() - 90_000).toISOString(), updatedAt: new Date(baseNow.getTime() - 40_000).toISOString() },
+    ];
+    const fetchImpl = async (url, options = {}) => {
+      if (String(url).endsWith('/rerun')) return fakeResponse({ ok: true, status: 201, body: '' });
+      if (String(url).includes('/jobs')) return fakeResponse({ ok: true, status: 200, body: { jobs: [{ name: 'maintain', conclusion: 'failure', steps: [{ name: 'Recover', conclusion: 'failure' }] }] } });
+      return fakeResponse({ ok: false, status: 404, body: {} });
+    };
+    const snapshot = await evaluateDataOps({ store, policies, now: baseNow, env: {}, workerHealthOverride: worker, supabaseOverride: supabaseOk(), workflowFailuresOverride: { available: true, checkedAt: baseNow.toISOString(), runs: failures }, fetchImpl, repo: 'danjspg/public-data-worker', githubToken: 'fixture-token' });
+    const incidents = await listIncidents(store);
+    assert(!incidents.some(({ record }) => record.category === 'queue_backlog' && record.service.includes('planning_professional_backfill')), 'bounded backfill queue is observational, not a critical backlog incident');
+    assert(incidents.some(({ record }) => record.workflowRunId === 9002), 'real worker workflow failure is investigated');
+    assert(!incidents.some(({ record }) => record.workflowRunId === 9001), 'agent workflow failures are not recursively investigated as data workflow failures');
+    assert(snapshot.findings.some((finding) => finding.code === 'source_blocked_backlog'), 'source-blocked caveat remains visible');
+    return { backlogIncidentCreated: false, realWorkflowInvestigated: true, agentWorkflowExcluded: true };
+  });
+
   const passed = scenarios.filter((scenario) => scenario.passed).length;
   const summary = {
     ok: passed === scenarios.length,
