@@ -114,7 +114,7 @@ export async function runProductGrowthReview({
       modelStatus = 'ok';
     } else modelStatus = modelResult.reason || modelResult.status;
   } else {
-    modelStatus = killSwitch.enabled ? 'kill_switch_enabled' : 'deepseek_credential_missing';
+    modelStatus = killSwitch.enabled ? 'kill_switch_enabled' : (llmClient?.status?.reason || 'inference_credential_missing');
   }
 
   const report = {
@@ -123,7 +123,7 @@ export async function runProductGrowthReview({
     dayKey,
     generatedAt: now.toISOString(),
     status: modelStatus === 'ok' ? 'complete' : modelStatus === 'deferred_bulk_paused' ? 'deferred' : 'evidence_only_model_unavailable',
-    summary: summary || (modelStatus === 'ok' ? null : 'DeepSeek reasoning is not active for unattended Product & Growth analysis. Existing evidence and prioritised backlog are reported without fabricating new recommendations. The first evidence-backed report is archived in agents/product/reports/2026-12-27-initial-report.md.'),
+    summary: summary || (modelStatus === 'ok' ? null : `Model reasoning was not invoked in this run (status: ${modelStatus}). Existing evidence and prioritised backlog are reported without fabricating new recommendations. The first evidence-backed report is archived in agents/product/reports/2026-12-27-initial-report.md.`),
     model: { status: modelStatus, model: modelResult?.model || null, usage: modelResult?.usage || null, costUsd: modelResult?.costUsd || 0 },
     recommendations: sanitizeEvidence(recommendations),
     assumptionsToValidate: sanitizeEvidence(modelResult?.value?.assumptionsToValidate || []),

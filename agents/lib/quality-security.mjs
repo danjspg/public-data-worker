@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { upsertIncident } from './incidents.mjs';
 import { invokeBoundedModel, readKillSwitch, readBulkControl } from './budget.mjs';
+import { credentialStatus } from './llm.mjs';
 import { wrapUntrusted, sanitizeEvidence } from './untrusted.mjs';
 import { redactString } from './redact.mjs';
 
@@ -35,7 +36,7 @@ export const SECURITY_REVIEW_SCHEMA = {
 const HARDCODED_PATTERNS = [
   ['private_key', /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/],
   ['openai_or_deepseek_style_key', /\bsk-[A-Za-z0-9_-]{12,}\b/],
-  ['github_token', /\b(?:gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{16,})\b/],
+  ['github_or_opencode_token', /\b(?:gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{16,}|oc_sk_[A-Za-z0-9_-]{12,})\b/],
   ['cloudflare_or_google_key', /\bAIza[0-9A-Za-z_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b/],
   ['remote_database_credential', /\b(?:postgres(?:ql)?|mysql|redis):\/\/[^\s/@:]+:[^\s/@]+@(?!localhost|127\.0\.0\.1)[^\s/@]+/i],
 ];
@@ -214,7 +215,7 @@ export async function runQualitySecurityReview({
     });
     if (modelResult.ok) modelStatus = 'ok'; else modelStatus = modelResult.reason || modelResult.status;
   } else {
-    modelStatus = killSwitch.enabled ? 'kill_switch_enabled' : 'deepseek_credential_missing';
+    modelStatus = killSwitch.enabled ? 'kill_switch_enabled' : (llmClient?.status?.reason || credentialStatus(env, policies).reason || 'inference_credential_missing');
   }
 
   const report = {

@@ -16,7 +16,8 @@ import { runQualitySecurityReview, auditWorkflowFile, scanTextForSecrets } from 
 import { collectCloudflareOptional } from './lib/collectors.mjs';
 import { wrapUntrusted, detectPromptInjection, parseModelJson } from './lib/untrusted.mjs';
 import { redactString, redactObject, findSensitive, assertPublicSafe } from './lib/redact.mjs';
-import { credentialStatus } from './lib/llm.mjs';
+import { credentialStatus, checkInferenceAllowance, evaluateAllowanceGate } from './lib/llm.mjs';
+import { buildRestrictedOpenCodeConfig, buildIsolatedOpenCodeEnv, parseOpenCodeJsonl, validateModelName } from './lib/opencode-cli.mjs';
 
 function fakeResponse({ ok = true, status = 200, body = '' } = {}) {
   return {
@@ -253,7 +254,7 @@ export async function runFixtureSuite({ out = null } = {}) {
     assert(scorecard.overallStatus !== 'green', 'empty store must not be overall green');
     assert(scorecard.rateLimiting.available === false && scorecard.rateLimiting.metric.status === 'unavailable', 'rate limiting unavailable when token missing');
     assert(scorecard.dataFreshness.status === 'unavailable', 'missing data observation must be unavailable');
-    assert(scorecard.deepseek.status === 'red' && scorecard.deepseek.reason === 'deepseek_credential_missing', 'missing DeepSeek credential must be reported');
+    assert(scorecard.deepseek.status === 'red' && String(scorecard.deepseek.reason || '').includes('opencode_credential_missing'), 'missing inference credential must be reported');
     assert(scorecard.metrics.agent_availability.status === 'red', 'missing coordinator heartbeat must be red');
     assert(scorecard.customerFacing.status === 'unavailable', 'missing customer-facing observation unavailable');
     const md = renderScorecardMarkdown(scorecard);
@@ -335,7 +336,7 @@ export async function runFixtureSuite({ out = null } = {}) {
     assert(killState.enabled, 'kill switch state readable');
     // Credential missing.
     const missing = credentialStatus({}, customPolicies);
-    assert(missing.available === false && missing.reason === 'deepseek_credential_missing', 'missing credential reported');
+    assert(missing.available === false && missing.reason === 'opencode_credential_missing', 'missing credential reported');
     return { callsBeforeLimit: 3, concurrencyBlocked: true, killSwitchBlocked: true, cooldownBlocked: true };
   });
 
@@ -375,7 +376,7 @@ export async function runFixtureSuite({ out = null } = {}) {
   await record('product_report_contract_evidence_only_without_credential', async () => {
     const store = createMemoryStore({ now: () => baseNow });
     const evidence = { capturedAt: '2026-12-26', sources: { gsc: { qualifyingOpportunities: 101 } }, caveats: ['fixture evidence'] };
-    const report = await runProductGrowthReview({ store, policies, now: baseNow, env: {}, llmClient: { available: () => false, status: { available: false, reason: 'deepseek_credential_missing' } }, instructionsText: '', root: process.cwd(), evidenceOverride: evidence, sitemapSignalsOverride: { available: true, checkedAt: baseNow.toISOString(), sitemaps: [] } });
+    const report = await runProductGrowthReview({ store, policies, now: baseNow, env: {}, llmClient: { available: () => false, status: { available: false, provider: 'opencode', reason: 'opencode_credential_missing' } }, instructionsText: '', root: process.cwd(), evidenceOverride: evidence, sitemapSignalsOverride: { available: true, checkedAt: baseNow.toISOString(), sitemaps: [] } });
     assert(report.status === 'evidence_only_model_unavailable', 'no credential must not fabricate recommendations');
     assert(report.recommendations.length === 0, 'no fabricated recommendations');
     assert(renderProductReportMarkdown(report).includes('No new model-generated recommendations'), 'markdown states model limitation');
@@ -393,7 +394,7 @@ export async function runFixtureSuite({ out = null } = {}) {
     assert(unsafe.some((finding) => finding.code === 'secret_echoed'), 'secret echo flagged');
     const store = createMemoryStore({ now: () => baseNow });
     const report = await runQualitySecurityReview({ store, policies, now: baseNow, env: {}, llmClient: null, instructionsText: '', weekly: false, root: process.cwd(), auditOverride: { repo: 'fixture', auditedAt: baseNow.toISOString(), workflowCount: 1, agentFileCount: 10, workflowsMissingPermissions: 0, findings: [], criticalCount: 0, warningCount: 0, status: 'healthy' }, npmAuditOverride: { available: false, reason: 'not_enabled', status: 'unavailable' } });
-    assert(report.model.status === 'deepseek_credential_missing', 'quality report notes missing model credential');
+    assert(report.model.status === 'opencode_credential_missing', 'quality report notes missing model credential');
     assert(report.compliance.independentReviewRequired === true, 'independent review policy present');
     return { unsafeWorkflowDetected: true, reportStatus: report.audit.status };
   });
@@ -401,12 +402,87 @@ export async function runFixtureSuite({ out = null } = {}) {
   await record('provider_credential_verification_reports_missing_deterministically', async () => {
     const status = credentialStatus({}, policies);
     assert(status.available === false, 'no key -> unavailable');
-    assert(status.reason === 'deepseek_credential_missing', 'explicit missing reason');
+    assert(status.reason === 'opencode_credential_missing', 'explicit missing reason');
     const store = createMemoryStore({ now: () => baseNow });
     await setControl(store, 'kill_switch', { enabled: true, reason: 'fixture' });
     const kill = await readKillSwitch({ store, policies, env: {} });
     assert(kill.enabled && kill.source === 'database', 'DB kill switch respected');
     return { credentialAvailable: status.available, reason: status.reason, killSwitchSource: kill.source };
+  });
+
+  await record('inference_allowance_gating_and_remaining_reporting', async () => {
+    const resets = '2026-12-28T00:00:00.000Z';
+    const allowanceAt = async (usage, env = { OPENCODE_API_KEY: 'fixture-opencode-key' }) => checkInferenceAllowance({
+      env, policies, now: baseNow,
+      fetchImpl: async () => fakeResponse({ ok: true, status: 200, body: { usage } }),
+    });
+    const softAllowance = await allowanceAt({
+      rolling: { status: 'ok', percent: 7, resetsAt: '2026-12-27T13:14:27.000Z' },
+      weekly: { status: 'ok', percent: 83, resetsAt: resets },
+      monthly: { status: 'ok', percent: 41, resetsAt: '2027-01-21T18:15:09.000Z' },
+    });
+    assert(softAllowance.available && softAllowance.maxPercent === 83 && softAllowance.remainingPercent === 17 && softAllowance.highestMeter === 'weekly', 'allowance reports used and remaining percent');
+    const softDiscretionary = evaluateAllowanceGate({ allowance: softAllowance, policies, provider: 'opencode', agentId: 'product-growth', severity: 'P2' });
+    assert(!softDiscretionary.allowed && softDiscretionary.reason === 'deferred_allowance_soft_limit', 'soft limit defers discretionary product work');
+    const softIncident = evaluateAllowanceGate({ allowance: softAllowance, policies, provider: 'opencode', agentId: 'incident-response', severity: 'P1' });
+    assert(softIncident.allowed, 'soft limit still allows incident response');
+    const hardAllowance = await allowanceAt({ rolling: { status: 'ok', percent: 50, resetsAt: resets }, weekly: { status: 'ok', percent: 96, resetsAt: resets }, monthly: { status: 'ok', percent: 60, resetsAt: resets } });
+    assert(evaluateAllowanceGate({ allowance: hardAllowance, policies, provider: 'opencode', agentId: 'incident-response', severity: 'P1' }).allowed, 'hard limit allows P0/P1 incident response');
+    assert(!evaluateAllowanceGate({ allowance: hardAllowance, policies, provider: 'opencode', agentId: 'incident-response', severity: 'P2' }).allowed, 'hard limit defers P2');
+    assert(!evaluateAllowanceGate({ allowance: hardAllowance, policies, provider: 'opencode', agentId: 'production-reliability', severity: 'P2' }).allowed, 'hard limit defers non-incident agents');
+    const rateLimited = await allowanceAt({ rolling: { status: 'ok', percent: 50, resetsAt: resets }, weekly: { status: 'rate-limited', percent: 100, resetsAt: resets }, monthly: { status: 'ok', percent: 60, resetsAt: resets } });
+    assert(rateLimited.rateLimited === true, 'rate-limited usage detected');
+    assert(!evaluateAllowanceGate({ allowance: rateLimited, policies, provider: 'opencode', agentId: 'incident-response', severity: 'P1' }).allowed, 'rate-limited skips all model calls');
+    const unavailable = { available: false, reason: 'allowance_unavailable', checkedAt: baseNow.toISOString() };
+    assert(evaluateAllowanceGate({ allowance: unavailable, policies, provider: 'opencode', agentId: 'incident-response', severity: 'P1' }).allowed, 'unverified allowance allows P0/P1 incident response only');
+    assert(!evaluateAllowanceGate({ allowance: unavailable, policies, provider: 'opencode', agentId: 'quality-security', severity: 'P2' }).allowed, 'unverified allowance defers discretionary work');
+
+    const store = createMemoryStore({ now: () => baseNow });
+    let chatCalls = 0;
+    const opencodeClient = {
+      status: { available: true, provider: 'opencode', model: 'opencode-go/deepseek-v4.1-flash', reason: null },
+      provider: 'opencode',
+      async chat() {
+        chatCalls += 1;
+        return { content: '{"ok":true}', model: 'opencode-go/deepseek-v4.1-flash', provider: 'opencode', usage: { promptTokens: 300, completionTokens: 20, totalTokens: 320 }, costUsd: 0, providerCostUsd: 0 };
+      },
+    };
+    const schema = { type: 'object', required: ['ok'], properties: { ok: { type: 'boolean' } } };
+    const deferred = await invokeBoundedModel({ store, policies, env: { OPENCODE_API_KEY: 'fixture-opencode-key' }, llmClient: opencodeClient, agentId: 'product-growth', purpose: 'weekly', severity: 'P2', fingerprint: 'allowance-soft-product', systemPrompt: 'test', userPrompt: wrapUntrusted('fixture', 'evidence'), schema, now: baseNow, fetchImpl: async () => fakeResponse({ ok: true, status: 200, body: { usage: { rolling: { status: 'ok', percent: 7, resetsAt: resets }, weekly: { status: 'ok', percent: 83, resetsAt: resets }, monthly: { status: 'ok', percent: 41, resetsAt: resets } } } }) });
+    assert(deferred.status === 'skipped' && deferred.reason === 'deferred_allowance_soft_limit' && chatCalls === 0, 'discretionary model call deferred before CLI invocation at soft limit');
+    const incidentAllowed = await invokeBoundedModel({ store, policies, env: { OPENCODE_API_KEY: 'fixture-opencode-key' }, llmClient: opencodeClient, agentId: 'incident-response', purpose: 'incident_investigation', severity: 'P1', fingerprint: 'allowance-soft-incident', systemPrompt: 'test', userPrompt: wrapUntrusted('fixture', 'evidence'), schema, now: baseNow, fetchImpl: async () => fakeResponse({ ok: true, status: 200, body: { usage: { rolling: { status: 'ok', percent: 7, resetsAt: resets }, weekly: { status: 'ok', percent: 83, resetsAt: resets }, monthly: { status: 'ok', percent: 41, resetsAt: resets } } } }) });
+    assert(incidentAllowed.ok && chatCalls === 1 && incidentAllowed.costUsd === 0 && incidentAllowed.provider === 'opencode', 'incident response allowed at soft limit and records subscription usage/cost');
+    const scorecard = await buildScorecard({ store, registry, policies, metricDefinitions: loadScorecardMetrics(), now: baseNow, env: { OPENCODE_API_KEY: 'fixture-opencode-key' }, extras: { cloudflare: { available: false, reason: 'credential_missing' }, githubUsage: { available: false, reason: 'not_collected' } } });
+    assert(scorecard.deepseek.provider === 'opencode' && scorecard.deepseek.credentialAvailable === true, 'scorecard shows OpenCode credential');
+    assert(scorecard.deepseek.allowance.available === true && scorecard.deepseek.remainingAllowancePercent === 17 && scorecard.deepseek.usedAllowancePercent === 83, 'scorecard reports remaining and used allowance');
+    assert(scorecard.deepseek.metric.status === 'amber' && scorecard.deepseek.status === 'amber', 'soft limit reflected as amber');
+    return { remainingAllowancePercent: 17, softLimitDeferred: true, incidentAllowed: true, rateLimitedSkipped: true, scorecardAmber: true };
+  });
+
+  await record('model_independent_provider_adapter_and_restricted_cli', async () => {
+    const opencode = credentialStatus({ OPENCODE_API_KEY: 'fixture-key' }, policies);
+    assert(opencode.available && opencode.provider === 'opencode' && opencode.model === 'opencode-go/deepseek-v4.1-flash', 'OpenCode provider default');
+    const direct = credentialStatus({ AGENT_LLM_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'fixture-key' }, policies);
+    assert(direct.available && direct.provider === 'deepseek', 'direct DeepSeek provider selectable without redesign');
+    const local = credentialStatus({ AGENT_LLM_PROVIDER: 'openai-compatible', AGENT_LLM_BASE_URL: 'http://127.0.0.1:11434/v1', AGENT_MODEL: 'local-model' }, policies);
+    assert(local.available && local.provider === 'openai-compatible', 'local/openai-compatible endpoint selectable without redesign');
+    const config = buildRestrictedOpenCodeConfig({ model: 'opencode-go/deepseek-v4.1-flash' });
+    assert(config.agents['openlist-json'].permissions.every((rule) => rule.effect === 'deny'), 'OpenCode CLI agent denies all tools');
+    assert(config.permissions.every((rule) => rule.effect === 'deny') && config.snapshots === false, 'global tools denied and snapshots disabled');
+    const env = buildIsolatedOpenCodeEnv({ baseEnv: { PATH: '/usr/bin', GITHUB_TOKEN: 'secret-gh', WORKER_DATABASE_URL: 'postgres://secret', SUPABASE_SERVICE_ROLE_KEY: 'secret-supa', OPENAI_API_KEY: 'secret-openai', DEEPSEEK_API_KEY: 'secret-ds' }, apiKey: 'fixture-opencode-key', dataRoot: '/tmp/root' });
+    assert(env.OPENCODE_API_KEY === 'fixture-opencode-key' && env.PATH === '/usr/bin', 'only allowed env passed');
+    assert(!env.GITHUB_TOKEN && !env.WORKER_DATABASE_URL && !env.SUPABASE_SERVICE_ROLE_KEY && !env.OPENAI_API_KEY && !env.DEEPSEEK_API_KEY, 'repository/database/provider secrets not inherited by CLI subprocess');
+    const parsed = parseOpenCodeJsonl([
+      JSON.stringify({ type: 'step_start', sessionID: 'ses_fixture' }),
+      JSON.stringify({ type: 'text', part: { text: '{"ok":' } }),
+      JSON.stringify({ type: 'text', part: { text: 'true}' } }),
+      JSON.stringify({ type: 'step_finish', part: { cost: 0, tokens: { input: 200, output: 20, reasoning: 5, cache: { read: 50, write: 0 } } } }),
+    ].join('\n'));
+    assert(parsed.content === '{"ok":true}' && parsed.usage.promptTokens === 250 && parsed.usage.completionTokens === 25 && parsed.providerCostUsd === 0, 'OpenCode JSONL parser extracts text, tokens and cost');
+    let invalidRejected = false;
+    try { validateModelName('opencode-go/model; rm -rf /'); } catch { invalidRejected = true; }
+    assert(invalidRejected, 'invalid model identifier rejected');
+    return { providers: ['opencode', 'deepseek', 'openai-compatible'], restrictedTools: true, envIsolated: true };
   });
 
   const passed = scenarios.filter((scenario) => scenario.passed).length;

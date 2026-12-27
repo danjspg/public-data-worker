@@ -52,6 +52,13 @@ test('policies retain explicit owner-approval safeguards and bounded cost contro
   assert.ok(policies.llm.dailyTokenLimit <= 200000);
   assert.ok(policies.llm.monthlyCostLimitUsd <= 10);
   assert.equal(policies.llm.allowOpenAiFallback, false);
+  assert.equal(policies.llm.provider, 'opencode');
+  assert.equal(policies.inference.allowance.softLimitPercent, 70);
+  assert.equal(policies.inference.allowance.hardLimitPercent, 90);
+  assert.equal(policies.inference.allowPaidOverflow, false);
+  assert.equal(policies.inference.allowProviderFallback, false);
+  assert.ok(policies.inference.allowance.discretionaryAgents.includes('product-growth'));
+  assert.ok(policies.inference.allowance.priorityAgents.includes('incident-response'));
   assert.equal(policies.killSwitch.variable, 'AGENT_KILL_SWITCH');
   assert.match(policies.killSwitch.appliesTo, /existing production monitoring and data workflows are unaffected/i);
   assert.equal(policies.remediation.autoMerge.enabled, false);

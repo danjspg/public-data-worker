@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { loadRegistry, loadPolicies, agentsPath, redactErrorMessage } from './lib/config.mjs';
 import { createPgStore, createMemoryStore, connectPgClient } from './lib/store.mjs';
-import { createDeepSeekClient } from './lib/llm.mjs';
+import { createInferenceClient } from './lib/llm.mjs';
 import { reviewPullRequest } from './lib/review.mjs';
 import { redactString } from './lib/redact.mjs';
 
@@ -39,7 +39,7 @@ async function main() {
   const registry = loadRegistry();
   const policies = loadPolicies();
   const env = process.env;
-  const llmClient = createDeepSeekClient({ env, policies });
+  const llmClient = createInferenceClient({ env, policies });
   let instructionsText = '';
   try {
     instructionsText = readFileSync(agentsPath('instructions/quality-security.md'), 'utf8');
@@ -63,8 +63,6 @@ async function main() {
   } else {
     input = eventFromGitHub();
   }
-  if (!input.prNumber) throw new Error('Pull request number is required');
-
   let client = null;
   let store;
   if (String(env.AGENT_STORE || '').toLowerCase() === 'memory' || !env.WORKER_DATABASE_URL) {
@@ -97,6 +95,7 @@ async function main() {
       repo,
     };
   }
+  if (!input.prNumber || !Number.isFinite(Number(input.prNumber))) throw new Error('Pull request number is required');
   try {
     const review = await reviewPullRequest({
       store,

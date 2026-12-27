@@ -15,12 +15,19 @@
     "staleRunMinutes": 20
   },
   "llm": {
-    "provider": "deepseek",
+    "provider": "opencode",
     "baseUrl": "https://api.deepseek.com",
-    "defaultModel": "deepseek-chat",
-    "reasoningModel": "deepseek-reasoner",
+    "defaultModel": "opencode-go/deepseek-v4.1-flash",
+    "reasoningModel": "opencode-go/deepseek-v4-pro",
+    "opencode": {
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "reasoningModel": "opencode-go/deepseek-v4-pro",
+      "agent": "openlist-json",
+      "timeoutMs": 60000,
+      "cliVersion": "2.6.7"
+    },
     "maxOutputTokens": 1600,
-    "timeoutMs": 45000,
+    "timeoutMs": 60000,
     "dailyTokenLimit": 150000,
     "monthlyTokenLimit": 2500000,
     "monthlyCostLimitUsd": 8,
@@ -32,6 +39,24 @@
     "allowOpenAiFallback": false,
     "cooldownMinutesBySeverity": { "P0": 5, "P1": 15, "P2": 60, "amber": 120 },
     "cooldownMinutesByAgent": { "product-growth": 4320, "performance-cost": 720, "quality-security": 720 }
+  },
+  "inference": {
+    "preferredProvider": "opencode",
+    "allowPaidOverflow": false,
+    "allowProviderFallback": false,
+    "note": "Model-independent provider adapter. Default is OpenCode non-interactive CLI with OpenCode Go/DeepSeek allowance; direct DeepSeek API or an OpenAI-compatible/local endpoint can be selected explicitly via AGENT_LLM_PROVIDER without changing agents.",
+    "allowance": {
+      "usageUrl": "https://opencode.ai/inference/go/v1/usage",
+      "softLimitPercent": 70,
+      "hardLimitPercent": 90,
+      "refreshMinutes": 15,
+      "discretionaryAgents": ["performance-cost", "quality-security", "product-growth"],
+      "priorityAgents": ["incident-response", "production-reliability", "data-workflow-operations", "coordinator"],
+      "softLimitPolicy": "Defer discretionary agents; allow incident response and anomaly investigation only.",
+      "hardLimitPolicy": "Allow only P0/P1 incident response; defer everything else.",
+      "rateLimitedPolicy": "Skip all model calls; never incur paid overflow.",
+      "unavailableAllowancePolicy": "Allow only P0/P1 incident response while allowance cannot be verified; defer discretionary agents."
+    }
   },
   "monitoring": {
     "httpProbeTimeoutMs": 8000,

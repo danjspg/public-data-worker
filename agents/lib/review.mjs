@@ -166,7 +166,7 @@ export async function reviewPullRequest({
   let modelStatus = 'not_invoked';
   let modelCostUsd = 0;
   if (killSwitch.enabled) modelStatus = 'kill_switch_enabled';
-  else if (!llmClient?.available?.()) modelStatus = 'deepseek_credential_missing';
+  else if (!llmClient?.available?.()) modelStatus = llmClient?.status?.reason || 'inference_credential_missing';
   else if (simulateModel) {
     modelReview = simulateModel;
     modelStatus = 'ok';

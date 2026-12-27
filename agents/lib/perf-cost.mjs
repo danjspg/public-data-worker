@@ -143,7 +143,7 @@ export async function runPerformanceCostReview({
     addFinding('warning', 'github_usage_unavailable', `GitHub Actions usage unavailable: ${githubUsage.reason || 'github_token_missing'}.`, 'github_actions');
   }
 
-  if (!llmClient?.available?.()) addFinding('warning', 'deepseek_cost_unavailable', 'DeepSeek credential is not configured; DeepSeek usage/cost is unavailable rather than zero and agent reasoning is deterministic-only.', 'deepseek');
+  if (!llmClient?.available?.()) addFinding('warning', 'inference_cost_unavailable', `Inference provider credential is not configured (${llmClient?.status?.reason || 'missing'}); provider usage/cost is unavailable rather than zero and agent reasoning is deterministic-only.`, 'inference');
 
   const snapshot = {
     dayKey,
@@ -160,7 +160,10 @@ export async function runPerformanceCostReview({
     } : { available: false, reason: cloudflare.reason || null },
     githubActions: githubUsage.available ? { runs24h: githubUsage.totalRuns, runDurationMinutes24h: githubUsage.totalRunDurationMinutes, agentRuns24h: githubUsage.agentRuns, agentRunDurationMinutes24h: githubUsage.agentRunDurationMinutes } : { available: false, reason: githubUsage.reason || null },
     deepseek: {
+      provider: llmClient?.status?.provider || llmClient?.provider || 'opencode',
+      billingMode: llmClient?.status?.billingMode || null,
       credentialAvailable: Boolean(llmClient?.available?.()),
+      credentialReason: llmClient?.status?.reason || null,
       dayUsedTokens: Number(budget.day.used_tokens || 0),
       monthUsedTokens: Number(budget.month.used_tokens || 0),
       monthEstimatedCostUsd: Number(budget.month.used_cost_usd || 0),
@@ -210,7 +213,7 @@ export async function runPerformanceCostReview({
       modelStatus = 'ok';
     } else modelStatus = modelResult.reason || modelResult.status;
   } else {
-    modelStatus = killSwitch.enabled ? 'kill_switch_enabled' : 'deepseek_credential_missing';
+    modelStatus = killSwitch.enabled ? 'kill_switch_enabled' : (llmClient?.status?.reason || 'inference_credential_missing');
   }
 
   const report = {

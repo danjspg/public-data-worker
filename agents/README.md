@@ -19,22 +19,41 @@ Version-controlled instructions are in `agents/instructions/`; machine-readable 
 
 ## Execution model
 
-- **Deterministic first.** Scheduled monitoring uses lightweight bounded checks and deterministic classification. A single isolated failure is transient/amber. Sustained deterioration opens one incident. DeepSeek reasoning runs only for anomalies/reviews that need it and only when `DEEPSEEK_API_KEY` is configured, budgets allow and the kill switch is off.
+- **Deterministic first.** Scheduled monitoring uses lightweight bounded checks and deterministic classification. A single isolated failure is transient/amber. Sustained deterioration opens one incident. Model reasoning (OpenCode CLI with OpenCode Go/DeepSeek allowance by default; provider-independent) runs only for anomalies/reviews that need it and only when a credential is configured, allowance/budgets allow and the kill switch is off.
 - **Event-driven workflow failure investigation.** `.github/workflows/agent-workflow-failure.yml` runs on failed `workflow_run` events, excludes the agent's own workflows to prevent recursion, and investigates within the target window subject to GitHub event delivery delay. It queries failed runs from the last 60 minutes and records an idempotent investigation per run.
 - **Bounded model inference.** Each call reserves token and monthly cost budgets atomically before invoking DeepSeek, uses a bounded timeout/max tokens, has per-fingerprint cooldown and daily call limits, and records provider usage. Two global model slots prevent concurrency storms. No six continuous model sessions are used.
 - **Kill switch.** Repository variable `AGENT_KILL_SWITCH=true` (read from `vars.AGENT_KILL_SWITCH`) or the durable control row (`work_items` job_type `agent_control`, work_key `kill_switch`) disables model calls, agent monitoring/reviews and autonomous remediation. Existing OpenList production monitoring and data processing are separate workflows and are not disabled.
 - **Bulk-work control.** When an open P0/P1 incident exists, the coordinator records `bulk_processing=paused`; non-essential agent reviews (performance/product/quality) defer model work while P0/P1 monitoring and deterministic checks continue. The control returns to normal only after open P0/P1 incidents have verified closure. OpenList's own database pressure guards remain authoritative for production bulk work. Resumption control is `node agents/control.mjs --action resume`.
 - **Concurrency.** All agent workflows share GitHub concurrency group `openlist-agent-runtime` with `cancel-in-progress: false`; scripts additionally acquire per-agent, per-incident and model-slot locks in the durable store. Duplicate events are deduplicated by fingerprint/run id.
 
-## Credentials and least privilege
+## Credentials, inference provider and least privilege
 
 Required/available repository secrets:
 
 - `WORKER_DATABASE_URL` — private durable state and worker queue health (Neon).
 - `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` — read-only production monitoring of pressure/IO samples and approved read/shape RPCs. (The service-role key is already present for worker data pipelines; a dedicated read-only DB role is a recommended future hardening item and would require an owner/DB migration decision.)
-- `DEEPSEEK_API_KEY` — **not currently configured**. Unattended DeepSeek API access is therefore not active. The interactive OpenCode/DeepSeek coding-agent subscription is not an API credential for GitHub Actions. Run `node agents/verify-credentials.mjs --live` (or dispatch `OpenList agent credential verification`) to verify a configured key with one bounded completion.
+- `OPENCODE_API_KEY` — **preferred unattended inference credential**. Workflows install the pinned OpenCode CLI (`@opencode/cli@2.6.7`) and invoke it non-interactively with `opencode run --standalone --archived --format json --model opencode-go/deepseek-v4.1-flash --agent openlist-json`. The agent config denies all tools (`permissions: deny *`), runs in an isolated temp project/XDG directory, receives a scrubbed environment (no GitHub/database/Cloudflare secrets inherited), sends the task over stdin, and parses newline-delimited JSON events for text, token usage and provider-reported cost. This uses the existing OpenCode subscription / DeepSeek model allowance rather than a separate paid API.
+  - Official CI guidance: `opencode run` supports non-interactive execution and `OPENCODE_API_KEY` authenticates OpenCode/OpenCode Go models in CI. OpenCode Go exposes `GET https://opencode.ai/inference/go/v1/usage` returning rolling (5h), weekly and monthly allowance meters.
+  - Verify with `node agents/verify-credentials.mjs --live` or dispatch `OpenList agent credential verification` with `live=true` (one bounded completion; reports remaining allowance). A non-live check verifies credential presence and allowance only.
+  - The current subscription credential is an OAuth access token used as `OPENCODE_API_KEY`; its expiry is recorded in the owner handover. Create a Console personal/service API key (`oc_sk_...`) before expiry for durable CI rotation. The framework never prints or commits the key.
+- `DEEPSEEK_API_KEY` — optional direct DeepSeek API credential for the provider adapter only (`AGENT_LLM_PROVIDER=deepseek`). It is **not configured by default in workflows** because direct API usage is metered separately and must not automatically incur extra charges.
 - Optional `CLOUDFLARE_OPS_READ_TOKEN` — scoped read token for Cloudflare GraphQL usage/rate-limit checks. Absent means those metrics are reported **unavailable**, never zero.
 - `GITHUB_TOKEN` — per-workflow token with only the permissions declared in each workflow.
+
+**Provider independence.** Agents call one generic inference interface (`agents/lib/llm.mjs`); no agent code is tied to a vendor. Select with `AGENT_LLM_PROVIDER`:
+
+- `opencode` (default) — OpenCode CLI non-interactive; supports OpenCode Go models and future local/self-hosted models configured in OpenCode without redesign. Default model is `opencode-go/deepseek-v4.1-flash` (`OPENCODE_MODEL`/`AGENT_MODEL` can switch model; e.g. `opencode-go/deepseek-v4-pro`).
+- `deepseek` — direct OpenAI-compatible DeepSeek API via `DEEPSEEK_API_KEY` (metered; explicit opt-in only).
+- `openai-compatible` / `local` / `ollama` — explicit `AGENT_LLM_BASE_URL` + `AGENT_MODEL` (+ optional `AGENT_LLM_API_KEY`) for an OpenAI-compatible local/self-hosted endpoint. No redesign required to switch.
+
+**Allowance-aware cost controls (no automatic paid overflow).** Before any model call the runtime polls OpenCode Go usage and applies `agents/policies.json` `inference.allowance`:
+
+- Below 70% of any rolling/weekly/monthly allowance: normal bounded calls.
+- At/above **70% soft limit**: discretionary agents (`performance-cost`, `quality-security`, `product-growth`) are deferred; incident response and anomaly investigation continue.
+- At/above **90% hard limit**: only P0/P1 incident response may invoke reasoning.
+- When any meter is `rate-limited`: all model calls are skipped (no paid overflow or automatic provider fallback).
+- When the allowance endpoint is unavailable: only P0/P1 incident response is allowed; discretionary work is deferred.
+- `allowOpenAiFallback`, `allowPaidOverflow` and `allowProviderFallback` are false. Missing/unavailable allowance data is reported as unavailable, never zero or healthy. Local daily/monthly token budgets and per-fingerprint cooldowns remain enforced independently. Usage, provider-reported cost, estimated-equivalent cost and remaining allowance/reset time are recorded in the ledger and Morning Scorecard.
 
 OpenList private-repository cross-repo investigation/release requires a narrowly scoped owner-provided credential (for example `OPENLIST_OPS_READ_TOKEN`); none is present. Agents therefore cannot read private OpenList workflow metadata, create private OpenList issues/PRs or perform production releases. Existing public release marker observation and pre-existing OpenList monitoring remain authoritative; this limitation is reported as unavailable, not healthy. Required owner action to enable cross-repo automation: add a fine-grained token limited to the private OpenList repository with only the required read/issues/pull-requests contents permissions (and separate approval for any release capability).
 
@@ -99,7 +118,7 @@ Or dispatch `.github/workflows/agent-control.yml` with an action input. Reposito
 
 ## Cost controls
 
-- DeepSeek: daily 150,000 token limit, monthly 2,500,000 token limit, monthly estimated cost cap USD 8.00, max 2 calls per run, max 3 calls per fingerprint per day, per-agent/severity cooldowns, max 2 concurrent model slots. Provider usage tokens are settled to the ledger; estimated USD uses configured per-million prices and is labelled as an estimate. If the credential is missing or usage is absent, status is unavailable, not zero.
+- Inference (OpenCode Go / DeepSeek allowance): provider usage meters are polled before calls; soft limit 70% defers discretionary agents, hard limit 90% reserves inference for P0/P1 incident response, rate-limited state skips all calls, and paid overflow/provider fallback is disabled. Local safety caps: daily 150,000 token limit, monthly 2,500,000 token limit, monthly estimated cost cap USD 8.00, max 2 calls per run, max 3 calls per fingerprint per day, per-agent/severity cooldowns, max 2 concurrent model slots. Provider usage tokens, provider-reported cost (0 for subscription-covered Go usage), estimated-equivalent cost and remaining allowance are settled to the ledger. If the credential is missing, allowance is unavailable or provider usage is absent, status is unavailable/red as appropriate, not zero.
 - GitHub Actions: scheduled/event-driven lightweight workflows in the public repository; daily reports count runs and elapsed minutes. Standard public-repository GitHub-hosted runners are free within public allowances; the private OpenList repo is not used for the agent runtime.
 - Scheduled cadence: deterministic cycle every 10 minutes, watchdog every 15 minutes, daily review 06:30 UTC, weekly quality Sunday 05:00 UTC, weekly product Monday 06:15 UTC. No continuous model sessions.
 

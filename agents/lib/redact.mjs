@@ -5,6 +5,8 @@ const TOKEN_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{12,}\b/g,
   /\bgh[pousr]_[A-Za-z0-9]{12,}\b/g,
   /\bgithub_pat_[A-Za-z0-9_]{16,}\b/g,
+  /\boc_sk_[A-Za-z0-9_-]{12,}\b/g,
+  /\bst_[A-Za-z0-9_-]{20,}\b/g,
   /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
   /\bAIza[0-9A-Za-z_-]{20,}\b/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
@@ -62,7 +64,7 @@ export function findSensitive(value, path = '$', findings = []) {
     const checks = [
       ['private_key', /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/],
       ['bearer_token', /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i],
-      ['known_token_prefix', /\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AIza)[A-Za-z0-9_-]{10,}\b/],
+      ['known_token_prefix', /\b(?:sk-|gh[pousr]_|github_pat_|oc_sk_|xox[baprs]-|AIza)[A-Za-z0-9_-]{10,}\b/],
       ['jwt', /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/],
       ['database_credential', /\b(?:postgres(?:ql)?|mysql|redis):\/\/[^\s/@]+:[^\s/@]+@/i],
       ['email', /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i],

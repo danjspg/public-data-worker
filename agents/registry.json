@@ -38,7 +38,7 @@
       "heartbeatMaxAgeMinutes": 25,
       "maxDurationMinutes": 8,
       "ownsSignals": ["site_availability", "api_availability", "api_latency", "cloudflare_rate_limit", "cloudflare_1015", "supabase_availability", "supabase_pressure", "database_timeout", "release_integrity", "cache_health"],
-      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 900 },
+      "model": { "provider": "opencode", "model": "opencode-go/deepseek-v4.1-flash", "maxTokens": 900 },
       "authority": "read_only_monitoring_and_investigation"
     },
     {
@@ -52,7 +52,7 @@
       "heartbeatMaxAgeMinutes": 4320,
       "maxDurationMinutes": 10,
       "ownsSignals": ["production_incident", "remediation", "fix_verification"],
-      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 1600 },
+      "model": { "provider": "opencode", "model": "opencode-go/deepseek-v4.1-flash", "maxTokens": 1600 },
       "authority": "bounded_remediation_and_fix_branches"
     },
     {
@@ -66,7 +66,7 @@
       "heartbeatMaxAgeMinutes": 25,
       "maxDurationMinutes": 8,
       "ownsSignals": ["workflow_failure", "stale_data", "queue_backlog", "ingestion_freshness", "alert_delivery", "reconciliation"],
-      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 1100 },
+      "model": { "provider": "opencode", "model": "opencode-go/deepseek-v4.1-flash", "maxTokens": 1100 },
       "authority": "read_only_monitoring_and_bounded_idempotent_recovery"
     },
     {
@@ -80,7 +80,7 @@
       "heartbeatMaxAgeMinutes": 1560,
       "maxDurationMinutes": 10,
       "ownsSignals": ["cost_anomaly", "performance_regression", "quota_pressure", "waste", "agent_cost"],
-      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 1200 },
+      "model": { "provider": "opencode", "model": "opencode-go/deepseek-v4.1-flash", "maxTokens": 1200 },
       "authority": "read_only_review_and_optimisation_proposals"
     },
     {
@@ -95,7 +95,7 @@
       "heartbeatMaxAgeMinutes": 1560,
       "maxDurationMinutes": 10,
       "ownsSignals": ["security_finding", "quality_regression", "data_accuracy", "configuration_drift", "migration_safety", "agent_compliance", "review"],
-      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 1400 },
+      "model": { "provider": "opencode", "model": "opencode-go/deepseek-v4.1-flash", "maxTokens": 1400 },
       "authority": "independent_review_read_only"
     },
     {
@@ -109,8 +109,9 @@
       "heartbeatMaxAgeMinutes": 11520,
       "maxDurationMinutes": 10,
       "ownsSignals": ["product_opportunity", "growth_risk", "content_gap"],
-      "model": { "provider": "deepseek", "model": "deepseek-chat", "maxTokens": 2200 },
+      "model": { "provider": "opencode", "model": "opencode-go/deepseek-v4.1-flash", "maxTokens": 2200 },
       "authority": "analysis_and_owner_approval_required_for_features"
     }
   ]
 }
+
