@@ -68,8 +68,9 @@ dataset-specific permission evidence exists:
 ## Publish security and retention
 
 Publish requires `main`, `vars.PLANNING_MAP_ARCHIVE_PUBLISH_ENABLED=true`, and
-the protected `planning-map-archive-production` environment (required reviewers
-configured in the repository). The job uses `CLOUDFLARE_API_TOKEN` only in the
+the main-only protected `planning-map-archive-production` environment (main
+branch policy; no required reviewer so scheduled/ingestion publications run
+automatically after the build, validation and reconciliation gates pass). The job uses `CLOUDFLARE_API_TOKEN` only in the
 publish job, downloads the build artifact, verifies archive sizes/SHA-256
 against the manifest, uploads the immutable archive file(s) under
 `planning-boundaries/generations/`, writes `planning-boundaries/manifest.json`
@@ -87,8 +88,9 @@ Store cache bucket are never touched.
 - `CLOUDFLARE_API_TOKEN` — publish-only R2 upload/delete.
 - Variable `PLANNING_MAP_ARCHIVE_PUBLISH_ENABLED` — must be `true` before any
   publish runs.
-- Environment `planning-map-archive-production` — required reviewers, main
-  branch only.
+- Environment `planning-map-archive-production` — main branch policy, no
+  required reviewer, enabling automatic scheduled/ingestion publication after
+  workflow gates.
 
 ## Monitoring and Morning Scorecard
 
