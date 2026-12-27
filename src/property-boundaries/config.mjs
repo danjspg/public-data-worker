@@ -42,6 +42,8 @@ export const PROPERTY_BOUNDARIES = Object.freeze({
     applicationPoint: Object.freeze({ lat: 51.7856549, lng: -8.2949283 }),
     baselineSourceModified: "2026-07-01T11:17:38.000Z",
     baselineContainingSpIds: Object.freeze([6129859]),
+    baselineIntersectingFreeholdSpIds: Object.freeze([2201608, 2201690, 2286817, 6129859, 5937519, 6129844, 6129840]),
+    baselineIntersectingLeaseholdSpIds: Object.freeze([]),
   }),
 })
 

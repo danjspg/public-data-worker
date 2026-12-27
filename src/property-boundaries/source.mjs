@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { PROPERTY_BOUNDARIES } from "./config.mjs"
 
 function sha256(value) {
@@ -91,11 +92,27 @@ async function fetchDatasetState(key, dataset, fetchImpl) {
   }
 }
 
+function readMyrtlevillePlanningBoundary() {
+  const source = JSON.parse(readFileSync(new URL("./myrtleville-25-4466-planning-boundary.geojson", import.meta.url), "utf8"))
+  const ring = source?.geometry?.coordinates?.[0]
+  if (!Array.isArray(ring) || ring.length < 4) throw new Error("Myrtleville planning boundary fixture is invalid.")
+  return JSON.stringify({ rings: [ring], spatialReference: { wkid: 4326 } })
+}
+
 async function fetchMyrtlevilleState(fetchImpl) {
-  const { application, applicationPoint, baselineContainingSpIds, baselineSourceModified } = PROPERTY_BOUNDARIES.myrtleville
+  const {
+    application,
+    applicationPoint,
+    baselineContainingSpIds,
+    baselineIntersectingFreeholdSpIds,
+    baselineIntersectingLeaseholdSpIds,
+    baselineSourceModified,
+  } = PROPERTY_BOUNDARIES.myrtleville
   const hits = {}
+  const intersections = {}
+  const polygon = readMyrtlevillePlanningBoundary()
   for (const [key, dataset] of Object.entries(PROPERTY_BOUNDARIES.datasets)) {
-    const params = new URLSearchParams({
+    const pointParams = new URLSearchParams({
       where: "1=1",
       geometry: `${applicationPoint.lng},${applicationPoint.lat}`,
       geometryType: "esriGeometryPoint",
@@ -105,25 +122,52 @@ async function fetchMyrtlevilleState(fetchImpl) {
       returnGeometry: "false",
       f: "json",
     })
-    const payload = await fetchJson(`${dataset.serviceUrl}/${dataset.layerId}/query?${params}`, { fetchImpl })
-    hits[key] = (payload?.features ?? []).map((feature) => ({
+    const pointPayload = await fetchJson(`${dataset.serviceUrl}/${dataset.layerId}/query?${pointParams}`, { fetchImpl })
+    hits[key] = (pointPayload?.features ?? []).map((feature) => ({
+      objectId: feature.attributes?.OBJECTID ?? null,
+      spId: feature.attributes?.SP_ID ?? null,
+      county: feature.attributes?.COUNTY_NAM ?? null,
+    }))
+    const polygonParams = new URLSearchParams({
+      where: "1=1",
+      geometry: polygon,
+      geometryType: "esriGeometryPolygon",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
+      outFields: "OBJECTID,SP_ID,COUNTY_NAM",
+      returnGeometry: "false",
+      f: "json",
+    })
+    const polygonPayload = await fetchJson(`${dataset.serviceUrl}/${dataset.layerId}/query?${polygonParams}`, { fetchImpl })
+    intersections[key] = (polygonPayload?.features ?? []).map((feature) => ({
       objectId: feature.attributes?.OBJECTID ?? null,
       spId: feature.attributes?.SP_ID ?? null,
       county: feature.attributes?.COUNTY_NAM ?? null,
     }))
   }
-  const freeholdSpIds = hits.freehold.map((row) => row.spId).filter(Number.isFinite).sort((a, b) => a - b)
-  const leaseholdSpIds = hits.leasehold.map((row) => row.spId).filter(Number.isFinite).sort((a, b) => a - b)
+  const sortedIds = (rows) => rows.map((row) => row.spId).filter(Number.isFinite).sort((a, b) => a - b)
+  const freeholdSpIds = sortedIds(hits.freehold)
+  const leaseholdSpIds = sortedIds(hits.leasehold)
+  const intersectingFreeholdSpIds = sortedIds(intersections.freehold)
+  const intersectingLeaseholdSpIds = sortedIds(intersections.leasehold)
+  const same = (left, right) => JSON.stringify([...left].sort((a, b) => a - b)) === JSON.stringify([...right].sort((a, b) => a - b))
   return {
     application,
     applicationPoint,
     baselineSourceModified,
     baselineContainingSpIds: [...baselineContainingSpIds],
+    baselineIntersectingFreeholdSpIds: [...baselineIntersectingFreeholdSpIds],
+    baselineIntersectingLeaseholdSpIds: [...baselineIntersectingLeaseholdSpIds],
     containingFreeholdSpIds: freeholdSpIds,
     containingLeaseholdSpIds: leaseholdSpIds,
+    intersectingFreeholdSpIds,
+    intersectingLeaseholdSpIds,
     hits,
-    matchesBaseline: JSON.stringify(freeholdSpIds) === JSON.stringify([...baselineContainingSpIds].sort((a, b) => a - b)),
-    note: "Point-in-polygon check at the OpenList application point; used to verify whether a published source generation represents the Myrtleville area and whether the containing cadastral parcel identifiers changed.",
+    intersections,
+    matchesContainingBaseline: same(freeholdSpIds, baselineContainingSpIds) && leaseholdSpIds.length === 0,
+    matchesIntersectionBaseline: same(intersectingFreeholdSpIds, baselineIntersectingFreeholdSpIds) && same(intersectingLeaseholdSpIds, baselineIntersectingLeaseholdSpIds),
+    matchesBaseline: same(freeholdSpIds, baselineContainingSpIds) && leaseholdSpIds.length === 0 && same(intersectingFreeholdSpIds, baselineIntersectingFreeholdSpIds) && same(intersectingLeaseholdSpIds, baselineIntersectingLeaseholdSpIds),
+    note: "Point-in-polygon and planning-boundary intersection checks against the official Tailte Éireann source. Used to verify Myrtleville 25/4466 representation and whether a new source generation introduces a subdivided/new parcel at the site; baseline recorded from the 2026-07-01 source publication.",
   }
 }
 

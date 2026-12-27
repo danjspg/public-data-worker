@@ -29,6 +29,10 @@ export async function checkPropertyBoundariesRefresh({
   const published = await fetchPublishedManifest(manifestUrl)
   const publishedFingerprint = published.manifest?.sourceFingerprint ?? null
   const changed = !published.available || publishedFingerprint !== source.sourceFingerprint
+  const now = Date.now()
+  const sourceModifiedMs = Date.parse(source.sourceModifiedAt)
+  const builtAtMs = Date.parse(published.manifest?.builtAt ?? "")
+  const ageDays = (timestamp) => Number.isFinite(timestamp) ? Math.max(0, Math.floor((now - timestamp) / 86400000)) : null
   return {
     schemaVersion: 1,
     mode: "refresh-check",
@@ -42,6 +46,21 @@ export async function checkPropertyBoundariesRefresh({
       builtAt: published.manifest?.builtAt ?? null,
       error: published.error,
     },
+    currency: {
+      sourceModifiedAt: source.sourceModifiedAt,
+      sourceAgeDays: ageDays(sourceModifiedMs),
+      publishedBuiltAt: published.manifest?.builtAt ?? null,
+      publishedAgeDays: ageDays(builtAtMs),
+      stale: Number.isFinite(sourceModifiedMs) ? now - sourceModifiedMs > 400 * 86400000 : true,
+    },
+    myrtleville: source.myrtleville
+      ? {
+          baselineSourceModified: source.myrtleville.baselineSourceModified,
+          matchesBaseline: source.myrtleville.matchesBaseline,
+          containingFreeholdSpIds: source.myrtleville.containingFreeholdSpIds,
+          intersectingFreeholdSpIds: source.myrtleville.intersectingFreeholdSpIds,
+        }
+      : null,
     unchanged: !changed,
     changed,
     reason: changed

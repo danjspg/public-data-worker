@@ -32,6 +32,11 @@ function mockFetch({ licence = "https://creativecommons.org/licenses/by/4.0/ Tai
       return response({ features: myrtlevilleSpIds.map((spId, index) => ({ attributes: { OBJECTID: 1522600 + index, SP_ID: spId, COUNTY_NAM: "Cork" } })) })
     }
     if (value.includes("Cadastral_Parcels_Leasehold/FeatureServer/13/query") && value.includes("geometryType=esriGeometryPoint")) return response({ features: [] })
+    if (value.includes("Cadastral_Parcels_Freehold/FeatureServer/12/query") && value.includes("geometryType=esriGeometryPolygon")) {
+      const baselineIds = myrtlevilleSpIds.includes(6129859) ? [2201608, 2201690, 2286817, 6129859, 5937519, 6129844, 6129840] : myrtlevilleSpIds
+      return response({ features: baselineIds.map((spId, index) => ({ attributes: { OBJECTID: 1018000 + index, SP_ID: spId, COUNTY_NAM: "Cork" } })) })
+    }
+    if (value.includes("Cadastral_Parcels_Leasehold/FeatureServer/13/query") && value.includes("geometryType=esriGeometryPolygon")) return response({ features: [] })
     throw new Error(`Unexpected URL ${value}`)
   }
 }
@@ -44,7 +49,9 @@ test("property boundaries source check verifies counts, licence, fingerprint and
   assert.equal(source.sourceModifiedAt, "2026-07-01T11:17:38.000Z")
   assert.match(source.sourceFingerprint, /^[0-9a-f]{64}$/)
   assert.equal(source.myrtleville.matchesBaseline, true)
+  assert.equal(source.myrtleville.matchesIntersectionBaseline, true)
   assert.deepEqual(source.myrtleville.containingFreeholdSpIds, [6129859])
+  assert.deepEqual(source.myrtleville.intersectingFreeholdSpIds, [2201608, 2201690, 2286817, 5937519, 6129840, 6129844, 6129859])
   assert.equal(PROPERTY_BOUNDARIES.disclaimer, "Indicative registered property boundaries from Tailte Éireann. For reference only, not definitive legal boundaries.")
 })
 
@@ -54,6 +61,7 @@ test("property boundaries source check detects changed counts and changed Myrtle
   assert.notEqual(changed.sourceFingerprint, baseline.sourceFingerprint)
   assert.deepEqual(changed.myrtleville.containingFreeholdSpIds, [6129859, 7000001])
   assert.equal(changed.myrtleville.matchesBaseline, false)
+  assert.equal(changed.myrtleville.matchesContainingBaseline, false)
   assert.notEqual(propertyBoundariesGeneration(changed.sourceFingerprint, changed.sourceModifiedAt), propertyBoundariesGeneration(baseline.sourceFingerprint, baseline.sourceModifiedAt))
 })
 
