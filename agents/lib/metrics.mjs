@@ -963,6 +963,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   }, agentFailureStatus, agentUnavailable.length ? `agent heartbeat unavailable: ${agentUnavailable.join(', ')}` : null);
 
   const metrics = {
+    property_boundaries: propertyBoundaries.metric,
     agent_availability: metric('agent_availability', 'Agent availability', { agents }, availabilityStatus, availabilityStatus !== 'green' ? `agents needing attention: ${agentUnavailable.join(', ') || agents.filter((a) => a.status === 'amber').map((a) => a.id).join(', ')}` : null),
     ...incidentSummary.metrics,
     engineering_pipeline: engineering.metric,
@@ -994,7 +995,6 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
       recommendedKind: credentialExpiry.recommendedKind || null,
     }, credentialExpiryStatusValue === 'unknown' ? 'unavailable' : credentialExpiryStatusValue, credentialExpiry.status === 'green' ? null : (credentialExpiry.reason || 'expiry metadata unavailable')),
     rate_limiting_including_1015: rateLimiting.metric,
-    property_boundaries: propertyBoundaries.metric,
     data_freshness_and_coverage: dataFreshness.metric,
     independent_verification: independentVerification.metric,
   };
