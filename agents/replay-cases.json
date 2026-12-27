@@ -26,7 +26,70 @@
         ".github/workflows/public-worker-eplan-apply.yml"
       ],
       "validationCommands": ["npm test", "npm run typecheck"],
-      "replayVerification": "planning-dev-links-json-output"
+      "replayVerification": "planning-dev-links-json-output",
+      "resolutionRootCause": "Development-link diagnostics contaminated the captured stdout consumed by apply-workflow selected-count extraction; regression tests now cover the contract.",
+      "preventionActions": [{ "action": "retain_regression_tests_and_run_guarded_engineering_for_similar_output_parsing_incidents", "replayCase": "planning-dev-links-json-output" }]
+    },
+    "site-intelligence-point-basis": {
+      "title": "Point-only Site Intelligence findings shown as boundary-based",
+      "repo": "danjspg/openlist",
+      "baseRef": "replay/site-intelligence-point-basis-20261228",
+      "prBase": "replay/site-intelligence-point-basis-20261228",
+      "severity": "P2",
+      "category": "data_accuracy",
+      "service": "site-intelligence:public-basis",
+      "incidentSummary": "A Planning application with point-only Site Intelligence results displayed boundary-based screening wording because the stored top-level enrichment method still said boundary while every result item was recorded as point. The public summary and rendered screening basis must reflect point when the findings came from the recorded application point, and must not claim a verified boundary intersection. Any boundary item must keep boundary basis, and an item without a method must fall back to the stored summary method.",
+      "observedEvidence": {
+        "module": "lib/planning-geo-enrichment-presentation.ts",
+        "function": "summariseSiteIntelligenceForPublic",
+        "symptom": "Stored top-level method 'boundary' with all result items method 'point' produced a public summary method and rendered intro/basis claiming boundary-based screening.",
+        "sample": {
+          "version": 2,
+          "method": "boundary",
+          "evaluated_at": "2026-12-24T15:30:00.000Z",
+          "disclaimer": "Screening only — not a formal planning, environmental or legal determination.",
+          "nearby_radius_m": 300,
+          "results": [
+            {
+              "dataset_id": "gzt_current_zoning",
+              "title": "Generalised Zoning Types",
+              "priority": "P0",
+              "coverage": "partial",
+              "relation": "intersects",
+              "method": "point",
+              "match_count": 1,
+              "overlap_percent": null,
+              "matches": [{ "key": "g1", "name": "Plan", "category": "R1", "overlap_percent": null }]
+            },
+            {
+              "dataset_id": "epa_radon_risk",
+              "title": "EPA Radon Risk",
+              "priority": "P1",
+              "coverage": "national",
+              "relation": "intersects",
+              "method": "point",
+              "match_count": 1,
+              "overlap_percent": null,
+              "matches": [{ "key": "r1", "name": "Radon area", "category": "high" }]
+            }
+          ]
+        },
+        "expected": "For the sample, summariseSiteIntelligenceForPublic returns method point and all findings have method point. If any result item has method boundary, public method is boundary; if an item has no method, fall back to the stored summary method. Add focused regression coverage and keep rendered point-only wording accurate.",
+        "note": "Historical sanitized evidence; no credentials or customer data. Work only in the allowed edit paths; workflows, migrations, infrastructure, package manifests and unrelated files are protected."
+      },
+      "allowedPathPrefixes": [
+        "lib/planning-geo-enrichment-presentation.ts",
+        "tests/"
+      ],
+      "readOnlyPathPrefixes": [
+        "lib/planning-geo-enrichment.ts",
+        "lib/site-intelligence-runtime.ts",
+        "components/planning/PlanningSiteIntelligence.tsx"
+      ],
+      "validationCommands": ["npm test", "npm run typecheck"],
+      "replayVerification": "site-intelligence-point-basis",
+      "resolutionRootCause": "Public Site Intelligence screening basis incorrectly trusted a stale stored top-level enrichment method instead of deriving the basis from the actual result items; regression tests now cover stale boundary/point combinations.",
+      "preventionActions": [{ "action": "retain_regression_tests_and_use_guarded_engineering_for_public_data_basis_defects", "replayCase": "site-intelligence-point-basis" }]
     }
   }
 }

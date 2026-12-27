@@ -35,7 +35,6 @@ jobs:
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
       OPENCODE_CREDENTIAL_EXPIRES_AT: ${{ vars.OPENCODE_CREDENTIAL_EXPIRES_AT }}
-      OPENLIST_OPS_TOKEN: ${{ secrets.OPENLIST_OPS_TOKEN }}
       # Optional scoped read-only Cloudflare credential; absent means unavailable, never zero.
       CLOUDFLARE_OPS_READ_TOKEN: ${{ secrets.CLOUDFLARE_OPS_READ_TOKEN }}
     steps:
@@ -63,6 +62,9 @@ jobs:
         continue-on-error: true
         env:
           AGENT_TRIGGER: ${{ inputs.trigger || (github.event_name == 'schedule' && 'schedule' || github.event_name) }}
+          # Scoped private OpenList dispatch credential is available only to the
+          # trusted coordinator orchestration step; never to monitoring/model steps.
+          OPENLIST_OPS_TOKEN: ${{ secrets.OPENLIST_OPS_TOKEN }}
         run: node agents/run.mjs --agent coordinator --trigger "$AGENT_TRIGGER" --publish-alerts
       - name: Fail job if any agent did not complete
         if: always()

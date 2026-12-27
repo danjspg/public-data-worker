@@ -1,10 +1,28 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { stableFingerprint, upsertIncident } from './incidents.mjs';
+import { pathToFileURL } from 'node:url';
+import { stableFingerprint, upsertIncident, saveIncident } from './incidents.mjs';
 import { redactString } from './redact.mjs';
 import { wrapUntrusted, sanitizeEvidence } from './untrusted.mjs';
-import { agentsPath } from './config.mjs';
+import { agentsPath, londonDateKey, monthKey } from './config.mjs';
+import { budgetSummary, readKillSwitch } from './budget.mjs';
+import { evaluateAllowanceGate } from './llm.mjs';
+
+const PRIVATE_ENGINEERING_REPO = 'danjspg/openlist';
+const PRIVATE_ENGINEERING_WORKFLOW = 'agent-engineering.yml';
+const PRIVATE_ENGINEERING_REF = 'main';
+const ENGINEERING_TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
+
+export function privateEngineeringDispatchTarget() {
+  return {
+    repo: PRIVATE_ENGINEERING_REPO,
+    workflow: PRIVATE_ENGINEERING_WORKFLOW,
+    ref: PRIVATE_ENGINEERING_REF,
+    endpoint: `https://api.github.com/repos/${PRIVATE_ENGINEERING_REPO}/actions/workflows/${PRIVATE_ENGINEERING_WORKFLOW}/dispatches`,
+    tokenEnv: 'OPENLIST_OPS_TOKEN',
+  };
+}
 
 export function loadReplayCases() {
   return JSON.parse(readFileSync(agentsPath('replay-cases.json'), 'utf8')).cases || {};
@@ -183,7 +201,9 @@ export async function createEngineeringTask({
   const slug = repoSlug(repo);
   const key = taskId || `${source}:${incident?.incidentId || replayCase || 'manual'}:${slug}`;
   const existing = await store.get('agent_engineering_task', key);
-  if (existing && ['queued', 'running', 'completed', 'merged', 'review_changes_requested', 'blocked'].includes(existing.result?.status)) {
+  if (existing?.result) {
+    // A stable task key must never create a conflicting second task. Operator
+    // retry/resume is explicit via control actions on this same durable record.
     return { created: false, task: existing.result };
   }
   const repoPolicy = policies?.engineering?.repoPolicy?.[repo] || {};
@@ -219,6 +239,8 @@ export async function createEngineeringTask({
     createdBy: actor,
     incidentOwnerVerified: incident ? incident.ownerAgent === ownerAgent || incident.ownerAgent === 'incident-response' : source === 'replay' || source === 'manual',
     approval: { required: false, granted: false },
+    dispatch: { attempts: 0, lastAttemptAt: null, lastSuccessAt: null, lastResult: null, actor: null, tokenEnv: null, workflow: null, method: null, ref: null },
+    operatorAssistance: [],
   };
   await store.put('agent_engineering_task', key, {
     input: { taskId: key, repo, incidentId, replayCase },
@@ -229,47 +251,259 @@ export async function createEngineeringTask({
   return { created: true, task };
 }
 
-export async function dispatchEngineeringTask({ store, task, env = process.env, token = env.GITHUB_TOKEN || '', fetchImpl = globalThis.fetch, now = new Date() } = {}) {
+function dispatchRecord(previous = {}) {
+  return {
+    attempts: Number(previous.attempts || 0),
+    lastAttemptAt: previous.lastAttemptAt || null,
+    lastSuccessAt: previous.lastSuccessAt || null,
+    lastResult: previous.lastResult || null,
+    lastReason: previous.lastReason || null,
+    actor: previous.actor || null,
+    tokenEnv: previous.tokenEnv || null,
+    workflow: previous.workflow || null,
+    method: previous.method || null,
+    ref: previous.ref || null,
+    ownerActionRequired: previous.ownerActionRequired === true,
+    detail: previous.detail || null,
+  };
+}
+
+export async function dispatchEngineeringTask({
+  store,
+  task,
+  env = process.env,
+  token = env.GITHUB_TOKEN || '',
+  fetchImpl = globalThis.fetch,
+  now = new Date(),
+  actor = 'coordinator',
+  cooldownMinutes = 15,
+  inflightMinutes = 45,
+} = {}) {
   if (!task) return { dispatched: false, reason: 'missing_task' };
-  const taskId = task.taskId;
+  const taskId = String(task.taskId || '');
+  if (!ENGINEERING_TASK_ID_PATTERN.test(taskId)) return { dispatched: false, reason: 'invalid_task_id' };
   const row = await store.get('agent_engineering_task', taskId);
-  const current = row?.result || task;
-  try {
-    if (task.repo === 'danjspg/public-data-worker') {
-      if (!token) throw new Error('GITHUB_TOKEN missing');
-      const response = await fetchImpl(`https://api.github.com/repos/${task.repo}/actions/workflows/agent-engineering.yml/dispatches`, {
-        method: 'POST',
-        headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'x-github-api-version': '2022-11-28', 'content-type': 'application/json', 'user-agent': 'OpenList-Agent-Engineering-Dispatch/1.0' },
-        body: JSON.stringify({ ref: 'main', inputs: { task_id: taskId } }),
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!response.ok) throw new Error(`dispatch HTTP ${response.status}`);
-      current.dispatch = { dispatched: true, repo: task.repo, workflow: 'agent-engineering.yml', at: now.toISOString() };
-    } else if (task.repo === 'danjspg/openlist') {
-      const opsToken = String(env.OPENLIST_OPS_TOKEN || '').trim();
-      if (!opsToken) {
-        current.dispatch = { dispatched: false, reason: 'OPENLIST_OPS_TOKEN_missing_for_private_repo_dispatch', ownerActionRequired: true, detail: 'Add a narrowly scoped fine-grained OpenList repository token with permission to dispatch workflows (or dispatch agent-engineering.yml manually with task_id).' };
-        current.status = current.status === 'queued' ? 'awaiting_dispatch' : current.status;
-      } else {
-        const response = await fetchImpl(`https://api.github.com/repos/${task.repo}/dispatches`, {
-          method: 'POST',
-          headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${opsToken}`, 'x-github-api-version': '2022-11-28', 'content-type': 'application/json', 'user-agent': 'OpenList-Agent-Engineering-Dispatch/1.0' },
-          body: JSON.stringify({ event_type: 'openlist-engineering-task', client_payload: { task_id: taskId } }),
-          signal: AbortSignal.timeout(15000),
-        });
-        if (!response.ok) throw new Error(`dispatch HTTP ${response.status}`);
-        current.dispatch = { dispatched: true, repo: task.repo, eventType: 'openlist-engineering-task', at: now.toISOString() };
-      }
-    } else {
-      current.dispatch = { dispatched: false, reason: 'repo_not_supported' };
-    }
-  } catch (error) {
-    current.dispatch = { dispatched: false, reason: `dispatch_failed:${redactString(error.message).slice(0, 160)}`, ownerActionRequired: task.repo === 'danjspg/openlist' };
-    if (task.repo === 'danjspg/openlist') current.status = current.status === 'queued' ? 'awaiting_dispatch' : current.status;
+  if (!row?.result) return { dispatched: false, reason: 'missing_durable_task' };
+  const current = { ...row.result };
+  if (!['queued', 'awaiting_dispatch', 'needs_dispatch'].includes(current.status)) {
+    return { dispatched: false, skipped: true, reason: `task_status_${current.status}`, taskId };
   }
-  current.updatedAt = now.toISOString();
-  await store.put('agent_engineering_task', taskId, { input: row?.input || { taskId, repo: task.repo }, result: current, status: 'completed', completedAt: current.updatedAt });
-  return current.dispatch;
+  const previous = dispatchRecord(current.dispatch);
+  const lastMs = previous.lastAttemptAt ? Date.parse(previous.lastAttemptAt) : NaN;
+  if (Number.isFinite(lastMs)) {
+    const elapsedMinutes = (now.getTime() - lastMs) / 60000;
+    const grace = previous.lastResult === 'dispatched' || previous.lastResult === 'dispatched_unconfirmed' ? inflightMinutes : cooldownMinutes;
+    if (elapsedMinutes >= 0 && elapsedMinutes < grace) {
+      return { ...previous, dispatched: false, skipped: true, reason: previous.lastResult === 'dispatched' ? 'dispatch_inflight_grace' : 'dispatch_cooldown_active', taskId };
+    }
+  }
+  let target = null;
+  let dispatchToken = '';
+  let tokenEnv = '';
+  if (current.repo === 'danjspg/public-data-worker') {
+    target = {
+      repo: current.repo,
+      workflow: 'agent-engineering.yml',
+      ref: 'main',
+      endpoint: `https://api.github.com/repos/${current.repo}/actions/workflows/agent-engineering.yml/dispatches`,
+    };
+    dispatchToken = String(token || '').trim();
+    tokenEnv = 'GITHUB_TOKEN';
+  } else if (current.repo === PRIVATE_ENGINEERING_REPO) {
+    target = privateEngineeringDispatchTarget();
+    dispatchToken = String(env.OPENLIST_OPS_TOKEN || '').trim();
+    tokenEnv = 'OPENLIST_OPS_TOKEN';
+  }
+  const attempt = dispatchRecord(previous);
+  attempt.attempts += 1;
+  attempt.lastAttemptAt = now.toISOString();
+  attempt.actor = actor;
+  attempt.lastReason = null;
+  attempt.ownerActionRequired = false;
+  attempt.detail = null;
+  if (!target) {
+    current.dispatch = { ...attempt, dispatched: false, lastResult: 'unsupported_repo', lastReason: 'repo_not_supported' };
+    current.status = 'awaiting_dispatch';
+    current.updatedAt = now.toISOString();
+    await store.put('agent_engineering_task', taskId, { input: row.input, result: current, status: 'completed', completedAt: current.updatedAt });
+    return current.dispatch;
+  }
+  attempt.tokenEnv = target.tokenEnv || tokenEnv;
+  attempt.workflow = target.workflow;
+  attempt.method = 'workflow_dispatch';
+  attempt.ref = target.ref;
+  if (!dispatchToken) {
+    current.dispatch = {
+      ...attempt,
+      dispatched: false,
+      lastResult: 'token_missing',
+      lastReason: `${attempt.tokenEnv}_missing`,
+      ownerActionRequired: current.repo === PRIVATE_ENGINEERING_REPO,
+      detail: current.repo === PRIVATE_ENGINEERING_REPO
+        ? 'Trusted orchestration layer secret OPENLIST_OPS_TOKEN is missing; coding agent never receives this token.'
+        : 'GITHUB_TOKEN is unavailable for workflow dispatch.',
+    };
+    current.status = 'awaiting_dispatch';
+    current.updatedAt = now.toISOString();
+    await store.put('agent_engineering_task', taskId, { input: row.input, result: current, status: 'completed', completedAt: current.updatedAt });
+    return current.dispatch;
+  }
+  try {
+    const response = await fetchImpl(target.endpoint, {
+      method: 'POST',
+      headers: {
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${dispatchToken}`,
+        'x-github-api-version': '2022-11-28',
+        'content-type': 'application/json',
+        'user-agent': 'OpenList-Agent-Engineering-Dispatch/1.0',
+      },
+      // Fixed allowlisted workflow and ref; task id is validated and passed as
+      // the only input. Never accept arbitrary repos, workflows or refs here.
+      body: JSON.stringify({ ref: target.ref, inputs: { task_id: taskId } }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response || response.ok !== true) {
+      const error = new Error(`dispatch HTTP ${response?.status || 'unknown'}`);
+      error.httpStatus = response?.status || null;
+      throw error;
+    }
+    current.dispatch = { ...attempt, dispatched: true, lastResult: 'dispatched', lastSuccessAt: now.toISOString(), lastReason: null, repo: current.repo };
+    current.status = 'queued';
+    current.deferral = null;
+    current.updatedAt = now.toISOString();
+    await store.put('agent_engineering_task', taskId, { input: row.input, result: current, status: 'completed', completedAt: current.updatedAt });
+    return current.dispatch;
+  } catch (error) {
+    const status = Number(error.httpStatus || 0);
+    const authFailure = [401, 403, 404].includes(status);
+    current.dispatch = {
+      ...attempt,
+      dispatched: false,
+      lastResult: 'dispatch_failed',
+      lastReason: `dispatch_failed:${redactString(error.message).slice(0, 160)}`,
+      ownerActionRequired: current.repo === PRIVATE_ENGINEERING_REPO && authFailure,
+      detail: authFailure ? 'Check the narrowly scoped dispatch token permissions (Actions read/write and Metadata read); coding agent never receives this token.' : null,
+    };
+    current.status = 'awaiting_dispatch';
+    current.updatedAt = now.toISOString();
+    await store.put('agent_engineering_task', taskId, { input: row.input, result: current, status: 'completed', completedAt: current.updatedAt });
+    return current.dispatch;
+  }
+}
+
+export async function dispatchPendingEngineeringTasks({
+  store,
+  policies,
+  env = process.env,
+  now = new Date(),
+  allowance = null,
+  githubToken = env.GITHUB_TOKEN || '',
+  fetchImpl = globalThis.fetch,
+  actor = 'coordinator',
+} = {}) {
+  const summary = { evaluated: 0, dispatched: [], deferred: [], skipped: [] };
+  if (policies?.engineering?.enabled !== true) {
+    summary.skipped.push({ reason: 'engineering_disabled' });
+    return summary;
+  }
+  const rows = await store.list('agent_engineering_task', { limit: 500 });
+  const candidates = rows
+    .map((row) => ({ row, task: row.result || {} }))
+    .filter(({ task }) => ['queued', 'awaiting_dispatch', 'needs_dispatch'].includes(task.status));
+  if (!candidates.length) return summary;
+  const kill = await readKillSwitch({ store, policies, env });
+  const budget = await budgetSummary({ store, policies, now, env });
+  const engineering = policies.engineering || {};
+  const dispatchCfg = engineering.dispatch || {};
+  const cooldownMinutes = Number(dispatchCfg.cooldownMinutes ?? 15);
+  const inflightMinutes = Number(dispatchCfg.inflightMinutes ?? 45);
+  const priority = { P0: 3, P1: 2, P2: 1 };
+  const ordered = candidates.sort((a, b) =>
+    ((priority[b.task.severity] || 0) - (priority[a.task.severity] || 0))
+    || String(a.task.createdAt || '').localeCompare(String(b.task.createdAt || '')));
+  const runningCount = rows.filter((row) => row.result?.status === 'running').length;
+  const maxConcurrent = Math.max(1, Number(engineering.maxConcurrentTasks || 1));
+  const pricing = policies.llm?.pricingUsdPerMillionTokens || { input: 0.27, output: 1.1 };
+  let dispatchedThisCycle = 0;
+  for (const { row, task } of ordered) {
+    summary.evaluated += 1;
+    const taskId = task.taskId;
+    const previous = dispatchRecord(task.dispatch);
+    const lastMs = previous.lastAttemptAt ? Date.parse(previous.lastAttemptAt) : NaN;
+    if (Number.isFinite(lastMs)) {
+      const elapsed = (now.getTime() - lastMs) / 60000;
+      const grace = previous.lastResult === 'dispatched' || previous.lastResult === 'dispatched_unconfirmed' ? inflightMinutes : cooldownMinutes;
+      if (elapsed >= 0 && elapsed < grace) {
+        summary.skipped.push({ taskId, repo: task.repo, reason: previous.lastResult === 'dispatched' ? 'dispatch_inflight_grace' : 'dispatch_cooldown_active' });
+        continue;
+      }
+    }
+    if (runningCount + dispatchedThisCycle >= maxConcurrent) {
+      summary.skipped.push({ taskId, repo: task.repo, reason: 'max_concurrent_tasks' });
+      continue;
+    }
+    const estimateTokens = Math.min(
+      Number(task.maxTaskTokens || engineering.estimatedTokensPerTask || 32000),
+      Number(engineering.maxTaskTokens || 80000),
+    );
+    const estimateCost = Math.round((estimateTokens * Number(pricing.output || 1.1) / 1_000_000) * 1_000_000) / 1_000_000;
+    const dayUsed = Number(budget.day?.used_tokens || 0) + Number(budget.day?.reserved_tokens || 0);
+    const monthUsed = Number(budget.month?.used_tokens || 0) + Number(budget.month?.reserved_tokens || 0);
+    const monthCost = Number(budget.month?.used_cost_usd || 0);
+    let reason = null;
+    if (kill.enabled) reason = 'kill_switch_enabled';
+    else if (dayUsed + estimateTokens > budget.dailyTokenLimit) reason = 'daily_token_limit_exceeded';
+    else if (monthUsed + estimateTokens > budget.monthlyTokenLimit) reason = 'monthly_token_limit_exceeded';
+    else if (monthCost + estimateCost > budget.monthlyCostLimitUsd) reason = 'monthly_cost_limit_exceeded';
+    else if (task.repo === PRIVATE_ENGINEERING_REPO && !String(env.OPENLIST_OPS_TOKEN || '').trim()) reason = 'OPENLIST_OPS_TOKEN_missing_for_private_repo_dispatch';
+    else {
+      const gate = evaluateAllowanceGate({ allowance, policies, provider: 'opencode', agentId: 'incident-response', severity: task.severity || 'P2' });
+      if (!gate.allowed) reason = gate.reason || 'allowance_not_allowed';
+    }
+    if (reason) {
+      const deferral = {
+        reason,
+        checkedAt: now.toISOString(),
+        allowance: allowance?.available ? {
+          maxPercent: allowance.maxPercent ?? null,
+          remainingPercent: allowance.remainingPercent ?? null,
+          highestMeter: allowance.highestMeter || null,
+          resetsAt: allowance.resetsAt || null,
+        } : { available: false, reason: allowance?.reason || 'allowance_unavailable' },
+        budget: {
+          dayRemainingTokens: Math.max(0, budget.dailyTokenLimit - dayUsed),
+          monthRemainingTokens: Math.max(0, budget.monthlyTokenLimit - monthUsed),
+          monthRemainingCostUsd: Math.max(0, Math.round((budget.monthlyCostLimitUsd - monthCost) * 1_000_000) / 1_000_000),
+          estimateTokens,
+        },
+      };
+      const updated = { ...task, status: 'awaiting_dispatch', deferral, updatedAt: now.toISOString() };
+      await store.put('agent_engineering_task', taskId, { input: row.input, result: updated, status: 'completed', completedAt: updated.updatedAt });
+      summary.deferred.push({ taskId, repo: task.repo, reason });
+      continue;
+    }
+    const result = await dispatchEngineeringTask({
+      store,
+      task,
+      env,
+      token: githubToken,
+      fetchImpl,
+      now,
+      actor,
+      cooldownMinutes,
+      inflightMinutes,
+    });
+    if (result?.dispatched) {
+      dispatchedThisCycle += 1;
+      summary.dispatched.push({ taskId, repo: task.repo, workflow: result.workflow, ref: result.ref, at: result.lastSuccessAt || result.lastAttemptAt, actor });
+    } else if (result?.skipped) {
+      summary.skipped.push({ taskId, repo: task.repo, reason: result.reason });
+    } else {
+      summary.deferred.push({ taskId, repo: task.repo, reason: result?.lastReason || result?.reason || 'dispatch_failed' });
+    }
+  }
+  return summary;
 }
 
 export async function createReplayTask({ store, policies, replayCase, taskId = null, actor = 'operator-control', now = new Date() } = {}) {
@@ -311,7 +545,19 @@ export async function createReplayTask({ store, policies, replayCase, taskId = n
     now,
     actor,
   });
-  return { task: outcome.task, created: outcome.created, incident: incidentResult.record };
+  const incident = {
+    ...incidentResult.record,
+    investigation: {
+      ...(incidentResult.record.investigation || {}),
+      replay: true,
+      engineeringTaskId: outcome.task.taskId,
+      engineeringDispatch: outcome.task.dispatch?.lastResult === 'dispatched'
+        ? outcome.task.dispatch
+        : { assignedTo: 'coordinator', status: 'pending', assignedAt: now.toISOString() },
+    },
+  };
+  await saveIncident(store, incident, now);
+  return { task: outcome.task, created: outcome.created, incident };
 }
 
 export function buildEngineeringPrompt({ task, policies } = {}) {
@@ -427,8 +673,8 @@ function findIncidentRegressionTest(targetDir) {
   return { passed: false, detail: 'regression coverage for the incident output contract not found' };
 }
 
-export function evaluateReplayVerification({ replayCase, targetDir } = {}) {
-  if (replayCase !== 'planning-dev-links-json-output') return { passed: false, checks: [{ name: 'unknown_case', passed: false, detail: replayCase }] };
+function evaluatePlanningDevLinksJsonOutput({ targetDir } = {}) {
+  const replayCase = 'planning-dev-links-json-output';
   const checks = [];
   const read = (relative) => readFileSync(join(targetDir, relative), 'utf8');
   try {
@@ -465,6 +711,149 @@ export function evaluateReplayVerification({ replayCase, targetDir } = {}) {
     checks.push({ name: 'verifier_read', passed: false, detail: redactString(error.message).slice(0, 200) });
   }
   return { passed: checks.every((check) => check.passed), checks };
+}
+
+function findSiteIntelligenceRegressionTest(targetDir) {
+  const testsDir = join(targetDir, 'tests');
+  if (!existsSync(testsDir)) return { passed: false, detail: 'tests directory missing' };
+  const queue = [testsDir];
+  while (queue.length) {
+    const dir = queue.shift();
+    let entries = [];
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) { queue.push(full); continue; }
+      if (!/\.test\.(?:mjs|cjs|js|ts|mts|tsx)$/.test(entry.name)) continue;
+      let content = '';
+      try { content = readFileSync(full, 'utf8'); } catch { continue; }
+      const mixesStaleTopLevelBoundaryWithPointItems = /method:\s*["']boundary["'][\s\S]{0,1200}?method:\s*["']point["']/.test(content);
+      const assertsPublicMethod = /summariseSiteIntelligenceForPublic/.test(content)
+        && /(?:method\s*,\s*["']point["']|\.method\s*===?\s*["']point["']|Point-only|point-intersection)/.test(content);
+      if (mixesStaleTopLevelBoundaryWithPointItems && assertsPublicMethod) {
+        return { passed: true, detail: `regression coverage in ${entry.name}` };
+      }
+    }
+  }
+  return { passed: false, detail: 'regression test for stale top-level boundary with point-only items not found' };
+}
+
+function evaluateSiteIntelligencePointBasisReplay({ targetDir } = {}) {
+  const checks = [];
+  const read = (relative) => readFileSync(join(targetDir, relative), 'utf8');
+  try {
+    const replay = loadReplayCases()['site-intelligence-point-basis'];
+    const sample = replay?.observedEvidence?.sample;
+    const sampleValid = sample?.method === 'boundary'
+      && Array.isArray(sample?.results) && sample.results.length > 0
+      && sample.results.every((result) => result.method === 'point');
+    checks.push({
+      name: 'historical_defect_sample_valid',
+      passed: sampleValid,
+      detail: sampleValid ? 'sanitized historical sample has stale top-level boundary method with point-only result items' : 'historical sample missing mixed stale boundary/point basis',
+    });
+    const moduleUrl = pathToFileURL(join(targetDir, 'lib/planning-geo-enrichment-presentation.ts')).href;
+    const script = `
+try {
+  const mod = await import(process.env.REPLAY_MODULE_URL);
+  const samples = {
+    pointStaleBoundary: { topMethod: 'boundary', results: [
+      { dataset_id: 'gzt_current_zoning', title: 'Generalised Zoning Types', priority: 'P0', coverage: 'partial', relation: 'intersects', method: 'point', match_count: 1, overlap_percent: null, matches: [{ key: 'g1', name: 'Plan', category: 'R1', overlap_percent: null }] },
+      { dataset_id: 'epa_radon_risk', title: 'EPA Radon Risk', priority: 'P1', coverage: 'national', relation: 'intersects', method: 'point', match_count: 1, overlap_percent: null, matches: [{ key: 'r1', name: 'Radon area', category: 'high' }] },
+    ] },
+    boundaryItemStalePoint: { topMethod: 'point', results: [
+      { dataset_id: 'gzt_current_zoning', title: 'Generalised Zoning Types', priority: 'P0', coverage: 'partial', relation: 'intersects', method: 'boundary', match_count: 1, overlap_percent: 50, matches: [{ key: 'g1', name: 'Plan', category: 'R1', overlap_percent: 50 }] },
+    ] },
+    missingItemMethod: { topMethod: 'point', results: [
+      { dataset_id: 'gzt_current_zoning', title: 'Generalised Zoning Types', priority: 'P0', coverage: 'partial', relation: 'intersects', match_count: 1, overlap_percent: null, matches: [{ key: 'g1', name: 'Plan', category: 'R1', overlap_percent: null }] },
+    ] },
+  };
+  const summaryFor = (input) => mod.summariseSiteIntelligenceForPublic(mod.parsePlanningGeoEnrichment({
+    version: 2, method: input.topMethod, evaluated_at: '2026-12-24T15:30:00.000Z', disclaimer: null, nearby_radius_m: 300, results: input.results,
+  }));
+  const methods = (summary) => [...(summary?.direct || []), ...(summary?.nearby || [])].map((finding) => finding.method);
+  const point = summaryFor(samples.pointStaleBoundary);
+  const boundary = summaryFor(samples.boundaryItemStalePoint);
+  const fallback = summaryFor(samples.missingItemMethod);
+  console.log(JSON.stringify({
+    ok: true,
+    pointMethod: point?.method || null,
+    pointFindingMethods: methods(point),
+    pointDirectCount: point?.direct?.length || 0,
+    boundaryMethod: boundary?.method || null,
+    boundaryFindingMethods: methods(boundary),
+    fallbackMethod: fallback?.method || null,
+    fallbackFindingMethods: methods(fallback),
+  }));
+} catch (error) {
+  console.log(JSON.stringify({ ok: false, error: String(error?.message || error).slice(0, 300) }));
+}
+`;
+    const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+      cwd: targetDir,
+      env: { ...replayNodeEnv(), REPLAY_MODULE_URL: moduleUrl },
+      encoding: 'utf8',
+      timeout: 60000,
+      maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true,
+    });
+    const lines = String(result.stdout || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    let observed = null;
+    try { observed = JSON.parse(lines[lines.length - 1] || '{}'); } catch { observed = null; }
+    const executed = result.status === 0 && observed?.ok === true;
+    checks.push({
+      name: 'behavioral_verifier_executed',
+      passed: executed,
+      detail: executed
+        ? 'executed public Site Intelligence summary function with sanitized samples'
+        : `behavioral verifier failed (exit=${result.status}; error=${redactString(observed?.error || result.stderr || result.error?.message || 'no_output').slice(0, 240)})`,
+    });
+    const pointOk = executed
+      && observed.pointMethod === 'point'
+      && observed.pointDirectCount > 0
+      && observed.pointFindingMethods.length > 0
+      && observed.pointFindingMethods.every((method) => method === 'point');
+    checks.push({
+      name: 'point_only_items_override_stale_boundary_summary',
+      passed: pointOk,
+      detail: pointOk ? 'stale top-level boundary with point-only items produces point public basis and point findings' : `point case failed (method=${observed?.pointMethod ?? 'n/a'}, findings=${JSON.stringify(observed?.pointFindingMethods || [])})`,
+    });
+    const boundaryOk = executed
+      && observed.boundaryMethod === 'boundary'
+      && observed.boundaryFindingMethods.length > 0
+      && observed.boundaryFindingMethods.every((method) => method === 'boundary');
+    checks.push({
+      name: 'boundary_items_preserve_boundary_basis',
+      passed: boundaryOk,
+      detail: boundaryOk ? 'any boundary item retains boundary public basis even if stored top-level method is stale point' : `boundary case failed (method=${observed?.boundaryMethod ?? 'n/a'}, findings=${JSON.stringify(observed?.boundaryFindingMethods || [])})`,
+    });
+    const fallbackOk = executed
+      && observed.fallbackMethod === 'point'
+      && observed.fallbackFindingMethods.length > 0
+      && observed.fallbackFindingMethods.every((method) => method === 'point');
+    checks.push({
+      name: 'missing_item_method_falls_back_to_summary_method',
+      passed: fallbackOk,
+      detail: fallbackOk ? 'missing item method uses stored summary method' : `fallback case failed (method=${observed?.fallbackMethod ?? 'n/a'}, findings=${JSON.stringify(observed?.fallbackFindingMethods || [])})`,
+    });
+    checks.push({ name: 'regression_test_present', ...findSiteIntelligenceRegressionTest(targetDir) });
+    // Ensure target file is readable and expected export exists even when the behavioral runner fails early.
+    const source = read('lib/planning-geo-enrichment-presentation.ts');
+    checks.push({
+      name: 'public_summary_function_present',
+      passed: /export function summariseSiteIntelligenceForPublic/.test(source),
+      detail: /export function summariseSiteIntelligenceForPublic/.test(source) ? 'export present' : 'summariseSiteIntelligenceForPublic export missing',
+    });
+  } catch (error) {
+    checks.push({ name: 'verifier_read', passed: false, detail: redactString(error.message).slice(0, 240) });
+  }
+  return { passed: checks.length > 0 && checks.every((check) => check.passed), checks };
+}
+
+export function evaluateReplayVerification({ replayCase, targetDir } = {}) {
+  if (replayCase === 'planning-dev-links-json-output') return evaluatePlanningDevLinksJsonOutput({ targetDir });
+  if (replayCase === 'site-intelligence-point-basis') return evaluateSiteIntelligencePointBasisReplay({ targetDir });
+  return { passed: false, checks: [{ name: 'unknown_case', passed: false, detail: replayCase }] };
 }
 
 export function engineeringSummary(storeRow) {

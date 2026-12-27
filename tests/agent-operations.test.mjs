@@ -10,8 +10,12 @@ import { createMemoryStore } from '../agents/lib/store.mjs';
 import { upsertIncident } from '../agents/lib/incidents.mjs';
 import { buildScorecard, evaluatePropertyBoundariesHealth, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
 import { credentialStatus, credentialExpiryStatus } from '../agents/lib/llm.mjs';
-import { evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility, evaluateReplayVerification } from '../agents/lib/engineering.mjs';
-import { buildEngineeringOpenCodeConfig } from '../agents/lib/opencode-cli.mjs';
+import {
+  evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility, evaluateReplayVerification,
+  loadReplayCases, createEngineeringTask, createReplayTask, dispatchEngineeringTask,
+  dispatchPendingEngineeringTasks, privateEngineeringDispatchTarget,
+} from '../agents/lib/engineering.mjs';
+import { buildEngineeringOpenCodeConfig, buildIsolatedOpenCodeEnv } from '../agents/lib/opencode-cli.mjs';
 
 test('controlled isolated agent fixture suite passes all scenarios', async () => {
   const result = await runFixtureSuite();
@@ -363,6 +367,165 @@ test('credential expiry monitoring reports green/amber/red and never treats miss
   const credentials = credentialStatus({ OPENCODE_API_KEY: 'fixture-key', OPENCODE_CREDENTIAL_EXPIRES_AT: '2027-01-02T00:00:00Z' }, policies, now);
   assert.equal(credentials.available, true);
   assert.equal(credentials.expiryStatus, 'red');
+});
+
+test('private engineering dispatch uses only the allowlisted workflow token, endpoint and fixed ref', async () => {
+  const policies = loadPolicies();
+  const now = new Date('2026-12-28T00:10:00.000Z');
+  const store = createMemoryStore({ now: () => now });
+  const first = await createReplayTask({ store, policies, replayCase: 'site-intelligence-point-basis', taskId: 'test-private-dispatch', actor: 'operator-control', now });
+  assert.equal(first.task.repo, 'danjspg/openlist');
+  const calls = [];
+  const fetchImpl = async (url, options = {}) => {
+    calls.push({ url: String(url), method: options.method, headers: options.headers, body: options.body ? JSON.parse(options.body) : null });
+    return { ok: true, status: 204, text: async () => '' };
+  };
+  const env = { OPENLIST_OPS_TOKEN: 'ops-secret-value-not-for-agent', GITHUB_TOKEN: 'public-token' };
+  const allowance = { available: true, maxPercent: 5, remainingPercent: 95, highestMeter: 'weekly', resetsAt: '2027-01-04T00:00:00.000Z' };
+  const result = await dispatchPendingEngineeringTasks({ store, policies, env, now, allowance, githubToken: 'public-token', fetchImpl, actor: 'coordinator' });
+  assert.deepEqual(result.dispatched.map((entry) => entry.taskId), ['test-private-dispatch']);
+  assert.equal(calls.length, 1);
+  const target = privateEngineeringDispatchTarget();
+  assert.equal(target.repo, 'danjspg/openlist');
+  assert.equal(target.workflow, 'agent-engineering.yml');
+  assert.equal(target.ref, 'main');
+  assert.equal(calls[0].url, 'https://api.github.com/repos/danjspg/openlist/actions/workflows/agent-engineering.yml/dispatches');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].headers.authorization, 'Bearer ops-secret-value-not-for-agent');
+  assert.deepEqual(calls[0].body, { ref: 'main', inputs: { task_id: 'test-private-dispatch' } });
+  const stored = (await store.get('agent_engineering_task', 'test-private-dispatch')).result;
+  assert.equal(stored.status, 'queued');
+  assert.equal(stored.dispatch.actor, 'coordinator');
+  assert.equal(stored.dispatch.method, 'workflow_dispatch');
+  assert.equal(stored.dispatch.workflow, 'agent-engineering.yml');
+  assert.equal(stored.dispatch.ref, 'main');
+  assert.equal(stored.dispatch.tokenEnv, 'OPENLIST_OPS_TOKEN');
+  assert.equal(stored.dispatch.attempts, 1);
+  assert.ok(!JSON.stringify(stored).includes('ops-secret-value-not-for-agent'), 'token value must never be stored');
+
+  // Duplicate dispatch while the workflow is in flight is suppressed.
+  const duplicate = await dispatchPendingEngineeringTasks({ store, policies, env, now, allowance, githubToken: 'public-token', fetchImpl, actor: 'coordinator' });
+  assert.equal(duplicate.dispatched.length, 0);
+  assert.equal(duplicate.skipped[0].reason, 'dispatch_inflight_grace');
+  assert.equal(calls.length, 1);
+
+  // A runner-side deferral followed by operator-free coordinator retry reuses the same task and branch.
+  const rowBeforeRetry = (await store.get('agent_engineering_task', 'test-private-dispatch')).result;
+  rowBeforeRetry.status = 'awaiting_dispatch';
+  rowBeforeRetry.dispatch = { ...rowBeforeRetry.dispatch, lastResult: 'deferred_by_runner', lastReason: 'deferred_allowance_hard_limit', lastAttemptAt: '2026-12-28T00:10:00.000Z' };
+  await store.put('agent_engineering_task', 'test-private-dispatch', { input: { taskId: 'test-private-dispatch' }, result: rowBeforeRetry, status: 'completed' });
+  const retry = await dispatchPendingEngineeringTasks({ store, policies, env, now: new Date('2026-12-28T00:26:00.000Z'), allowance, githubToken: 'public-token', fetchImpl, actor: 'coordinator' });
+  assert.deepEqual(retry.dispatched.map((entry) => entry.taskId), ['test-private-dispatch']);
+  assert.equal(calls.length, 2);
+  const rows = await store.list('agent_engineering_task', { limit: 100 });
+  assert.equal(rows.length, 1, 'retries must not create duplicate engineering tasks');
+  assert.equal(rows[0].result.taskId, 'test-private-dispatch');
+  assert.equal(rows[0].result.dispatch.attempts, 2);
+
+  // Completed task dispatch is skipped without any HTTP call.
+  rowBeforeRetry.status = 'merged';
+  await store.put('agent_engineering_task', 'test-private-dispatch', { input: { taskId: 'test-private-dispatch' }, result: rowBeforeRetry, status: 'completed' });
+  const mergedDispatch = await dispatchEngineeringTask({ store, task: rowBeforeRetry, env, fetchImpl, now: new Date('2026-12-28T01:00:00.000Z') });
+  assert.equal(mergedDispatch.skipped, true);
+  assert.equal(mergedDispatch.reason, 'task_status_merged');
+  assert.equal(calls.length, 2);
+
+  const invalid = await dispatchEngineeringTask({ store, task: { ...rowBeforeRetry, taskId: '../bad task' }, env, fetchImpl });
+  assert.equal(invalid.dispatched, false);
+  assert.equal(invalid.reason, 'invalid_task_id');
+});
+
+test('coordinator gates engineering dispatch on allowance and budget and defers without model or API calls', async () => {
+  const policies = loadPolicies();
+  const userId = 'test-gated-dispatch';
+  const budgetStore = createMemoryStore({ now: () => new Date('2026-12-27T18:00:00.000Z') });
+  await createReplayTask({ store: budgetStore, policies, replayCase: 'site-intelligence-point-basis', taskId: userId, actor: 'operator-control', now: new Date('2026-12-27T18:00:00.000Z') });
+  await budgetStore.put('agent_budget', 'day:2026-12-27', {
+    input: { dayKey: '2026-12-27' },
+    result: { used_tokens: 590000, reserved_tokens: 0, calls: 20, used_cost_usd: 0, limit_tokens: 600000 },
+    status: 'completed',
+  });
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return { ok: true, status: 204, text: async () => '' }; };
+  const allowanceGood = { available: true, maxPercent: 5, remainingPercent: 95, highestMeter: 'weekly', resetsAt: '2027-01-04T00:00:00.000Z' };
+  const env = { OPENLIST_OPS_TOKEN: 'ops-secret' };
+  const budgetDeferred = await dispatchPendingEngineeringTasks({ store: budgetStore, policies, env, now: new Date('2026-12-27T18:00:00.000Z'), allowance: allowanceGood, fetchImpl });
+  assert.equal(budgetDeferred.dispatched.length, 0);
+  assert.equal(budgetDeferred.deferred[0].reason, 'daily_token_limit_exceeded');
+  assert.equal(calls, 0);
+  const afterBudgetDeferral = (await budgetStore.get('agent_engineering_task', userId)).result;
+  assert.equal(afterBudgetDeferral.status, 'awaiting_dispatch');
+  assert.equal(afterBudgetDeferral.deferral.reason, 'daily_token_limit_exceeded');
+  assert.equal(afterBudgetDeferral.dispatch.actor, null);
+
+  // Allowance hard limit (>=90%) also defers a P2 replay without dispatch.
+  const allowanceStore = createMemoryStore({ now: () => new Date('2026-12-27T18:00:00.000Z') });
+  await createReplayTask({ store: allowanceStore, policies, replayCase: 'site-intelligence-point-basis', taskId: 'test-allowance-dispatch', actor: 'operator-control', now: new Date('2026-12-27T18:00:00.000Z') });
+  const hardLimit = await dispatchPendingEngineeringTasks({ store: allowanceStore, policies, env, now: new Date('2026-12-27T18:00:00.000Z'), allowance: { available: true, maxPercent: 91, remainingPercent: 9, highestMeter: 'weekly', resetsAt: '2026-12-28T00:00:00.000Z' }, fetchImpl });
+  assert.equal(hardLimit.deferred[0].reason, 'deferred_allowance_hard_limit');
+  assert.equal(calls, 0);
+  const afterAllowanceDeferral = (await allowanceStore.get('agent_engineering_task', 'test-allowance-dispatch')).result;
+  assert.equal(afterAllowanceDeferral.status, 'awaiting_dispatch');
+
+  // After allowance/day reset the same outstanding task dispatches automatically.
+  const afterReset = await dispatchPendingEngineeringTasks({ store: allowanceStore, policies, env, now: new Date('2026-12-28T00:10:00.000Z'), allowance: allowanceGood, fetchImpl });
+  assert.deepEqual(afterReset.dispatched.map((entry) => entry.taskId), ['test-allowance-dispatch']);
+  assert.equal(calls, 1);
+});
+
+test('engineering task creation is idempotent across statuses and replay cases keep protected paths read-only', async () => {
+  const policies = loadPolicies();
+  const now = new Date('2026-12-28T00:10:00.000Z');
+  const store = createMemoryStore({ now: () => now });
+  const first = await createEngineeringTask({ store, policies, repo: 'danjspg/openlist', source: 'replay', replayCase: 'site-intelligence-point-basis', taskId: 'test-idempotent-task', now, actor: 'operator-control' });
+  assert.equal(first.created, true);
+  first.task.status = 'failed';
+  await store.put('agent_engineering_task', 'test-idempotent-task', { input: { taskId: 'test-idempotent-task' }, result: first.task, status: 'completed' });
+  const again = await createEngineeringTask({ store, policies, repo: 'danjspg/openlist', source: 'replay', replayCase: 'site-intelligence-point-basis', taskId: 'test-idempotent-task', now, actor: 'incident-response' });
+  assert.equal(again.created, false);
+  assert.equal(again.task.taskId, 'test-idempotent-task');
+  assert.equal(again.task.status, 'failed');
+  const rows = await store.list('agent_engineering_task', { limit: 100 });
+  assert.equal(rows.length, 1);
+  const replay = loadReplayCases()['site-intelligence-point-basis'];
+  assert.ok(replay, 'expected second historical replay case');
+  assert.equal(replay.severity, 'P2');
+  assert.ok(replay.baseRef.startsWith('replay/'));
+  assert.equal(replay.prBase, replay.baseRef);
+  assert.ok(replay.allowedPathPrefixes.includes('lib/planning-geo-enrichment-presentation.ts'));
+  assert.ok(!replay.allowedPathPrefixes.some((prefix) => prefix.startsWith('.github/workflows')));
+  assert.ok(replay.readOnlyPathPrefixes.includes('components/planning/PlanningSiteIntelligence.tsx'));
+});
+
+test('OPENLIST_OPS_TOKEN is restricted to coordinator orchestration steps and scrubbed from coding agent environment', () => {
+  const workflow = (name) => readFileSync(join(process.cwd(), '.github', 'workflows', name), 'utf8');
+  for (const name of [
+    'agent-engineering.yml', 'agent-quality-review.yml', 'agent-quality-review-durable.yml', 'agent-weekly-quality.yml',
+    'agent-weekly-product.yml', 'agent-workflow-failure.yml', 'agent-control.yml', 'agent-watchdog.yml',
+    'agent-verify-credentials.yml', 'agent-fixture-validation.yml',
+  ]) {
+    assert.ok(!workflow(name).includes('OPENLIST_OPS_TOKEN'), `${name} must not receive OPENLIST_OPS_TOKEN`);
+  }
+  for (const [name, marker] of [['agent-ops-cycle.yml', '- name: Operations coordinator'], ['agent-daily-review.yml', '- name: Coordinator metrics publication']]) {
+    const text = workflow(name);
+    const matches = text.match(/^\s*OPENLIST_OPS_TOKEN:/gm) || [];
+    assert.equal(matches.length, 1, `${name} must expose OPENLIST_OPS_TOKEN only once`);
+    assert.ok(text.indexOf('OPENLIST_OPS_TOKEN:') > text.indexOf(marker), `${name} token must be scoped to the coordinator step`);
+    assert.ok(text.indexOf('OPENLIST_OPS_TOKEN:') > text.indexOf('steps:'), `${name} token must not be global job env`);
+  }
+  const isolated = buildIsolatedOpenCodeEnv({
+    baseEnv: {
+      PATH: '/usr/bin', OPENLIST_OPS_TOKEN: 'ops-secret', GITHUB_TOKEN: 'github-secret',
+      WORKER_DATABASE_URL: 'postgres://secret', OPENCODE_API_KEY: 'model-key',
+      OPENCODE_CREDENTIAL_EXPIRES_AT: '2027-01-20T00:00:00Z',
+    },
+    apiKey: 'model-key',
+    dataRoot: '/tmp/isolated-opencode',
+  });
+  assert.equal(isolated.OPENCODE_API_KEY, 'model-key');
+  for (const forbidden of ['OPENLIST_OPS_TOKEN', 'GITHUB_TOKEN', 'WORKER_DATABASE_URL', 'OPENCODE_CREDENTIAL_EXPIRES_AT']) {
+    assert.equal(isolated[forbidden], undefined, `${forbidden} must never reach the coding agent`);
+  }
 });
 
 test('replay evidence distinguishes isolated historical replay from live incidents and production release', () => {

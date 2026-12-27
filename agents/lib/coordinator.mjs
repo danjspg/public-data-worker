@@ -4,6 +4,7 @@ import { readKillSwitch, readBulkControl, setControl } from './budget.mjs';
 import { processIncidentQueue } from './incident-response.mjs';
 import { minutesSince, loadScorecardMetrics } from './config.mjs';
 import { credentialStatus, checkInferenceAllowance } from './llm.mjs';
+import { dispatchPendingEngineeringTasks } from './engineering.mjs';
 import { redactString } from './redact.mjs';
 
 const SEVERITY_RANK = { P0: 3, P1: 2, P2: 1 };
@@ -267,21 +268,36 @@ export async function runCoordinatorCycle({
     ]);
     const freshBulk = await readBulkControl(store);
     const credential = credentialStatus(env, policies);
+    let allowanceRow = await store.get('agent_health', 'latest:opencode_usage').catch(() => null);
     if (credential.available && credential.provider === 'opencode') {
-      const storedAllowance = await store.get('agent_health', 'latest:opencode_usage').catch(() => null);
-      const checkedAt = storedAllowance?.result?.checkedAt;
+      const checkedAt = allowanceRow?.result?.checkedAt;
       const ageMinutes = checkedAt ? minutesSince(checkedAt, now) : null;
       const refreshMinutes = Number(policies?.inference?.allowance?.refreshMinutes || 15);
-      if (!storedAllowance?.result?.available || ageMinutes === null || ageMinutes >= refreshMinutes) {
+      if (!allowanceRow?.result?.available || ageMinutes === null || ageMinutes >= refreshMinutes) {
         const allowance = await checkInferenceAllowance({ env, policies, fetchImpl, now }).catch((error) => ({ available: false, provider: 'opencode', reason: 'allowance_unavailable', error: redactString(error.message).slice(0, 200), checkedAt: now.toISOString() }));
+        const result = { ...allowance, snapshotAt: now.toISOString() };
         await store.put('agent_health', 'latest:opencode_usage', {
           input: { key: 'latest:opencode_usage' },
-          result: { ...allowance, snapshotAt: now.toISOString() },
+          result,
           status: 'completed',
           completedAt: now.toISOString(),
         }).catch(() => {});
+        allowanceRow = { result };
       }
     }
+    // Coordinator is the single trusted orchestration dispatcher for guarded
+    // engineering tasks. It applies kill-switch, allowance and budget gates
+    // before using the narrowly scoped cross-repository dispatch token.
+    const engineeringDispatch = await dispatchPendingEngineeringTasks({
+      store,
+      policies,
+      env,
+      now,
+      allowance: allowanceRow?.result || null,
+      githubToken,
+      fetchImpl,
+      actor: 'coordinator',
+    });
     const scorecard = await buildScorecard({
       store,
       registry,
@@ -320,6 +336,7 @@ export async function runCoordinatorCycle({
       bulkChanged,
       remediationVerification,
       incidentProcessing,
+      engineeringDispatch,
       alerts,
       alertsPublished,
       scorecard,

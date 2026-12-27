@@ -137,6 +137,15 @@
         "agents/registry.json", "cloudflare/", "infra/", "docs/legal", "package.json", "package-lock.json"
       ]
     },
+    "dispatch": {
+      "mode": "github_actions_workflow_dispatch",
+      "cooldownMinutes": 15,
+      "inflightMinutes": 45,
+      "privateRepoWorkflow": "agent-engineering.yml",
+      "privateRepoRef": "main",
+      "privateRepoTokenEnv": "OPENLIST_OPS_TOKEN",
+      "maxDispatchesPerCycle": 1
+    },
     "productionRelease": {
       "autonomousEnabled": false,
       "reason": "The existing Cloudflare exact-SHA production release requires the operator-supplied release token and existing release gates; the public agent runtime does not receive that credential. Eligible low-risk fixes may be merged after independent review and gates, while production deployment remains an explicit owner/operator step until controls are separately demonstrated and owner enables it.",
