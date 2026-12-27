@@ -18,7 +18,7 @@ function parseArgs(argv) {
     else if (argv[i] === '--replay-case') args.replayCase = argv[++i];
     else if (argv[i] === '--task-id') args.taskId = argv[++i];
     else if (argv[i] === '--help' || argv[i] === '-h') {
-      console.log('Usage: node agents/control.mjs --action <status|kill|restore|pause|resume|incidents|scorecard|register|resolve-incident|create-replay-task|requeue-engineering-task> [--incident-id ID --verification-method METHOD --reason TEXT] [--replay-case CASE --task-id ID] [--limit N]');
+      console.log('Usage: node agents/control.mjs --action <status|kill|restore|pause|resume|incidents|scorecard|register|resolve-incident|create-replay-task|requeue-engineering-task|resume-engineering-task> [--incident-id ID --verification-method METHOD --reason TEXT] [--replay-case CASE --task-id ID] [--limit N]');
       process.exit(0);
     }
   }
@@ -108,6 +108,25 @@ async function main() {
       task.updatedAt = now.toISOString();
       await store.put('agent_engineering_task', args.taskId, { input: row.input, result: task, status: 'completed', completedAt: task.updatedAt });
       console.log(JSON.stringify({ ok: true, action: 'requeue-engineering-task', taskId: args.taskId, previousStatus, status: 'queued' }));
+      return;
+    }
+    if (args.action === 'resume-engineering-task') {
+      if (!args.taskId) throw new Error('resume-engineering-task requires --task-id');
+      const row = await store.get('agent_engineering_task', args.taskId);
+      if (!row) throw new Error(`Unknown engineering task ${args.taskId}`);
+      const task = { ...row.result };
+      if (task.status !== 'failed') throw new Error(`Only failed tasks can be resumed; current status ${task.status}`);
+      if (!task.branchName) throw new Error('Task has no pushed branch to resume');
+      const previousStatus = task.status;
+      task.status = 'queued';
+      task.resumeRequested = true;
+      task.resumedFromStatus = previousStatus;
+      task.resumeReason = args.reason || 'operator_resume_after_protected_step_failure';
+      task.previousError = task.lastError || null;
+      task.lastError = null;
+      task.updatedAt = now.toISOString();
+      await store.put('agent_engineering_task', args.taskId, { input: row.input, result: task, status: 'completed', completedAt: task.updatedAt });
+      console.log(JSON.stringify({ ok: true, action: 'resume-engineering-task', taskId: args.taskId, previousStatus, status: 'queued', branch: task.branchName }));
       return;
     }
     if (args.action === 'incidents') {
