@@ -8,7 +8,7 @@ import { loadRegistry, loadPolicies, loadScorecardMetrics, findAgent, repoPath }
 import { auditRepository } from '../agents/lib/quality-security.mjs';
 import { createMemoryStore } from '../agents/lib/store.mjs';
 import { upsertIncident } from '../agents/lib/incidents.mjs';
-import { buildScorecard, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
+import { buildScorecard, evaluatePropertyBoundariesHealth, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
 import { credentialStatus, credentialExpiryStatus } from '../agents/lib/llm.mjs';
 import { evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility, evaluateReplayVerification } from '../agents/lib/engineering.mjs';
 import { buildEngineeringOpenCodeConfig } from '../agents/lib/opencode-cli.mjs';
@@ -86,6 +86,7 @@ test('scorecard metric contract documents every metric with source, calculation,
     'remediation_and_deployment_outcomes',
     'deepseek_usage_and_cost',
     'rate_limiting_including_1015',
+    'property_boundaries',
     'data_freshness_and_coverage',
     'independent_verification',
   ];
@@ -97,6 +98,46 @@ test('scorecard metric contract documents every metric with source, calculation,
     }
   }
   assert.match(definitions.independence, /never trigger investigations, remediation, recovery, synthetic traffic/i);
+});
+
+test('Property Boundaries scorecard metric enforces green, amber and red health criteria', () => {
+  const now = new Date('2026-12-27T10:00:00.000Z');
+  const snapshot = (overrides = {}) => ({
+    available: true,
+    checkedAt: now.toISOString(),
+    consecutiveCoreFailures: 0,
+    manifest: { ok: true, valid: true, invalid: false, status: 200, latencyMs: 40, error: null, generation: 'pb-20260701-eecf94270d1e', sourceModifiedAt: '2026-07-01T11:17:38.000Z', archiveSha256: 'a'.repeat(64), archiveBytes: 1348144028 },
+    tile: { ok: true, invalid: false, status: 200, bytes: 8136, latencyMs: 55, error: null },
+    source: { available: true, valid: true, licenceOk: true, sourceModifiedAt: '2026-07-01T11:17:38.000Z', sourceAgeDays: 179, totalFeatures: 3217764, matchesManifest: true, newerUnpublishedSource: false, processingState: 'current', error: null },
+    refreshWorkflow: { available: true, active: false, latestFailed: false, stale: false, latestRun: { conclusion: 'success' }, lastSuccessAt: '2026-12-21T05:17:00.000Z', lastSuccessAgeHours: 148 },
+    currency: { sourceAgeDays: 179, sourceStale: false, processingState: 'current' },
+    cost: { available: true, storageBytesUpperBound: 2696288056, storageGiB: 2.51, freeTierGiB: 10, withinExpectedAllowance: true, reason: null },
+    ...overrides,
+  });
+  const green = evaluatePropertyBoundariesHealth(snapshot(), { now });
+  assert.equal(green.status, 'green');
+  assert.equal(green.reason, null);
+  assert.equal(green.metric.id, 'property_boundaries');
+
+  assert.equal(evaluatePropertyBoundariesHealth(null, { now }).status, 'amber');
+  assert.equal(evaluatePropertyBoundariesHealth(snapshot({ checkedAt: '2026-12-25T00:00:00.000Z' }), { now }).reason, 'stale_property_boundaries_monitoring_evidence');
+
+  const inactiveManifest = evaluatePropertyBoundariesHealth(snapshot({ manifest: { ok: false, valid: false, invalid: false, status: 503, error: 'http_503' }, tile: { ok: false, invalid: false, status: 503, error: 'http_503' }, consecutiveCoreFailures: 1 }), { now });
+  assert.equal(inactiveManifest.status, 'amber', 'one failed observation is intermittent, not sustained');
+  const sustainedManifest = evaluatePropertyBoundariesHealth(snapshot({ manifest: { ok: false, valid: false, invalid: false, status: 503, error: 'http_503' }, tile: { ok: false, invalid: false, status: 503, error: 'http_503' }, consecutiveCoreFailures: 2 }), { now });
+  assert.equal(sustainedManifest.status, 'red', 'two consecutive core failures are sustained serving failure');
+  assert.equal(evaluatePropertyBoundariesHealth(snapshot({ manifest: { ok: false, invalid: true, valid: false, status: 200, error: 'invalid_manifest' } }), { now }).status, 'red', 'invalid published generation is immediately red');
+
+  const pending = evaluatePropertyBoundariesHealth(snapshot({
+    source: { ...snapshot().source, matchesManifest: false, newerUnpublishedSource: true, processingState: 'pending_beyond_window' },
+    refreshWorkflow: { ...snapshot().refreshWorkflow, stale: true, active: false },
+  }), { now });
+  assert.equal(pending.status, 'amber');
+  assert.match(pending.reason, /source_update_pending_beyond_expected_processing_window/);
+  assert.match(pending.reason, /refresh_check_stale/);
+  assert.equal(evaluatePropertyBoundariesHealth(snapshot({ source: { ...snapshot().source, available: false, error: 'source_unreachable' } }), { now }).status, 'amber');
+  assert.equal(evaluatePropertyBoundariesHealth(snapshot({ cost: { ...snapshot().cost, withinExpectedAllowance: false, reason: 'retained_storage_exceeds_expected_free_allowance' } }), { now }).status, 'amber');
+  assert.equal(evaluatePropertyBoundariesHealth(snapshot({ refreshWorkflow: { ...snapshot().refreshWorkflow, latestFailed: true, latestRun: { conclusion: 'failure' } } }), { now }).status, 'amber');
 });
 
 test('public repository safety audit finds no critical exposure or unsafe agent workflow', () => {

@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "generation": "pb-20260701-eecf94270d1e",
+  "scope": "national",
+  "builtAt": "2026-12-27T13:36:18.951Z",
+  "sourceFingerprint": "eecf94270d1ee4414d8a0eba0c9f3b5f1b0d17119b21d9230d4664ec7e9a229c",
+  "sourceModifiedAt": "2026-07-01T11:17:38.000Z",
+  "sourcePublishedAt": "2026-07-01T11:17:38.000Z",
+  "sourceName": "Tailte Éireann Cadastral Parcels Freehold and Leasehold",
+  "sourceUrl": "https://data-osi.opendata.arcgis.com/",
+  "sourcePolicyUrl": "https://tailte.ie/services/open-data/",
+  "boundaryGuidanceUrl": "https://tailte.ie/map-shop/professional-map-products/boundary-data/",
+  "dataGovieUrls": [
+    "https://data.gov.ie/dataset/high-value-dataset-cadastral-parcels-freehold1",
+    "https://data.gov.ie/dataset/high-value-dataset-cadastral-parcels-leasehold1"
+  ],
+  "attribution": "© Tailte Éireann — Cadastral Parcels Freehold / Leasehold (CC BY 4.0)",
+  "licence": "CC BY 4.0",
+  "licenceUrl": "https://creativecommons.org/licenses/by/4.0/",
+  "disclaimer": "Indicative registered property boundaries from Tailte Éireann. For reference only, not definitive legal boundaries.",
+  "landDirectUrl": "https://www.landdirect.ie/",
+  "minZoom": 0,
+  "maxZoom": 16,
+  "tileLayer": "parcels",
+  "tilePathTemplate": "/api/property-boundaries/tiles/pb-20260701-eecf94270d1e/{z}/{x}/{y}.mvt",
+  "archiveKey": "property-boundaries/generations/pb-20260701-eecf94270d1e/property-boundaries-ireland.pmtiles",
+  "archive": {
+    "filename": "property-boundaries-ireland.pmtiles",
+    "bytes": 1348144028,
+    "sha256": "ad64b2f2fbe0dc2fdf586e4421b68022c24fd2d83eebb0e02f9b1f9170b9f5a8",
+    "tileType": 1
+  },
+  "coverage": {
+    "totalSourceFeatures": 3217764,
+    "totalExportedFeatures": 3217764,
+    "byDataset": {
+      "freehold": {
+        "sourceFeatures": 3086691,
+        "exportedFeatures": 3086691,
+        "excluded": 0,
+        "repaired": 0,
+        "quarantined": 0
+      },
+      "leasehold": {
+        "sourceFeatures": 131073,
+        "exportedFeatures": 131073,
+        "excluded": 0,
+        "repaired": 0,
+        "quarantined": 0
+      }
+    }
+  }
+}

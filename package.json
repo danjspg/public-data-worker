@@ -35,6 +35,8 @@
     "audit:planning-site-boundary-overlaps": "node src/planning-site-boundaries-overlap-audit.mjs",
     "work:planning-site-boundaries-staging": "node src/planning-site-boundaries-staging.mjs",
     "work:planning-zoning": "node src/geo/zoning-publish.mjs",
+    "work:property-boundaries": "node src/property-boundaries/build.mjs",
+    "check:property-boundaries": "node src/property-boundaries/refresh.mjs",
     "work:commercial-classifier": "node src/commercial-classifier.mjs"
   },
   "dependencies": {

@@ -60,6 +60,133 @@ function rateLimitingSummary(cloudflare, authoritativeFresh) {
   };
 }
 
+export function evaluatePropertyBoundariesHealth(snapshot, { now = new Date(), evidenceMaxAgeHours = 36 } = {}) {
+  const checkedMs = parseDate(snapshot?.checkedAt);
+  const evidenceAgeHours = checkedMs === null ? null : Math.max(0, (now.getTime() - checkedMs) / 3600000);
+  const evidenceFresh = checkedMs !== null && evidenceAgeHours <= evidenceMaxAgeHours;
+  const base = {
+    available: snapshot?.available !== false,
+    checkedAt: snapshot?.checkedAt || null,
+    evidenceAgeHours: evidenceAgeHours === null ? null : Math.round(evidenceAgeHours * 10) / 10,
+    fresh: evidenceFresh,
+    generation: snapshot?.manifest?.generation || null,
+    sourceModifiedAt: snapshot?.manifest?.sourceModifiedAt || snapshot?.source?.sourceModifiedAt || null,
+    archiveSha256: snapshot?.manifest?.archiveSha256 || null,
+    archiveBytes: snapshot?.manifest?.archiveBytes ?? null,
+    consecutiveCoreFailures: Number(snapshot?.consecutiveCoreFailures || 0),
+    probes: {
+      manifest: {
+        ok: snapshot?.manifest?.ok === true,
+        valid: snapshot?.manifest?.valid === true,
+        invalid: snapshot?.manifest?.invalid === true,
+        status: snapshot?.manifest?.status ?? null,
+        latencyMs: snapshot?.manifest?.latencyMs ?? null,
+        error: snapshot?.manifest?.error || null,
+      },
+      tile: {
+        ok: snapshot?.tile?.ok === true,
+        invalid: snapshot?.tile?.invalid === true,
+        status: snapshot?.tile?.status ?? null,
+        bytes: snapshot?.tile?.bytes ?? null,
+        latencyMs: snapshot?.tile?.latencyMs ?? null,
+        error: snapshot?.tile?.error || null,
+      },
+    },
+    source: {
+      available: snapshot?.source?.available === true,
+      valid: snapshot?.source?.valid === true,
+      licenceOk: snapshot?.source?.licenceOk ?? null,
+      sourceModifiedAt: snapshot?.source?.sourceModifiedAt || null,
+      sourceAgeDays: snapshot?.source?.sourceAgeDays ?? null,
+      totalFeatures: snapshot?.source?.totalFeatures ?? null,
+      matchesManifest: snapshot?.source?.matchesManifest ?? null,
+      newerUnpublishedSource: snapshot?.source?.newerUnpublishedSource ?? null,
+      processingState: snapshot?.source?.processingState || snapshot?.currency?.processingState || null,
+      error: snapshot?.source?.error || null,
+    },
+    refreshWorkflow: {
+      available: snapshot?.refreshWorkflow?.available === true,
+      latestConclusion: snapshot?.refreshWorkflow?.latestRun?.conclusion ?? null,
+      active: snapshot?.refreshWorkflow?.active === true,
+      latestFailed: snapshot?.refreshWorkflow?.latestFailed === true,
+      stale: snapshot?.refreshWorkflow?.stale === true,
+      lastSuccessAt: snapshot?.refreshWorkflow?.lastSuccessAt || null,
+      lastSuccessAgeHours: snapshot?.refreshWorkflow?.lastSuccessAgeHours ?? null,
+    },
+    cost: {
+      storageBytesUpperBound: snapshot?.cost?.storageBytesUpperBound ?? null,
+      storageGiB: snapshot?.cost?.storageGiB ?? null,
+      freeTierGiB: snapshot?.cost?.freeTierGiB ?? 10,
+      withinExpectedAllowance: snapshot?.cost?.withinExpectedAllowance === true,
+      reason: snapshot?.cost?.reason || null,
+    },
+  };
+  const make = (status, reason, value = base) => ({
+    ...base,
+    status,
+    reason: reason || null,
+    metric: metric('property_boundaries', 'Property Boundaries archive health', {
+      generation: base.generation,
+      sourceModifiedAt: base.sourceModifiedAt,
+      archiveSha256: base.archiveSha256,
+      archiveBytes: base.archiveBytes,
+      manifestOk: base.probes.manifest.ok,
+      manifestValid: base.probes.manifest.valid,
+      tileOk: base.probes.tile.ok,
+      tileBytes: base.probes.tile.bytes,
+      sourceAvailable: base.source.available,
+      sourceFingerprintMatches: base.source.matchesManifest,
+      newerUnpublishedSource: base.source.newerUnpublishedSource,
+      sourceAgeDays: base.source.sourceAgeDays,
+      processingState: base.source.processingState,
+      refreshWorkflowAvailable: base.refreshWorkflow.available,
+      refreshWorkflowFailed: base.refreshWorkflow.latestFailed,
+      refreshWorkflowStale: base.refreshWorkflow.stale,
+      storageGiB: base.cost.storageGiB,
+      costsWithinExpectedAllowance: base.cost.withinExpectedAllowance,
+      evidenceAgeHours: base.evidenceAgeHours,
+      consecutiveCoreFailures: base.consecutiveCoreFailures,
+    }, status, reason),
+  });
+  if (!snapshot) return make('amber', 'property_boundaries_monitoring_evidence_unavailable');
+  if (snapshot.available === false) return make('amber', snapshot.reason || 'property_boundaries_health_probe_unavailable');
+  if (!evidenceFresh) return make('amber', 'stale_property_boundaries_monitoring_evidence');
+  const manifest = snapshot.manifest || {};
+  const tile = snapshot.tile || {};
+  const source = snapshot.source || {};
+  const refresh = snapshot.refreshWorkflow || {};
+  const cost = snapshot.cost || {};
+  const coreOk = manifest.ok === true && manifest.valid === true && manifest.invalid !== true && tile.ok === true && tile.invalid !== true;
+  const invalidGeneration = manifest.invalid === true || tile.invalid === true || snapshot.invalidGeneration === true;
+  if (invalidGeneration) return make('red', 'invalid_published_property_boundaries_generation');
+  if (!coreOk && base.consecutiveCoreFailures >= 2) return make('red', 'sustained_property_boundaries_archive_or_tile_serving_failure');
+  const warnings = [];
+  if (!manifest.ok) warnings.push(manifest.error ? `manifest_unavailable:${manifest.error}` : 'manifest_unavailable');
+  else if (!manifest.valid) warnings.push('manifest_invalid');
+  if (!tile.ok) warnings.push(tile.error ? `tile_probe_failed:${tile.error}` : 'tile_probe_failed');
+  if (source.available !== true) warnings.push(source.error ? `source_check_unavailable:${source.error}` : 'source_check_unavailable');
+  else {
+    if (source.valid === false) warnings.push('source_metadata_invalid');
+    if (source.newerUnpublishedSource === true) {
+      warnings.push((source.processingState || snapshot.currency?.processingState) === 'pending_beyond_window'
+        ? 'source_update_pending_beyond_expected_processing_window'
+        : 'source_update_pending');
+    } else if (source.newerUnpublishedSource === null || source.newerUnpublishedSource === undefined) {
+      warnings.push('source_fingerprint_unavailable');
+    }
+    if (snapshot.currency?.sourceStale === true || source.sourceStale === true) warnings.push('source_older_than_expected');
+  }
+  if (refresh.available !== true) warnings.push('refresh_workflow_status_unavailable');
+  else {
+    if (refresh.latestFailed === true) warnings.push('refresh_workflow_failed');
+    if (refresh.stale === true) warnings.push('refresh_check_stale');
+    if (refresh.active === true && source.newerUnpublishedSource === true) warnings.push('source_update_processing');
+  }
+  if (cost.available === false) warnings.push('cost_allowance_unavailable');
+  else if (cost.withinExpectedAllowance !== true) warnings.push(cost.reason || 'unexpected_property_boundaries_cost_growth');
+  return make(warnings.length ? 'amber' : 'green', warnings.join('; ') || null);
+}
+
 function computeIncidentMetrics(incidents, now, { monitoringHealthy }) {
   const nowMs = now.getTime();
   const all = incidents.map(({ record }) => record).filter(Boolean);
@@ -267,7 +394,7 @@ function piecesPrivateReview(review, policies) {
 }
 
 export async function buildScorecard({ store, registry, policies, metricDefinitions, now = new Date(), env = process.env, extras = {} } = {}) {
-  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, engineeringRows, cloudflareAuthoritativeRow, cloudflareHealthRow, releaseVerificationRow, privateWorkflowsRow, dailyMetricsRows, budget] = await Promise.all([
+  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, engineeringRows, cloudflareAuthoritativeRow, cloudflareHealthRow, releaseVerificationRow, privateWorkflowsRow, propertyBoundariesRow, dailyMetricsRows, budget] = await Promise.all([
     store.list('agent_incident', { limit: 1000 }),
     store.list('agent_run', { limit: 2000 }),
     store.list('agent_heartbeat', { limit: 100 }),
@@ -281,6 +408,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     store.get('agent_health', 'latest:cloudflare_health'),
     store.get('agent_health', 'latest:release_verification'),
     store.get('agent_health', 'latest:private_workflows'),
+    store.get('agent_health', 'latest:property_boundaries'),
     store.list('agent_metrics', { limit: 30 }),
     budgetSummary({ store, policies, now, env }),
   ]);
@@ -560,6 +688,8 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     metric: metric('rate_limiting_including_1015', 'Rate limiting including Cloudflare Error 1015', cloudflare.available ? rateLimitingSummary(cloudflare, authoritativeFresh) : null, rateLimitStatus, cloudflare.available ? (rateLimitStatus !== 'green' ? `legitimate impact heuristic=${legitImpact ?? 'n/a'}` : null) : `${cloudflare.reason || 'credential_missing'}: Cloudflare rate-limit metrics unavailable, not zero`),
   };
 
+  const propertyBoundaries = evaluatePropertyBoundariesHealth(propertyBoundariesRow?.result || null, { now });
+
   const freshnessStatus = !dataHealth ? 'unavailable' : dataFindings.some((finding) => finding.severity === 'critical') ? 'red' : dataFindings.some((finding) => finding.severity === 'warning') ? 'amber' : 'green';
   const dataFreshness = {
     status: freshnessStatus,
@@ -780,6 +910,12 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   if (!credential.available || credentialExpiry.status !== 'green') monitoringBlindSpots.push({ id: 'durable_inference_credential', status: credentialExpiry.status === 'red' ? 'open' : 'partial', reason: credential.reason || credentialExpiry.reason || 'credential rotation/warning', mitigation: 'OpenCode Console personal/service API key (oc_sk_...) before expiry' });
   if (!credential.available) monitoringBlindSpots.push({ id: 'inference_reasoning', status: 'open', reason: credential.reason || 'unavailable', mitigation: 'Configure durable OpenCode credential/allowance' });
   else if (deepseekStatus !== 'green') monitoringBlindSpots.push({ id: 'inference_discretionary_capacity', status: 'partial', reason: deepseekReason || 'allowance or expiry warning', mitigation: 'Incident response remains prioritised; restore allowance/rotate credential' });
+  if (!propertyBoundaries.available || !propertyBoundaries.fresh) monitoringBlindSpots.push({
+    id: 'property_boundaries_health',
+    status: 'partial',
+    reason: propertyBoundaries.reason || 'stale monitoring evidence',
+    mitigation: 'Restore the daily read-only OpenList property-boundaries health probe into the private telemetry bridge',
+  });
   const monitoringBlindSpotStatus = monitoringBlindSpots.length ? 'amber' : 'green';
 
   const githubUsage = extras.githubUsage || { available: false, reason: 'not_collected' };
@@ -832,6 +968,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
       recommendedKind: credentialExpiry.recommendedKind || null,
     }, credentialExpiryStatusValue === 'unknown' ? 'unavailable' : credentialExpiryStatusValue, credentialExpiry.status === 'green' ? null : (credentialExpiry.reason || 'expiry metadata unavailable')),
     rate_limiting_including_1015: rateLimiting.metric,
+    property_boundaries: propertyBoundaries.metric,
     data_freshness_and_coverage: dataFreshness.metric,
     independent_verification: independentVerification.metric,
   };
@@ -855,6 +992,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     deepseekStatus,
     verificationStatus,
     engineeringStatus,
+    propertyBoundaries.status,
   ];
   const coverageGaps = Object.values(metrics).filter((entry) => entry.status === 'unavailable').map((entry) => ({ id: entry.id, reason: entry.reason || 'unavailable' }));
   let overallStatus = worst(coreStatuses);
@@ -882,6 +1020,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     releaseVerification: deploymentVerification,
     observationBaseline,
     rateLimiting,
+    propertyBoundaries,
     dataFreshness,
     independentVerification,
     remediation,
@@ -935,6 +1074,7 @@ export function renderScorecardMarkdown(scorecard) {
     `- Inference allowance: ${scorecard.deepseek.allowance?.available ? `${scorecard.deepseek.usedAllowancePercent}% used / ${scorecard.deepseek.remainingAllowancePercent}% remaining (${scorecard.deepseek.allowance.highestMeter}, resets ${scorecard.deepseek.allowance.resetsAt || 'unknown'})` : `unavailable (${scorecard.deepseek.allowance?.reason || 'not collected'})`}`,
     `- Inference credential expiry: ${scorecard.deepseek.credentialExpiry?.expiresAt ? `${scorecard.deepseek.credentialExpiry.expiresAt} (${scorecard.deepseek.credentialExpiry.daysRemaining} days remaining, ${scorecard.deepseek.credentialExpiry.status})` : (scorecard.deepseek.credentialExpiry?.neverExpires ? 'non-expiring declared' : `unknown (${scorecard.deepseek.credentialExpiry?.reason || 'not declared'})`)}`,
     `- Independent verification: **${icon(scorecard.independentVerification.status)}**`,
+    `- Property Boundaries health: **${icon(scorecard.propertyBoundaries?.status || 'amber')}**${scorecard.propertyBoundaries?.generation ? ` (generation ${scorecard.propertyBoundaries.generation}, source ${scorecard.propertyBoundaries.sourceModifiedAt || 'unknown'})` : ''}${scorecard.propertyBoundaries?.reason ? ` - ${scorecard.propertyBoundaries.reason}` : ''}`,
     `- Release verification: ${scorecard.releaseVerification?.available ? `${scorecard.releaseVerification.matches ? 'main SHA matches live release marker' : 'MISMATCH'} (main ${String(scorecard.releaseVerification.mainSha || '').slice(0, 12)}, marker ${String(scorecard.releaseVerification.markerCommit || '').slice(0, 12)})` : `unavailable (${scorecard.releaseVerification?.reason || 'not collected'})`}`,
     `- Observation baseline: ${scorecard.observationBaseline?.elapsedDays ?? 0}/${scorecard.observationBaseline?.targetDays ?? 7} days (${scorecard.observationBaseline?.complete ? 'complete' : 'building'})`,
     '',
@@ -958,6 +1098,14 @@ export function renderScorecardMarkdown(scorecard) {
     `- Tasks: ${scorecard.engineering?.totalTasks ?? 0} (live ${scorecard.engineering?.liveTasks ?? 0}, replay ${scorecard.engineering?.replayTasks ?? 0}); code fixes ${scorecard.engineering?.codeFixesProduced ?? 0}; PRs ${scorecard.engineering?.prsOpened ?? 0}; independently reviewed ${scorecard.engineering?.fixesIndependentlyReviewed ?? 0}; merged ${scorecard.engineering?.fixesMerged ?? 0} (main ${scorecard.engineering?.fixesMergedToMain ?? 0}); replay merged ${scorecard.engineering?.fixesReplayedMerged ?? 0}; verified recovery live ${scorecard.engineering?.verifiedRecoveryLive ?? 0} / replay ${scorecard.engineering?.verifiedRecoveryReplay ?? 0}`,
     `- Production autonomous release: ${scorecard.engineering?.productionReleasePolicy?.autonomousEnabled ? 'enabled' : 'disabled (owner-controlled exact-SHA release)'}`,
     ...(scorecard.engineering?.recentTasks?.length ? scorecard.engineering.recentTasks.map((task) => `  - ${task.taskId} [${task.repo}] ${task.source}${task.isolatedReplay ? ' (replay)' : ''}: ${task.status}${task.prNumber ? ` PR #${task.prNumber}` : ''}${task.reviewDecision ? ` review=${task.reviewDecision}` : ''}${task.merged ? ` merged=${task.mergedToMain ? 'main' : 'replay-branch'}` : ''}${task.recoveryVerified ? ' recovery=verified' : ''}`) : []),
+    '',
+    '## Property Boundaries',
+    '',
+    `- Status: **${icon(scorecard.propertyBoundaries?.status || 'amber')}**; checked ${scorecard.propertyBoundaries?.checkedAt || 'never'} (${scorecard.propertyBoundaries?.evidenceAgeHours ?? 'n/a'}h old)${scorecard.propertyBoundaries?.reason ? `; reason: ${scorecard.propertyBoundaries.reason}` : ''}`,
+    `- Generation: ${scorecard.propertyBoundaries?.generation || 'unavailable'}; source date: ${scorecard.propertyBoundaries?.sourceModifiedAt || 'unavailable'}; archive: ${scorecard.propertyBoundaries?.archiveBytes ?? 'n/a'} bytes (${String(scorecard.propertyBoundaries?.archiveSha256 || 'n/a').slice(0, 16)}...)`,
+    `- Probes: manifest ${scorecard.propertyBoundaries?.probes?.manifest?.ok ? 'OK' : 'FAIL'} (valid=${scorecard.propertyBoundaries?.probes?.manifest?.valid}); Myrtleville tile ${scorecard.propertyBoundaries?.probes?.tile?.ok ? `OK (${scorecard.propertyBoundaries.probes.tile.bytes ?? 'n/a'} bytes)` : 'FAIL'}; consecutive core failures ${scorecard.propertyBoundaries?.consecutiveCoreFailures ?? 0}`,
+    `- Source refresh: source check ${scorecard.propertyBoundaries?.source?.available ? (scorecard.propertyBoundaries.source.matchesManifest ? 'current' : 'newer source pending') : 'unavailable'}; source age ${scorecard.propertyBoundaries?.source?.sourceAgeDays ?? 'n/a'} day(s); refresh workflow ${scorecard.propertyBoundaries?.refreshWorkflow?.available ? `${scorecard.propertyBoundaries.refreshWorkflow.latestFailed ? 'latest failed' : 'available'} (last success ${scorecard.propertyBoundaries.refreshWorkflow.lastSuccessAt || 'never'}, stale=${scorecard.propertyBoundaries.refreshWorkflow.stale})` : 'unavailable'}`,
+    `- Cost: estimated retained storage ${scorecard.propertyBoundaries?.cost?.storageGiB ?? 'n/a'} GiB within expected allowance=${scorecard.propertyBoundaries?.cost?.withinExpectedAllowance}`,
     '',
     '## Monitoring blind spots',
     '',

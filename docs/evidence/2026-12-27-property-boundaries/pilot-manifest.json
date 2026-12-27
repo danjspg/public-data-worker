@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "generation": "pb-20260701-eecf94270d1e-cork-pilot",
+  "scope": "cork-pilot",
+  "builtAt": "2026-12-27T13:04:54.190Z",
+  "sourceFingerprint": "eecf94270d1ee4414d8a0eba0c9f3b5f1b0d17119b21d9230d4664ec7e9a229c",
+  "sourceModifiedAt": "2026-07-01T11:17:38.000Z",
+  "sourcePublishedAt": "2026-07-01T11:17:38.000Z",
+  "sourceName": "Tailte Éireann Cadastral Parcels Freehold and Leasehold",
+  "sourceUrl": "https://data-osi.opendata.arcgis.com/",
+  "sourcePolicyUrl": "https://tailte.ie/services/open-data/",
+  "boundaryGuidanceUrl": "https://tailte.ie/map-shop/professional-map-products/boundary-data/",
+  "dataGovieUrls": [
+    "https://data.gov.ie/dataset/high-value-dataset-cadastral-parcels-freehold1",
+    "https://data.gov.ie/dataset/high-value-dataset-cadastral-parcels-leasehold1"
+  ],
+  "attribution": "© Tailte Éireann — Cadastral Parcels Freehold / Leasehold (CC BY 4.0)",
+  "licence": "CC BY 4.0",
+  "licenceUrl": "https://creativecommons.org/licenses/by/4.0/",
+  "disclaimer": "Indicative registered property boundaries from Tailte Éireann. For reference only, not definitive legal boundaries.",
+  "landDirectUrl": "https://www.landdirect.ie/",
+  "minZoom": 0,
+  "maxZoom": 16,
+  "tileLayer": "parcels",
+  "tilePathTemplate": "/api/property-boundaries/tiles/pb-20260701-eecf94270d1e-cork-pilot/{z}/{x}/{y}.mvt",
+  "archiveKey": "property-boundaries/generations/pb-20260701-eecf94270d1e-cork-pilot/property-boundaries-cork-pilot.pmtiles",
+  "archive": {
+    "filename": "property-boundaries-cork-pilot.pmtiles",
+    "bytes": 151254098,
+    "sha256": "416aaaba502f57aaaf6c7e570d5432bf991ecbb81de1e9244cf45ae6ff617627",
+    "tileType": 1
+  },
+  "coverage": {
+    "totalSourceFeatures": 330090,
+    "totalExportedFeatures": 330090,
+    "byDataset": {
+      "freehold": {
+        "sourceFeatures": 314663,
+        "exportedFeatures": 314663,
+        "excluded": 0,
+        "repaired": 0,
+        "quarantined": 0
+      },
+      "leasehold": {
+        "sourceFeatures": 15427,
+        "exportedFeatures": 15427,
+        "excluded": 0,
+        "repaired": 0,
+        "quarantined": 0
+      }
+    }
+  }
+}
