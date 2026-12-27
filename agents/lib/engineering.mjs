@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { stableFingerprint, upsertIncident, saveIncident } from './incidents.mjs';
+import { stableFingerprint, upsertIncident, saveIncident, getIncident, isOpenIncident } from './incidents.mjs';
 import { redactString } from './redact.mjs';
 import { wrapUntrusted, sanitizeEvidence } from './untrusted.mjs';
 import { agentsPath, londonDateKey, monthKey } from './config.mjs';
@@ -429,6 +429,20 @@ export async function dispatchPendingEngineeringTasks({
   for (const { row, task } of ordered) {
     summary.evaluated += 1;
     const taskId = task.taskId;
+    if (task.incidentId && task.source !== 'replay') {
+      const incident = await getIncident(store, task.incidentId);
+      if (incident && !isOpenIncident(incident)) {
+        const cancelled = {
+          ...task,
+          status: 'cancelled',
+          cancellation: { reason: 'incident_closed_before_dispatch', incidentStatus: incident.status, cancelledAt: now.toISOString() },
+          updatedAt: now.toISOString(),
+        };
+        await store.put('agent_engineering_task', taskId, { input: row.input, result: cancelled, status: 'completed', completedAt: cancelled.updatedAt });
+        summary.skipped.push({ taskId, repo: task.repo, reason: 'incident_closed_before_dispatch' });
+        continue;
+      }
+    }
     const previous = dispatchRecord(task.dispatch);
     const lastMs = previous.lastAttemptAt ? Date.parse(previous.lastAttemptAt) : NaN;
     if (Number.isFinite(lastMs)) {
