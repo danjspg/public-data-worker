@@ -292,38 +292,54 @@ export async function collectGitHubAgentUsage({ token, repo, now = new Date(), f
   if (!token) return { available: false, reason: 'github_token_missing', checkedAt: now.toISOString() };
   const since = new Date(now.getTime() - 24 * 3600_000).toISOString().slice(0, 10);
   try {
+    const headers = { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'x-github-api-version': '2022-11-28', 'user-agent': USER_AGENT };
     const response = await fetchImpl(`https://api.github.com/repos/${repo}/actions/runs?created=${since}&per_page=100`, {
-      headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'x-github-api-version': '2022-11-28', 'user-agent': USER_AGENT },
+      headers,
       signal: timeoutSignal(15000),
     });
     if (!response.ok) throw new Error(`GitHub API HTTP ${response.status}`);
     const body = await response.json();
     const runs = body.workflow_runs || [];
-    const agentRuns = runs.filter((run) => /agent/i.test(run.path || '') || /agent/i.test(run.name || ''));
-    const totalMinutes = (items) => Math.round(items.reduce((sum, run) => {
+    const totalRuns = Number.isFinite(Number(body.total_count)) ? Number(body.total_count) : runs.length;
+    const durationMinutes = (run) => {
       const duration = (Date.parse(run.updated_at || 0) - Date.parse(run.created_at || 0)) / 60000;
-      return sum + (Number.isFinite(duration) && duration > 0 ? duration : 0);
-    }, 0) * 10) / 10;
+      return Number.isFinite(duration) && duration > 0 ? duration : 0;
+    };
+    const totalMinutes = (items) => Math.round(items.reduce((sum, run) => sum + durationMinutes(run), 0) * 10) / 10;
     const byWorkflow = {};
     for (const run of runs) {
       const key = run.path || run.name || 'unknown';
       byWorkflow[key] = byWorkflow[key] || { runs: 0, minutes: 0 };
       byWorkflow[key].runs += 1;
-      const duration = (Date.parse(run.updated_at || 0) - Date.parse(run.created_at || 0)) / 60000;
-      if (Number.isFinite(duration) && duration > 0) byWorkflow[key].minutes += duration;
+      byWorkflow[key].minutes += durationMinutes(run);
     }
     for (const entry of Object.values(byWorkflow)) entry.minutes = Math.round(entry.minutes * 10) / 10;
+    // Query agent workflows specifically so agent consumption is never under-counted
+    // when a busy day fills the general first-100-run page.
+    const workflowsResponse = await fetchImpl(`https://api.github.com/repos/${repo}/actions/workflows?per_page=100`, { headers, signal: timeoutSignal(15000) });
+    let agentRuns = [];
+    if (workflowsResponse.ok) {
+      const workflows = (await workflowsResponse.json()).workflows || [];
+      const agentWorkflows = workflows.filter((workflow) => /\/agent-/i.test(workflow.path || '') || /^OpenList agent/i.test(workflow.name || '')).slice(0, 20);
+      for (const workflow of agentWorkflows) {
+        const runResponse = await fetchImpl(`https://api.github.com/repos/${repo}/actions/workflows/${workflow.id}/runs?created=${since}&per_page=100`, { headers, signal: timeoutSignal(15000) });
+        if (!runResponse.ok) continue;
+        const runBody = await runResponse.json();
+        agentRuns.push(...(runBody.workflow_runs || []));
+      }
+    }
     return {
       available: true,
       checkedAt: now.toISOString(),
       repo,
       windowStart: since,
-      totalRuns: runs.length,
+      totalRuns,
       totalRunDurationMinutes: totalMinutes(runs),
+      durationSampledRuns: runs.length,
       agentRuns: agentRuns.length,
       agentRunDurationMinutes: totalMinutes(agentRuns),
       byWorkflow,
-      note: 'Run duration is elapsed workflow time, not billable runner minutes. Standard GitHub-hosted runners on the public repository are free within public allowances.',
+      note: 'Run duration is elapsed workflow time, not billable runner minutes; total run duration is sampled from the most recent 100 runs, while agent workflow runs are queried specifically. Standard GitHub-hosted runners on the public repository are free within public allowances.',
     };
   } catch (error) {
     return { available: false, reason: 'github_api_unavailable', error: safeError(error), checkedAt: now.toISOString() };
