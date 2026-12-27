@@ -347,7 +347,9 @@ export async function buildPlanningArchive({
   // boundary change is guaranteed to be picked up by the next overlay even if
   // it was not part of this base snapshot.
   const sourceCutoffAt = new Date().toISOString()
-  const state = await source.state({ since: null, includeCounts: true })
+  // Pass the base cutoff so the state RPC's changed-authority delta queries use
+  // the bounded partial indexes instead of joining every active boundary row.
+  const state = await source.state({ since: sourceCutoffAt, includeCounts: true })
   const expectedCount = countAllowedAuthorities(state?.authorityCounts ?? {}, policy)
   const ndjsonPath = path.join(work, "planning-archive-base.ndjson")
   const exported = await exportPlanningArchiveNdjson({
