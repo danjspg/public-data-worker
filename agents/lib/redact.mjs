@@ -71,7 +71,14 @@ export function findSensitive(value, path = '$', findings = []) {
     for (const [kind, pattern] of checks) {
       if (pattern.test(value)) {
         if (kind === 'email' && PLACEHOLDER_EMAIL.test(value)) continue;
-        if (kind === 'raw_ipv4' && /^\d+\.\d+\.\d+\.\d+$/.test(value) && value.startsWith('127.')) continue;
+        if (kind === 'raw_ipv4') {
+          const matches = value.match(/\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g) || [];
+          const placeholder = matches.length > 0 && matches.every((ip) => {
+            const [a, b] = ip.split('.').map(Number);
+            return (a === 127) || (a === 192 && b === 0 && ip.startsWith('192.0.2.')) || (a === 198 && b === 51 && ip.startsWith('198.51.100.')) || (a === 203 && b === 0 && ip.startsWith('203.0.113.'));
+          });
+          if (placeholder) continue;
+        }
         findings.push({ path, kind });
       }
     }

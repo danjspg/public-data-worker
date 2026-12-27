@@ -280,10 +280,10 @@ export async function runFixtureSuite({ out = null } = {}) {
     const secret = ['ghp', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890'].join('_');
     const finding = findSensitive({ note: `token=${secret}` });
     assert(finding.some((entry) => entry.kind === 'known_token_prefix'), 'secret pattern detected');
-    const redacted = redactObject({ authorization: `Bearer ${secret}`, email: 'person@real-domain.ie', note: 'person@real-domain.ie from 8.8.8.8' });
+    const redacted = redactObject({ authorization: `Bearer ${secret}`, email: 'person@real-domain.ie', note: 'person@real-domain.ie from 192.0.2.5' });
     assert(!JSON.stringify(redacted).includes(secret), 'secret removed');
     assert(!JSON.stringify(redacted).includes('person@real-domain.ie'), 'email removed');
-    assert(!JSON.stringify(redacted).includes('8.8.8.8'), 'IP removed');
+    assert(!JSON.stringify(redacted).includes('192.0.2.5'), 'IP removed');
     let threw = false;
     try { assertPublicSafe({ leak: secret }); } catch (error) { threw = error.code === 'PUBLIC_EXPOSURE_GUARD'; }
     assert(threw, 'public exposure guard must throw');

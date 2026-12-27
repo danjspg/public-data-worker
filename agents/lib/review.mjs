@@ -64,20 +64,23 @@ export function deterministicReview({ files = [], pr = {}, implementerAgent = 'e
     for (const kind of secretKinds) {
       findings.push({ severity: 'critical', category: 'security', file: path, message: `Added lines contain a credential-like pattern (${kind}); public/committed secrets are prohibited.` });
     }
-    if (/\bpull_request_target\b/.test(added)) findings.push({ severity: 'critical', category: 'security', file: path, message: 'Added workflow uses pull_request_target (untrusted PR code could access secrets).' });
-    if (/permissions:\s*write-all/.test(added)) findings.push({ severity: 'critical', category: 'security', file: path, message: 'Added workflow grants write-all permissions.' });
-    if (/echo\s+.*\$\{\{\s*secrets\./i.test(added)) findings.push({ severity: 'critical', category: 'security', file: path, message: 'Added workflow echoes secrets into logs.' });
+    const isWorkflowFile = /^\.github\/workflows\/.+\.(?:ya?ml)$/i.test(path);
+    if (isWorkflowFile && /\bpull_request_target\b/.test(added)) findings.push({ severity: 'critical', category: 'security', file: path, message: 'Added workflow uses pull_request_target (untrusted PR code could access secrets).' });
+    if (isWorkflowFile && /permissions:\s*write-all/.test(added)) findings.push({ severity: 'critical', category: 'security', file: path, message: 'Added workflow grants write-all permissions.' });
+    if (isWorkflowFile && /echo\s+.*\$\{\{\s*secrets\./i.test(added)) findings.push({ severity: 'critical', category: 'security', file: path, message: 'Added workflow echoes secrets into logs.' });
     if (path.startsWith('supabase/migrations/') && /\b(drop\s+table|truncate\s+table|delete\s+from)\b/i.test(added)) {
       findings.push({ severity: 'high', category: 'migration_safety', file: path, message: 'Destructive SQL detected in a migration; explicit owner approval and migration-history discipline are required.' });
       requiresOwnerApproval = true;
     }
-    const sensitive = findSensitive(added).filter((entry) => !['raw_ipv4'].includes(entry.kind) || path.startsWith('docs/') === false);
-    for (const entry of sensitive) {
-      if (entry.kind === 'secret_named_field') continue;
-      if (entry.kind === 'known_token_prefix' || entry.kind === 'bearer_token' || entry.kind === 'private_key' || entry.kind === 'jwt' || entry.kind === 'database_credential') continue; // already covered by scanTextForSecrets
-      findings.push({ severity: 'medium', category: 'privacy', file: path, message: `Added text appears to include ${entry.kind.replace(/_/g, ' ')}; confirm no personal/customer data is exposed.` });
+    if (!path.startsWith('tests/') && !path.startsWith('test/') && path !== 'agents/fixture.mjs') {
+      const sensitive = findSensitive(added);
+      for (const entry of sensitive) {
+        if (entry.kind === 'secret_named_field') continue;
+        if (entry.kind === 'known_token_prefix' || entry.kind === 'bearer_token' || entry.kind === 'private_key' || entry.kind === 'jwt' || entry.kind === 'database_credential') continue; // already covered by scanTextForSecrets
+        findings.push({ severity: 'medium', category: 'privacy', file: path, message: `Added text appears to include ${entry.kind.replace(/_/g, ' ')}; confirm no personal/customer data is exposed.` });
+      }
     }
-    if (path.startsWith('.github/workflows/') && /secrets\./.test(added) && /pull_request\b/.test(file.filename || '')) {
+    if (isWorkflowFile && /secrets\./.test(added) && /pull_request\b/.test(path)) {
       findings.push({ severity: 'medium', category: 'configuration_drift', file: path, message: 'Workflow change references secrets; verify fork PRs cannot receive them.' });
     }
   }

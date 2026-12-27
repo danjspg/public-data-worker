@@ -128,14 +128,14 @@ test('scorecard never exposes incident evidence and does not treat missing data 
       severity: 'P1',
       title: 'Fixture incident',
       summary: 'Redaction test',
-      evidence: { leaked: secretLike, privateNote: 'customer@example.org', internalIp: '10.0.0.5' },
+      evidence: { leaked: secretLike, privateNote: 'person@real-domain.ie', internalIp: '192.0.2.5' },
     },
   });
   const scorecard = await buildScorecard({ store, registry, policies, metricDefinitions: definitions, now, env: {}, extras: { cloudflare: { available: false, reason: 'credential_missing' }, githubUsage: { available: false, reason: 'not_collected' } } });
   const json = JSON.stringify(scorecard);
   assert.ok(!json.includes(secretLike), 'secret-like evidence must not be in public scorecard');
-  assert.ok(!json.includes('customer@example.org'), 'email evidence must not be in public scorecard');
-  assert.ok(!json.includes('10.0.0.5'), 'internal IP evidence must not be in public scorecard');
+  assert.ok(!json.includes('person@real-domain.ie'), 'email evidence must not be in public scorecard');
+  assert.ok(!json.includes('192.0.2.5'), 'internal IP evidence must not be in public scorecard');
   assert.ok(renderScorecardMarkdown(scorecard).includes('Overall:'));
   assert.equal(scorecard.rateLimiting.available, false);
   assert.equal(scorecard.rateLimiting.metric.status, 'unavailable');
