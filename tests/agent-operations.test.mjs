@@ -142,11 +142,37 @@ test('scorecard never exposes incident evidence and does not treat missing data 
       evidence: { leaked: secretLike, privateNote: 'person@real-domain.ie', internalIp: '192.0.2.5' },
     },
   });
+  await store.put('agent_engineering_task', 'eng-private', {
+    input: { taskId: 'eng-private' },
+    result: {
+      taskId: 'eng-private', repo: 'danjspg/openlist', status: 'merged', source: 'replay', isolatedReplay: true, severity: 'P2',
+      pr: { number: 755, htmlUrl: 'https://github.com/danjspg/openlist/pull/755' },
+      review: { decision: 'approved' }, merge: { merged: true, baseBranch: 'replay/test' },
+      recoveryVerification: { passed: true }, updatedAt: now.toISOString(),
+    },
+    status: 'completed',
+  });
+  const privateReview = {
+    reviewKind: 'engineering_code_review', reviewerAgent: 'quality-security', implementerAgent: 'incident-response',
+    independent: true, decision: 'approved', taskId: 'eng-private', diffSha256: 'diff-private', repo: 'danjspg/openlist',
+    prNumber: 755, reviewedAt: now.toISOString(), createdAt: now.toISOString(),
+  };
+  for (const key of ['engineering:eng-private:diff-private', 'pr:danjspg/openlist:755:head']) {
+    await store.put('agent_review', key, { input: { key }, result: privateReview, status: 'completed' });
+  }
   const scorecard = await buildScorecard({ store, registry, policies, metricDefinitions: definitions, now, env: {}, extras: { cloudflare: { available: false, reason: 'credential_missing' }, githubUsage: { available: false, reason: 'not_collected' } } });
   const json = JSON.stringify(scorecard);
   assert.ok(!json.includes(secretLike), 'secret-like evidence must not be in public scorecard');
   assert.ok(!json.includes('person@real-domain.ie'), 'email evidence must not be in public scorecard');
   assert.ok(!json.includes('192.0.2.5'), 'internal IP evidence must not be in public scorecard');
+  assert.ok(!json.includes('github.com/danjspg/openlist/pull/755'), 'private repo PR links must not be in the public scorecard');
+  assert.equal(scorecard.engineering.recentTasks[0].prNumber, null);
+  assert.equal(scorecard.engineering.recentTasks[0].prUrl, null);
+  assert.equal(scorecard.engineering.recentTasks[0].privateRepo, true);
+  assert.equal(scorecard.engineering.verifiedRecoveryReplay, 1);
+  assert.equal(scorecard.independentVerification.reviews28d, 1, 'duplicate review ledger keys must count once');
+  assert.equal(scorecard.independentVerification.recentReviews[0].pr, null);
+  assert.equal(scorecard.independentVerification.recentReviews[0].repo, 'private_repository');
   assert.ok(renderScorecardMarkdown(scorecard).includes('Overall:'));
   assert.equal(scorecard.rateLimiting.available, false);
   assert.equal(scorecard.rateLimiting.metric.status, 'unavailable');

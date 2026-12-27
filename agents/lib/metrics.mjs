@@ -261,6 +261,11 @@ function agentStatusFor({ agent, heartbeat, runs, now }) {
   };
 }
 
+function piecesPrivateReview(review, policies) {
+  const repo = String(review?.repo || '');
+  return Boolean(review?.reviewKind === 'engineering_code_review' && policies?.engineering?.repoPolicy?.[repo]?.private);
+}
+
 export async function buildScorecard({ store, registry, policies, metricDefinitions, now = new Date(), env = process.env, extras = {} } = {}) {
   const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, engineeringRows, cloudflareAuthoritativeRow, cloudflareHealthRow, releaseVerificationRow, privateWorkflowsRow, dailyMetricsRows, budget] = await Promise.all([
     store.list('agent_incident', { limit: 1000 }),
@@ -574,7 +579,15 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     } : null, freshnessStatus, !dataHealth ? 'data health observation unavailable' : null),
   };
 
-  const reviews = reviewRows.map((row) => row.result || {});
+  const reviewSeen = new Set();
+  const reviews = reviewRows.map((row) => row.result || {}).filter((review) => {
+    const key = review.taskId && review.diffSha256
+      ? `${review.reviewKind || 'review'}:${review.taskId}:${review.diffSha256}`
+      : `${review.repo || ''}:${review.prNumber || ''}:${review.reviewedAt || review.createdAt || ''}:${review.reviewerAgent || ''}:${review.decision || ''}`;
+    if (reviewSeen.has(key)) return false;
+    reviewSeen.add(key);
+    return true;
+  });
   const reviews28d = reviews.filter((review) => inWindow(review.createdAt || review.reviewedAt, now.getTime(), 672));
   const selfReviews = reviews28d.filter((review) => review.implementerAgent && review.implementerAgent === review.reviewerAgent);
   const failedReviews = reviews28d.filter((review) => review.decision === 'changes_requested' || review.decision === 'blocked');
@@ -591,15 +604,19 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     pending: pendingReviews.length,
     selfReviews: selfReviews.length,
     closuresWithoutVerification: unverifiedClosureCount,
-    recentReviews: reviews28d.slice(0, 10).map((review) => ({
-      pr: review.prNumber ?? null,
-      repo: review.repo || null,
-      reviewerAgent: review.reviewerAgent,
-      implementerAgent: review.implementerAgent || null,
-      decision: review.decision,
-      independent: !review.implementerAgent || review.implementerAgent !== review.reviewerAgent,
-      reviewedAt: review.reviewedAt || review.createdAt || null,
-    })),
+    recentReviews: reviews28d.slice(0, 10).map((review) => {
+      const privateRepo = piecesPrivateReview(review, policies);
+      return {
+        pr: privateRepo ? null : review.prNumber ?? null,
+        repo: privateRepo ? 'private_repository' : review.repo || null,
+        privateRepo,
+        reviewerAgent: review.reviewerAgent,
+        implementerAgent: review.implementerAgent || null,
+        decision: review.decision,
+        independent: !review.implementerAgent || review.implementerAgent !== review.reviewerAgent,
+        reviewedAt: review.reviewedAt || review.createdAt || null,
+      };
+    }),
     metric: metric('independent_verification', 'Independent verification outcomes', {
       reviews28d: reviews28d.length,
       passed: passedReviews.length,
@@ -697,22 +714,27 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     productionReleasesDeployedAutonomously: 0,
     productionReleasePolicy: policies?.engineering?.productionRelease || { autonomousEnabled: false },
     ownerApprovalRequired: tasks.filter((task) => task.mergeEligibility?.requiresOwnerApproval || task.status === 'awaiting_owner_approval').length,
-    recentTasks: tasks.slice(0, 10).map((task) => ({
-      taskId: task.taskId,
-      repo: task.repo,
-      status: task.status,
-      source: task.source,
-      isolatedReplay: task.isolatedReplay === true,
-      severity: task.severity,
-      prNumber: task.pr?.number ?? null,
-      prUrl: task.pr?.htmlUrl ?? null,
-      reviewDecision: task.review?.decision ?? null,
-      merged: task.merge?.merged === true,
-      mergedToMain: task.merge?.merged === true && task.merge?.baseBranch === 'main',
-      recoveryVerified: task.recoveryVerification?.passed === true,
-      mergeEligible: task.mergeEligibility?.eligible ?? null,
-      updatedAt: task.updatedAt || null,
-    })),
+    recentTasks: tasks.slice(0, 10).map((task) => {
+      const privateRepo = Boolean(policies?.engineering?.repoPolicy?.[task.repo]?.private);
+      return {
+        taskId: task.taskId,
+        repo: task.repo,
+        privateRepo,
+        status: task.status,
+        source: task.source,
+        isolatedReplay: task.isolatedReplay === true,
+        severity: task.severity,
+        // Never publish private repository PR links/numbers in the public scorecard.
+        prNumber: privateRepo ? null : task.pr?.number ?? null,
+        prUrl: privateRepo ? null : task.pr?.htmlUrl ?? null,
+        reviewDecision: task.review?.decision ?? null,
+        merged: task.merge?.merged === true,
+        mergedToMain: task.merge?.merged === true && task.merge?.baseBranch === 'main',
+        recoveryVerified: task.recoveryVerification?.passed === true,
+        mergeEligible: task.mergeEligibility?.eligible ?? null,
+        updatedAt: task.updatedAt || null,
+      };
+    }),
     metric: metric('engineering_pipeline', 'Autonomous engineering pipeline', {
       liveTasks: liveTasks.length,
       replayTasks: replayTasks.length,
