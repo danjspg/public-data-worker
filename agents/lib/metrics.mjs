@@ -554,20 +554,25 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     }
   }
 
-  const overallStatus = worst([
+  const coreStatuses = [
     availabilityStatus,
-    customerFacing.status === 'unavailable' ? 'red' : customerFacing.status,
-    backgroundStatus === 'unavailable' ? 'red' : backgroundStatus,
+    customerFacing.status,
+    backgroundStatus,
     deepseekStatus,
     verificationStatus,
-    ...Object.values(metrics).map((entry) => entry.status),
-  ]);
+  ];
+  const coverageGaps = Object.values(metrics).filter((entry) => entry.status === 'unavailable').map((entry) => ({ id: entry.id, reason: entry.reason || 'unavailable' }));
+  let overallStatus = worst(coreStatuses);
+  // Coverage gaps never make the overall status green: a core all-green result with
+  // missing optional data is amber ("not fully verified"), not healthy and not a red outage.
+  if (overallStatus === 'green' && coverageGaps.length > 0) overallStatus = 'amber';
 
   const scorecard = {
     schemaVersion: 1,
     generatedAt: now.toISOString(),
     independence: metricDefinitions?.independence || 'Read-only reporting contract; never triggers investigations, recovery or production traffic.',
     overallStatus,
+    coverageGaps,
     customerFacing,
     backgroundProcessing,
     agents,
@@ -612,6 +617,7 @@ export function renderScorecardMarkdown(scorecard) {
     '',
     `Generated: ${scorecard.generatedAt}`,
     `Overall: **${icon(scorecard.overallStatus)}**`,
+    ...(scorecard.coverageGaps?.length ? [`Coverage gaps (reported unavailable, never zero/healthy): ${scorecard.coverageGaps.map((gap) => `${gap.id} (${gap.reason})`).join('; ')}`] : []),
     '',
     'Read-only reporting contract. This report never triggers investigations, recovery, changes or production traffic.',
     '',
