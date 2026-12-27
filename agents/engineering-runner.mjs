@@ -188,6 +188,83 @@ async function recordUsage({ store, agentId, purpose, taskId, provider, model, u
   });
 }
 
+function inspectChangeSet({ worktree, baseCommit = null, task, policies }) {
+  let numstatRaw;
+  let patchFor;
+  let diffRaw;
+  if (baseCommit) {
+    numstatRaw = safeGit(['diff', '--numstat', `${baseCommit}..HEAD`], worktree);
+    patchFor = (filePath) => safeGit(['diff', `${baseCommit}..HEAD`, '--', filePath], worktree);
+    diffRaw = safeGit(['diff', `${baseCommit}..HEAD`], worktree);
+  } else {
+    // Remove any harness cache dir and never stage dependency/cache dirs.
+    rmSync(path.join(worktree, '.npm-cache'), { recursive: true, force: true });
+    git(['add', '-A', '--', '.', ':!.npm-cache', ':!node_modules'], worktree);
+    numstatRaw = safeGit(['diff', '--cached', '--numstat'], worktree);
+    patchFor = (filePath) => safeGit(['diff', '--cached', '--', filePath], worktree);
+    diffRaw = safeGit(['diff', '--cached'], worktree);
+  }
+  const numstat = numstatRaw.split('\n').filter(Boolean);
+  const files = numstat.map((line) => {
+    const [added, removed, file] = line.split('\t');
+    return { path: file, additions: Number(added) || 0, deletions: Number(removed) || 0, status: 'modified' };
+  });
+  const additions = files.reduce((sum, file) => sum + file.additions, 0);
+  const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
+  let scope = evaluateChangeScope({ files, additions, deletions, repo: task.repo, policies, task });
+  const workflowFindings = [];
+  for (const file of files.filter((entry) => entry.path.startsWith('.github/workflows/'))) {
+    const patch = patchFor(file.path);
+    const audit = auditWorkflowDiff({ file: file.path, patch, policies });
+    if (!audit.allowed) workflowFindings.push(...audit.findings.map((finding) => ({ file: file.path, ...finding })));
+  }
+  if (!scope.allowed || workflowFindings.length) {
+    scope = { ...scope, allowed: false, reasons: [...scope.reasons, ...workflowFindings.map((finding) => `workflow_diff:${finding.file}:${finding.message}`)], workflowFindings };
+  }
+  const diffSha256 = createHash('sha256').update(diffRaw).digest('hex');
+  return { scope, diff: { files: scope.files, additions, deletions, diffSha256, diffText: diffRaw } };
+}
+
+function runWorktreeValidation({ worktree, task, scope, diff }) {
+  const validation = { passed: false, commands: [], replayVerification: null, ranAt: new Date().toISOString() };
+  if (scope.allowed) {
+    const install = runClean('npm', ['ci', '--no-audit', '--no-fund'], { cwd: worktree, timeoutMs: 420000 });
+    validation.commands.push({ command: 'npm ci --no-audit --no-fund', exitCode: install.status, output: (install.output || '').slice(-1200) });
+    if (install.status === 0) {
+      for (const commandString of task.validationCommands || []) {
+        const parts = String(commandString).trim().split(/\s+/);
+        const base = parts[0];
+        if (!['npm', 'node', 'npx'].includes(base)) { validation.commands.push({ command: commandString, exitCode: 126, output: 'command_not_allowlisted' }); continue; }
+        const result = runClean(parts[0], parts.slice(1), { cwd: worktree, timeoutMs: 600000 });
+        validation.commands.push({ command: commandString, exitCode: result.status, output: (result.output || '').slice(-4000) });
+      }
+    }
+    if (task.replayVerification) {
+      validation.replayVerification = evaluateReplayVerification({ replayCase: task.replayVerification, targetDir: worktree });
+    }
+  }
+  validation.passed = scope.allowed && validation.commands.length > 0 && validation.commands.every((command) => command.exitCode === 0) && (validation.replayVerification ? validation.replayVerification.passed : true);
+  validation.diffSha256 = diff.diffSha256;
+  return validation;
+}
+
+function fetchRemoteBranch({ targetDir, repo, branch, token }) {
+  const askpassDir = path.join(os.tmpdir(), `openlist-fetch-${Date.now()}`);
+  mkdirSync(askpassDir, { recursive: true });
+  const askpass = path.join(askpassDir, 'askpass.sh');
+  writeFileSync(askpass, '#!/bin/sh\ncase "$1" in *Username*) echo x-access-token ;; *) echo "$GIT_PUSH_TOKEN" ;; esac\n', { mode: 0o700 });
+  try { chmodSync(askpass, 0o700); } catch { /* windows */ }
+  try {
+    const result = git(['fetch', 'origin', `refs/heads/${branch}:refs/remotes/origin/${branch}`], targetDir, {
+      timeoutMs: 180000,
+      env: { GIT_ASKPASS: askpass, GIT_ASKPASS_REQUIRE: 'force', GIT_TERMINAL_PROMPT: '0', GIT_PUSH_TOKEN: token },
+    });
+    if (result.status !== 0) throw new Error(`Could not fetch ${repo} branch ${branch}: ${result.combined.slice(0, 300)}`);
+  } finally {
+    rmSync(askpassDir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const policies = loadPolicies();
@@ -260,22 +337,27 @@ async function main() {
       }
     }
     if (!baseCommit) {
-      const askpassDir = path.join(os.tmpdir(), `openlist-fetch-${Date.now()}`);
-      mkdirSync(askpassDir, { recursive: true });
-      const askpass = path.join(askpassDir, 'askpass.sh');
-      writeFileSync(askpass, '#!/bin/sh\ncase "$1" in *Username*) echo x-access-token ;; *) echo "$GIT_PUSH_TOKEN" ;; esac\n', { mode: 0o700 });
-      try { chmodSync(askpass, 0o700); } catch { /* windows */ }
-      try {
-        const fetchResult = git(['fetch', 'origin', baseRef], targetDir, { timeoutMs: 180000, env: { GIT_ASKPASS: askpass, GIT_ASKPASS_REQUIRE: 'force', GIT_TERMINAL_PROMPT: '0', GIT_PUSH_TOKEN: token } });
-        if (fetchResult.status !== 0) throw new Error(`Could not fetch baseRef ${baseRef}: ${fetchResult.combined.slice(0, 300)}`);
-      } finally {
-        rmSync(askpassDir, { recursive: true, force: true });
-      }
+      fetchRemoteBranch({ targetDir, repo: task.repo, branch: baseRef, token });
       baseCommit = safeGit(['rev-parse', `${baseRef}^{commit}`], targetDir).split('\n')[0];
     }
-    worktree = path.join(os.tmpdir(), `openlist-eng-${task.taskId}-${Date.now()}`);
-    safeGit(['worktree', 'add', '--detach', worktree, baseCommit], targetDir, { timeoutMs: 180000 });
-    safeGit(['switch', '-c', task.branchName], worktree);
+    const resuming = task.resumeRequested === true && Boolean(task.branchName);
+    if (resuming) {
+      fetchRemoteBranch({ targetDir, repo: task.repo, branch: task.branchName, token });
+      const branchCommit = safeGit(['rev-parse', `refs/remotes/origin/${task.branchName}`], targetDir).split('\n')[0];
+      const resumeBase = task.worktreeBaseCommit || baseCommit;
+      const ancestor = git(['merge-base', '--is-ancestor', resumeBase, branchCommit], targetDir);
+      if (ancestor.status !== 0) throw new Error(`Resume branch ${task.branchName} is not based on recorded base commit`);
+      baseCommit = resumeBase;
+      worktree = path.join(os.tmpdir(), `openlist-eng-resume-${task.taskId}-${Date.now()}`);
+      safeGit(['worktree', 'add', '--detach', worktree, branchCommit], targetDir, { timeoutMs: 180000 });
+      task.resumedBranch = task.branchName;
+      task.resumedCommit = branchCommit;
+      task.resumeRequested = false;
+    } else {
+      worktree = path.join(os.tmpdir(), `openlist-eng-${task.taskId}-${Date.now()}`);
+      safeGit(['worktree', 'add', '--detach', worktree, baseCommit], targetDir, { timeoutMs: 180000 });
+      safeGit(['switch', '-c', task.branchName], worktree);
+    }
     task.worktreeBaseCommit = baseCommit;
 
     const model = validateModelName(env.OPENCODE_MODEL || policies.llm?.opencode?.model || policies.llm?.defaultModel || 'opencode-go/deepseek-v4.1-flash');
@@ -286,6 +368,13 @@ async function main() {
     let scope = null;
     let reviewResult = null;
     const rounds = [];
+    if (task.resumedBranch) {
+      const inspected = inspectChangeSet({ worktree, baseCommit, task, policies });
+      scope = inspected.scope;
+      diff = inspected.diff;
+      validation = runWorktreeValidation({ worktree, task, scope, diff });
+      rounds.push({ round: 'resume', agentSummary: `resumed from existing branch ${task.resumedBranch} without new coding model call`, tokens: 0, providerTokens: 0, changedFiles: scope.files.map((file) => file.path), scopeAllowed: scope.allowed, validationPassed: validation.passed });
+    } else {
     for (let round = 1; round <= maxRounds; round += 1) {
       const budget = await reserveEngineeringTokens({ store, policies, env, task, now: new Date() });
       if (!budget.reservation.ok) {
@@ -327,53 +416,13 @@ async function main() {
         throw error;
       }
 
-      // Stage and inspect changes. Remove any harness-created cache dir that
-      // could exist in older worktrees, and never stage dependency/cache dirs.
-      rmSync(path.join(worktree, '.npm-cache'), { recursive: true, force: true });
-      git(['add', '-A', '--', '.', ':!.npm-cache', ':!node_modules'], worktree);
-      const numstat = safeGit(['diff', '--cached', '--numstat'], worktree).split('\n').filter(Boolean);
-      const files = numstat.map((line) => {
-        const [added, removed, file] = line.split('\t');
-        return { path: file, additions: Number(added) || 0, deletions: Number(removed) || 0, status: 'modified' };
-      });
-      const additions = files.reduce((sum, file) => sum + file.additions, 0);
-      const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
-      scope = evaluateChangeScope({ files, additions, deletions, repo: task.repo, policies, task });
-      const workflowFindings = [];
-      for (const file of files.filter((entry) => entry.path.startsWith('.github/workflows/'))) {
-        const patch = safeGit(['diff', '--cached', '--', file.path], worktree);
-        const audit = auditWorkflowDiff({ file: file.path, patch, policies });
-        if (!audit.allowed) workflowFindings.push(...audit.findings.map((finding) => ({ file: file.path, ...finding })));
-      }
-      if (!scope.allowed || workflowFindings.length) {
-        scope = { ...scope, allowed: false, reasons: [...scope.reasons, ...workflowFindings.map((finding) => `workflow_diff:${finding.file}:${finding.message}`)], workflowFindings };
-      }
-      const diffText = safeGit(['diff', '--cached'], worktree);
-      const diffSha256 = createHash('sha256').update(diffText).digest('hex');
-      diff = { files: scope.files, additions, deletions, diffSha256, diffText };
-
-      // Validation runs outside the coding agent with a scrubbed environment.
-      validation = { passed: false, commands: [], replayVerification: null, ranAt: new Date().toISOString() };
-      if (scope.allowed) {
-        const install = runClean('npm', ['ci', '--no-audit', '--no-fund'], { cwd: worktree, timeoutMs: 420000 });
-        validation.commands.push({ command: 'npm ci --no-audit --no-fund', exitCode: install.status, output: (install.output || '').slice(-1200) });
-        if (install.status === 0) {
-          for (const commandString of task.validationCommands || []) {
-            const parts = String(commandString).trim().split(/\s+/);
-            const base = parts[0];
-            if (!['npm', 'node', 'npx'].includes(base)) { validation.commands.push({ command: commandString, exitCode: 126, output: 'command_not_allowlisted' }); continue; }
-            const result = runClean(parts[0], parts.slice(1), { cwd: worktree, timeoutMs: 600000 });
-            validation.commands.push({ command: commandString, exitCode: result.status, output: (result.output || '').slice(-4000) });
-          }
-        }
-        if (task.replayVerification) {
-          validation.replayVerification = evaluateReplayVerification({ replayCase: task.replayVerification, targetDir: worktree });
-        }
-      }
-      validation.passed = scope.allowed && validation.commands.length > 0 && validation.commands.every((command) => command.exitCode === 0) && (validation.replayVerification ? validation.replayVerification.passed : true);
-      validation.diffSha256 = diffSha256;
+      const inspected = inspectChangeSet({ worktree, task, policies });
+      scope = inspected.scope;
+      diff = inspected.diff;
+      validation = runWorktreeValidation({ worktree, task, scope, diff });
       rounds.push({ round, agentSummary: agentOutput?.summary, tokens: agentOutput?.tokens, providerTokens: agentOutput?.providerTokens, changedFiles: scope.files.map((file) => file.path), scopeAllowed: scope.allowed, validationPassed: validation.passed });
       if (!scope.allowed || validation.passed) break;
+    }
     }
     task.rounds = rounds;
     task.changedFiles = scope?.files || [];
@@ -396,14 +445,24 @@ async function main() {
       return;
     }
 
-    // Commit and push only after deterministic validation.
-    safeGit(['-c', 'user.name=OpenList Agent', '-c', 'user.email=openlist-agent@users.noreply.github.com', 'commit', '-m', `Fix ${task.incidentId || task.replayCase || task.taskId}`], worktree, { timeoutMs: 120000 });
-    const headSha = safeGit(['rev-parse', 'HEAD'], worktree).split('\n')[0];
-    askpassPush({ targetDir: worktree, repo: task.repo, branch: task.branchName, token });
+    // Commit and push only after deterministic validation. On resume the branch
+    // was already pushed by the failed run and is re-fetched for fresh checks.
+    let headSha;
+    if (task.resumedBranch) {
+      headSha = safeGit(['rev-parse', 'HEAD'], worktree).split('\n')[0];
+    } else {
+      safeGit(['-c', 'user.name=OpenList Agent', '-c', 'user.email=openlist-agent@users.noreply.github.com', 'commit', '-m', `Fix ${task.incidentId || task.replayCase || task.taskId}`], worktree, { timeoutMs: 120000 });
+      headSha = safeGit(['rev-parse', 'HEAD'], worktree).split('\n')[0];
+      askpassPush({ targetDir: worktree, repo: task.repo, branch: task.branchName, token });
+    }
 
     // Open or reuse the PR (private repo API).
     const existingPulls = await githubApi({ token, repo: task.repo, endpoint: `/pulls?head=${encodeURIComponent(task.repo.split('/')[0])}:${encodeURIComponent(task.branchName)}&state=open` });
     let pr = Array.isArray(existingPulls) ? existingPulls[0] : null;
+    if (pr) {
+      if (pr.base?.ref && pr.base.ref !== task.prBase) throw new Error(`Existing PR base ${pr.base.ref} does not match allowed base ${task.prBase}`);
+      if (pr.head?.sha && pr.head.sha !== headSha) throw new Error(`Existing PR head ${pr.head.sha} does not match validated branch commit ${headSha}`);
+    }
     if (!pr) {
       const bodyLines = [
         `Automated guarded engineering fix for ${task.isolatedReplay ? 'isolated historical replay' : 'incident'} \`${task.taskId}\`.`,
