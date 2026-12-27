@@ -185,6 +185,9 @@ test('Land-use zoning archive scorecard metric enforces green, amber and red hea
         legacyMapRequests24h: 1,
         manifestRequests24h: 24,
         tileRequests24h: 500,
+        fallbackEvents24h: 0,
+        analyticsEngineAvailable: true,
+        zonePathTelemetryAvailable: true,
         allowance24h: 5,
         unexpected: false,
         reason: null,
@@ -219,6 +222,8 @@ test('Land-use zoning archive scorecard metric enforces green, amber and red hea
   assert.equal(green.metric.value.r2WithinExpectedAllowance, true);
   assert.equal(green.metric.value.unexpectedLegacyFallback, false);
   assert.equal(green.metric.value.legacyMapRequests24h, 1);
+  assert.equal(green.metric.value.fallbackEvents24h, 0);
+  assert.equal(green.metric.value.analyticsEngineFallbackTelemetryAvailable, true);
   assert.equal(green.cause, null);
   assert.match(green.customerImpact, /validated national PMTiles archive/);
   assert.equal(green.metric.value.sharedBucket, 'openlist-property-boundaries');
@@ -230,12 +235,13 @@ test('Land-use zoning archive scorecard metric enforces green, amber and red hea
   const unexpectedFallback = evaluateZoningArchiveHealth(snapshot({
     cloudflare: {
       ...snapshot().cloudflare,
-      fallback: { ...snapshot().cloudflare.fallback, legacyMapRequests24h: 40, unexpected: true, reason: 'unexpected_legacy_map_fallback_while_archive_healthy' },
+      fallback: { ...snapshot().cloudflare.fallback, fallbackEvents24h: 40, legacyMapRequests24h: 41, unexpected: true, reason: 'unexpected_legacy_map_fallback_events' },
     },
   }), { now });
   assert.equal(unexpectedFallback.status, 'amber');
-  assert.match(unexpectedFallback.reason, /unexpected_legacy_map_fallback_while_archive_healthy/);
-  assert.match(unexpectedFallback.cause, /legacy \/api\/zoning\/map fallback requests exceeded/);
+  assert.match(unexpectedFallback.reason, /unexpected_legacy_map_fallback_events/);
+  assert.match(unexpectedFallback.cause, /customer legacy \/api\/zoning\/map fallback activity exceeded/);
+  assert.equal(unexpectedFallback.metric.value.fallbackEvents24h, 40);
   assert.match(unexpectedFallback.customerImpact, /remain available/);
   assert.match(unexpectedFallback.ownerAction, /Review/);
 
