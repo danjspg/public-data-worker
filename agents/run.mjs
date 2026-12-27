@@ -187,7 +187,7 @@ async function main() {
         });
         result = coordinator;
         findings = (coordinator.heartbeatFindings || []).map((finding) => ({ severity: finding.severity, message: `heartbeat ${finding.agentId} stale` }));
-        summary = `Coordinator: ${coordinator.staleRunsRecovered} stale run(s) recovered, ${coordinator.heartbeatFindings?.length || 0} heartbeat finding(s), ${coordinator.mergedIncidents?.length || 0} consolidated, ${coordinator.conflicts?.length || 0} conflict(s), ${coordinator.incidentProcessing?.length || 0} incident(s) processed.`;
+        summary = `Coordinator: ${coordinator.staleRunsRecovered} stale run(s) recovered, ${coordinator.heartbeatFindings?.length || 0} heartbeat finding(s), ${coordinator.mergedIncidents?.length || 0} consolidated, ${coordinator.conflicts?.length || 0} conflict(s), ${coordinator.incidentProcessing?.length || 0} incident(s) processed, ${coordinator.engineeringDispatch?.dispatched?.length || 0} engineering task(s) dispatched, ${coordinator.engineeringDispatch?.deferred?.length || 0} deferred.`;
         if (args.publish && coordinator.scorecard) {
           result.scorecardPublication = await publishScorecardIssue({ token: githubToken, repo, scorecard: coordinator.scorecard, policies });
         }

@@ -4,7 +4,7 @@ import { observeSignal, saveHealthSnapshot } from './runtime.mjs';
 import { hoursSince } from './config.mjs';
 import { readKillSwitch } from './budget.mjs';
 import { redactString } from './redact.mjs';
-import { createEngineeringTask, dispatchEngineeringTask } from './engineering.mjs';
+import { createEngineeringTask } from './engineering.mjs';
 
 async function fetchFailedRunJobs({ token, repo, runId, fetchImpl }) {
   if (!token || !runId) return null;
@@ -302,8 +302,10 @@ export async function evaluateDataOps({
           ownerAgent: 'incident-response', severity: existingIncident.severity, now, actor: 'data-workflow-operations',
           instructions: `Investigate and fix recurring workflow failure ${workflowFile} (${run.name || workflowFile}). Evidence: failed run ${run.id}.`, evidence: { incidentId: existingIncident.incidentId, workflowPath: run.workflowPath, workflowName: run.name, runId: run.id, failedJobs: jobs?.failedJobs || null },
         });
-        const dispatch = engineering.created ? await dispatchEngineeringTask({ store, task: engineering.task, env, token: githubToken, fetchImpl, now }) : null;
-        existingIncident.investigation = { ...(existingIncident.investigation || {}), engineeringTaskId: engineering.task.taskId, engineeringDispatch: dispatch };
+        const assignment = engineering.task.dispatch?.lastResult === 'dispatched'
+          ? engineering.task.dispatch
+          : { assignedTo: 'coordinator', status: 'pending', assignedAt: now.toISOString() };
+        existingIncident.investigation = { ...(existingIncident.investigation || {}), engineeringTaskId: engineering.task.taskId, engineeringDispatch: assignment };
         await store.put('agent_incident', existingIncident.incidentId, { input: { fingerprint: existingIncident.fingerprint, category: existingIncident.category, service: existingIncident.service }, result: existingIncident, status: 'completed', completedAt: now.toISOString() });
       }
     }

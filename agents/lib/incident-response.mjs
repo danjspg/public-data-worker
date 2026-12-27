@@ -2,7 +2,7 @@ import { getIncident, listIncidents, saveIncident, acknowledgeIncident, appendIn
 import { invokeBoundedModel, readKillSwitch, setControl } from './budget.mjs';
 import { redactString } from './redact.mjs';
 import { wrapUntrusted, sanitizeEvidence } from './untrusted.mjs';
-import { createEngineeringTask, dispatchEngineeringTask } from './engineering.mjs';
+import { createEngineeringTask } from './engineering.mjs';
 
 const ACTION_ENUM = ['none', 'retry_workflow', 'pause_bulk_processing', 'resume_bulk_processing', 'open_fix_pr', 'record_findings', 'request_owner_decision'];
 
@@ -155,7 +155,7 @@ export async function processIncidentQueue({
   const incidents = await listIncidents(store, { limit: 300 });
   const queue = incidents
     .map(({ record }) => record)
-    .filter((record) => isOpenIncident(record) && record.ownerAgent === 'incident-response' && !['verifying'].includes(record.status))
+    .filter((record) => isOpenIncident(record) && record.ownerAgent === 'incident-response' && !['verifying'].includes(record.status) && record.category !== 'replay_demonstration')
     .sort((a, b) => (Number(({ P0: 3, P1: 2, P2: 1 })[b.severity] || 0) - Number(({ P0: 3, P1: 2, P2: 1 }[a.severity] || 0))) || String(a.createdAt).localeCompare(String(b.createdAt)))
     .slice(0, maxIncidents);
 
@@ -297,10 +297,14 @@ export async function processIncidentQueue({
           instructions: `Investigate and fix the root cause of incident ${incident.incidentId} (${incident.title}) in ${targetRepo}. ${incident.summary || ''}`,
           evidence: { incidentId: incident.incidentId, title: incident.title, summary: incident.summary, category: incident.category, service: incident.service, workflowPath: incident.workflowPath, workflowRunId: incident.workflowRunId, evidence: incident.evidence },
         });
-        const dispatch = outcome.created ? await dispatchEngineeringTask({ store, task: outcome.task, env, token: githubToken, fetchImpl, now }) : outcome.task.dispatch || null;
+        // Coordinator is the single trusted orchestration dispatcher. The task is
+        // durably queued here and dispatched by the coordinator engineering sweep.
+        const assignment = outcome.task.dispatch?.lastResult === 'dispatched'
+          ? outcome.task.dispatch
+          : { assignedTo: 'coordinator', status: 'pending', assignedAt: now.toISOString() };
         incident.investigation.engineeringTaskId = outcome.task.taskId;
-        incident.investigation.engineeringDispatch = dispatch;
-        incident.timeline = [...(incident.timeline || []), { at: now.toISOString(), event: outcome.created ? 'engineering_task_created' : 'engineering_task_existing', agent: 'incident-response', detail: `task=${outcome.task.taskId} repo=${targetRepo} dispatch=${dispatch?.dispatched ? 'yes' : dispatch?.reason || 'pending'}` }].slice(-50);
+        incident.investigation.engineeringDispatch = assignment;
+        incident.timeline = [...(incident.timeline || []), { at: now.toISOString(), event: outcome.created ? 'engineering_task_created' : 'engineering_task_existing', agent: 'incident-response', detail: `task=${outcome.task.taskId} repo=${targetRepo} assigned_to=coordinator` }].slice(-50);
       }
       incident.timeline = [...(incident.timeline || []), { at: now.toISOString(), event: 'incident_triaged', agent: 'incident-response', detail: `model=${modelResult.ok ? 'used' : modelResult.reason || modelResult.status}` }].slice(-50);
       await saveIncident(store, incident, now);

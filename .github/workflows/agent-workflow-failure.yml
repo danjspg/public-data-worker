@@ -95,7 +95,6 @@ jobs:
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
       OPENCODE_CREDENTIAL_EXPIRES_AT: ${{ vars.OPENCODE_CREDENTIAL_EXPIRES_AT }}
-      OPENLIST_OPS_TOKEN: ${{ secrets.OPENLIST_OPS_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

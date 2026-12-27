@@ -825,6 +825,10 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   const recoveredVerifiedReplay = replayTasks.filter((task) => task.recoveryVerification?.passed === true).length;
   const failedEngineeringTasks = tasks.filter((task) => ['failed', 'validation_failed', 'scope_violation', 'merge_failed', 'review_changes_requested', 'blocked'].includes(task.status)).length;
   const suspendedOrBlocked = tasks.filter((task) => ['queued', 'running', 'awaiting_dispatch', 'awaiting_owner_approval'].includes(task.status)).length;
+  const autonomousVerifiedTasks = tasks.filter((task) => task.lifecycle?.fullyAutonomous === true && task.recoveryVerification?.passed === true).length;
+  const operatorAssistedTasks = tasks.filter((task) => task.lifecycle?.operatorAssisted === true || (!task.lifecycle && ['merged', 'verified'].includes(task.status))).length;
+  const awaitingDispatchTasks = tasks.filter((task) => task.status === 'awaiting_dispatch').length;
+  const deferredEngineeringTasks = tasks.filter((task) => task.deferral?.reason && ['queued', 'awaiting_dispatch', 'needs_dispatch'].includes(task.status)).length;
   const engineeringStatus = failedEngineeringTasks > 0 ? 'amber' : suspendedOrBlocked > 0 ? 'amber' : 'green';
   const engineering = {
     status: engineeringStatus,
@@ -832,12 +836,16 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     liveTasks: liveTasks.length,
     replayTasks: replayTasks.length,
     queuedOrRunning: liveTasks.filter((task) => ['queued', 'running', 'awaiting_dispatch'].includes(task.status)).length,
+    awaitingDispatchTasks,
+    deferredEngineeringTasks,
     codeFixesProduced,
     prsOpened,
     fixesIndependentlyReviewed: fixesReviewed,
     fixesMerged,
     fixesMergedToMain,
     fixesReplayedMerged: tasks.filter((task) => task.isolatedReplay === true && task.merge?.merged === true).length,
+    fullyAutonomousVerifiedTasks: autonomousVerifiedTasks,
+    operatorAssistedTasks,
     verifiedRecovery: recoveredVerified,
     verifiedRecoveryLive: recoveredVerifiedLive,
     verifiedRecoveryReplay: recoveredVerifiedReplay,
@@ -862,6 +870,20 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
         mergedToMain: task.merge?.merged === true && task.merge?.baseBranch === 'main',
         recoveryVerified: task.recoveryVerification?.passed === true,
         mergeEligible: task.mergeEligibility?.eligible ?? null,
+        dispatchActor: task.dispatch?.actor ?? null,
+        dispatchMethod: task.dispatch?.method ?? null,
+        dispatchAttempts: task.dispatch?.attempts ?? 0,
+        dispatchResult: task.dispatch?.lastResult ?? null,
+        deferralReason: task.deferral?.reason ?? null,
+        operatorAssistanceCount: Array.isArray(task.operatorAssistance) ? task.operatorAssistance.length : 0,
+        prCreatedByRunner: task.pr?.createdByRunner === true,
+        lifecycleMode: task.lifecycle?.fullyAutonomous === true
+          ? 'fully_autonomous'
+          : task.lifecycle?.operatorAssisted === true || task.lifecycle?.runtimeAutonomous === false
+            ? 'operator_assisted'
+            : task.pr && task.recoveryVerification?.passed
+              ? 'operator_assisted_or_legacy'
+              : 'in_progress_or_unverified',
         updatedAt: task.updatedAt || null,
       };
     }),
@@ -874,6 +896,10 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
       fixesMerged,
       fixesMergedToMain,
       fixesReplayedMerged: tasks.filter((task) => task.isolatedReplay === true && task.merge?.merged === true).length,
+      fullyAutonomousVerifiedTasks: autonomousVerifiedTasks,
+      operatorAssistedTasks,
+      awaitingDispatchTasks,
+      deferredEngineeringTasks,
       verifiedRecovery: recoveredVerified,
       verifiedRecoveryLive: recoveredVerifiedLive,
       verifiedRecoveryReplay: recoveredVerifiedReplay,
@@ -1095,7 +1121,7 @@ export function renderScorecardMarkdown(scorecard) {
     '',
     '## Autonomous engineering',
     '',
-    `- Tasks: ${scorecard.engineering?.totalTasks ?? 0} (live ${scorecard.engineering?.liveTasks ?? 0}, replay ${scorecard.engineering?.replayTasks ?? 0}); code fixes ${scorecard.engineering?.codeFixesProduced ?? 0}; PRs ${scorecard.engineering?.prsOpened ?? 0}; independently reviewed ${scorecard.engineering?.fixesIndependentlyReviewed ?? 0}; merged ${scorecard.engineering?.fixesMerged ?? 0} (main ${scorecard.engineering?.fixesMergedToMain ?? 0}); replay merged ${scorecard.engineering?.fixesReplayedMerged ?? 0}; verified recovery live ${scorecard.engineering?.verifiedRecoveryLive ?? 0} / replay ${scorecard.engineering?.verifiedRecoveryReplay ?? 0}`,
+    `- Tasks: ${scorecard.engineering?.totalTasks ?? 0} (live ${scorecard.engineering?.liveTasks ?? 0}, replay ${scorecard.engineering?.replayTasks ?? 0}); code fixes ${scorecard.engineering?.codeFixesProduced ?? 0}; PRs ${scorecard.engineering?.prsOpened ?? 0}; independently reviewed ${scorecard.engineering?.fixesIndependentlyReviewed ?? 0}; merged ${scorecard.engineering?.fixesMerged ?? 0} (main ${scorecard.engineering?.fixesMergedToMain ?? 0}); replay merged ${scorecard.engineering?.fixesReplayedMerged ?? 0}; verified recovery live ${scorecard.engineering?.verifiedRecoveryLive ?? 0} / replay ${scorecard.engineering?.verifiedRecoveryReplay ?? 0}; fully autonomous verified ${scorecard.engineering?.fullyAutonomousVerifiedTasks ?? 0}; operator-assisted ${scorecard.engineering?.operatorAssistedTasks ?? 0}; awaiting dispatch ${scorecard.engineering?.awaitingDispatchTasks ?? 0}; deferred ${scorecard.engineering?.deferredEngineeringTasks ?? 0}`,
     `- Production autonomous release: ${scorecard.engineering?.productionReleasePolicy?.autonomousEnabled ? 'enabled' : 'disabled (owner-controlled exact-SHA release)'}`,
     ...(scorecard.engineering?.recentTasks?.length ? scorecard.engineering.recentTasks.map((task) => `  - ${task.taskId} [${task.repo}] ${task.source}${task.isolatedReplay ? ' (replay)' : ''}: ${task.status}${task.prNumber ? ` PR #${task.prNumber}` : ''}${task.reviewDecision ? ` review=${task.reviewDecision}` : ''}${task.merged ? ` merged=${task.mergedToMain ? 'main' : 'replay-branch'}` : ''}${task.recoveryVerified ? ' recovery=verified' : ''}`) : []),
     '',

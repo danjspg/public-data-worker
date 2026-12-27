@@ -9,7 +9,7 @@ import { createPgStore, connectPgClient } from './lib/store.mjs';
 import { readKillSwitch, readBulkControl, setControl } from './lib/budget.mjs';
 import { checkInferenceAllowance, evaluateAllowanceGate, createInferenceClient, estimateCostUsd } from './lib/llm.mjs';
 import { runOpenCodeEngineering, runOpenCodeInference, validateModelName } from './lib/opencode-cli.mjs';
-import { buildEngineeringPrompt, evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility, evaluateReplayVerification, engineeringSummary } from './lib/engineering.mjs';
+import { buildEngineeringPrompt, evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility, evaluateReplayVerification, engineeringSummary, loadReplayCases } from './lib/engineering.mjs';
 import { getIncident, appendIncidentEvent, closeIncidentWithVerification, saveIncident } from './lib/incidents.mjs';
 import { redactString } from './lib/redact.mjs';
 import { wrapUntrusted, parseModelJson, sanitizeEvidence } from './lib/untrusted.mjs';
@@ -347,6 +347,8 @@ async function main() {
     if (kill.enabled) {
       task.status = 'awaiting_dispatch';
       task.lastError = 'kill_switch_enabled';
+      task.dispatch = { ...(task.dispatch || {}), lastResult: 'deferred_by_runner', lastReason: 'kill_switch_enabled', deferredAt: now.toISOString() };
+      task.updatedAt = now.toISOString();
       await store.put('agent_engineering_task', task.taskId, { input: taskRow.input, result: task, status: 'completed', completedAt: now.toISOString() });
       console.log(JSON.stringify({ ok: true, paused: true, reason: 'kill_switch_enabled', taskId: task.taskId }));
       return;
@@ -357,6 +359,7 @@ async function main() {
     if (!gate.allowed) {
       task.status = 'awaiting_dispatch';
       task.deferral = { reason: gate.reason, allowance: { available: allowance.available, maxPercent: allowance.maxPercent, remainingPercent: allowance.remainingPercent, resetsAt: allowance.resetsAt }, checkedAt: now.toISOString() };
+      task.dispatch = { ...(task.dispatch || {}), lastResult: 'deferred_by_runner', lastReason: gate.reason, deferredAt: now.toISOString() };
       task.updatedAt = now.toISOString();
       await store.put('agent_engineering_task', task.taskId, { input: taskRow.input, result: task, status: 'completed', completedAt: now.toISOString() });
       console.log(JSON.stringify({ ok: true, deferred: true, reason: gate.reason, taskId: task.taskId }));
@@ -431,6 +434,8 @@ async function main() {
       if (!budget.reservation.ok) {
         task.status = 'awaiting_dispatch';
         task.deferral = { reason: budget.reservation.reason || 'token_budget_exhausted', checkedAt: new Date().toISOString() };
+        task.dispatch = { ...(task.dispatch || {}), lastResult: 'deferred_by_runner', lastReason: task.deferral.reason, deferredAt: new Date().toISOString() };
+        task.updatedAt = new Date().toISOString();
         await store.put('agent_engineering_task', task.taskId, { input: taskRow.input, result: task, status: 'completed', completedAt: new Date().toISOString() });
         console.log(JSON.stringify({ ok: true, deferred: true, reason: task.deferral.reason, taskId: task.taskId }));
         return;
@@ -510,6 +515,7 @@ async function main() {
     // Open or reuse the PR (private repo API).
     const existingPulls = await githubApi({ token, repo: task.repo, endpoint: `/pulls?head=${encodeURIComponent(task.repo.split('/')[0])}:${encodeURIComponent(task.branchName)}&state=open` });
     let pr = Array.isArray(existingPulls) ? existingPulls[0] : null;
+    const reusedExistingPr = Boolean(pr);
     if (pr) {
       if (pr.base?.ref && pr.base.ref !== task.prBase) throw new Error(`Existing PR base ${pr.base.ref} does not match allowed base ${task.prBase}`);
       if (pr.head?.sha && pr.head.sha !== headSha) throw new Error(`Existing PR head ${pr.head.sha} does not match validated branch commit ${headSha}`);
@@ -533,7 +539,14 @@ async function main() {
       ];
       pr = await githubApi({ token, repo: task.repo, endpoint: '/pulls', method: 'POST', body: { title: `[Agent] ${task.title}`, head: task.branchName, base: task.prBase, body: bodyLines.join('\n'), draft: false } });
     }
-    task.pr = { number: pr.number, htmlUrl: pr.html_url, headSha: pr.head?.sha || headSha, baseBranch: task.prBase };
+    task.pr = {
+      number: pr.number,
+      htmlUrl: pr.html_url,
+      headSha: pr.head?.sha || headSha,
+      baseBranch: task.prBase,
+      createdByRunner: !reusedExistingPr,
+      creationMethod: reusedExistingPr ? 'existing_pr_reused' : 'github_api_pull_create',
+    };
     task.status = 'changes_ready';
     task.updatedAt = new Date().toISOString();
     await store.put('agent_engineering_task', task.taskId, { input: taskRow.input, result: task, status: 'completed', completedAt: task.updatedAt });
@@ -544,6 +557,8 @@ async function main() {
     if (!reviewBudget.reservation.ok) {
       task.status = 'awaiting_dispatch';
       task.deferral = { reason: reviewBudget.reservation.reason || 'review_token_budget_exhausted', checkedAt: new Date().toISOString() };
+      task.dispatch = { ...(task.dispatch || {}), lastResult: 'deferred_by_runner', lastReason: task.deferral.reason, deferredAt: new Date().toISOString() };
+      task.updatedAt = new Date().toISOString();
       await store.put('agent_engineering_task', task.taskId, { input: taskRow.input, result: task, status: 'completed', completedAt: task.updatedAt });
       console.log(JSON.stringify({ ok: true, deferred: true, reason: task.deferral.reason, taskId: task.taskId }));
       return;
@@ -635,32 +650,83 @@ async function main() {
 
     // Merge via API according to policy (replay branch for isolated replay; main only for eligible live low-risk task).
     const mergeResponse = await githubApi({ token, repo: task.repo, endpoint: `/pulls/${pr.number}/merge`, method: 'PUT', body: { merge_method: 'squash', commit_title: `[Agent] ${task.title} (#${pr.number})`, commit_message: `Automated guarded fix for ${task.taskId}; validated, independently reviewed, and merged under policy.` } });
-    task.merge = { merged: Boolean(mergeResponse?.merged), sha: mergeResponse?.sha || null, message: mergeResponse?.message || null, baseBranch: task.prBase, mergedAt: new Date().toISOString(), method: 'squash' };
+    task.merge = { merged: Boolean(mergeResponse?.merged), sha: mergeResponse?.sha || null, message: mergeResponse?.message || null, baseBranch: task.prBase, mergedAt: new Date().toISOString(), method: 'squash', performedBy: 'guarded-engineering-runner' };
     task.status = task.merge.merged ? 'merged' : 'merge_failed';
     task.productionRelease = mergeEligibility.productionRelease;
     if (task.isolatedReplay) task.productionRelease.releaseGuard = (() => {
-      const guard = run('node', ['scripts/cloudflare-production-release.mjs', '--sha', task.merge.sha || headSha], { cwd: targetDir, timeoutMs: 60000, env: {} });
-      return { attempted: true, refused: guard.status !== 0, exitCode: guard.status, detail: redactString(guard.combined || '').slice(0, 400), note: 'Plan-only exact-SHA guard invoked against isolated replay commit; no production token passed and no deployment occurred.' };
+      const askpassDir = path.join(os.tmpdir(), `openlist-release-guard-${Date.now()}`);
+      mkdirSync(askpassDir, { recursive: true });
+      const askpass = path.join(askpassDir, 'askpass.sh');
+      writeFileSync(askpass, '#!/bin/sh\ncase "$1" in *Username*) echo x-access-token ;; *) echo "$GIT_PUSH_TOKEN" ;; esac\n', { mode: 0o700 });
+      try { chmodSync(askpass, 0o700); } catch { /* windows */ }
+      try {
+        const guard = run('node', ['scripts/cloudflare-production-release.mjs', '--sha', task.merge.sha || headSha], {
+          cwd: targetDir,
+          timeoutMs: 60000,
+          env: { GIT_ASKPASS: askpass, GIT_ASKPASS_REQUIRE: 'force', GIT_TERMINAL_PROMPT: '0', GIT_PUSH_TOKEN: token },
+        });
+        return { attempted: true, refused: guard.status !== 0, exitCode: guard.status, detail: redactString(guard.combined || '').slice(0, 500), note: 'Plan-only exact-SHA guard invoked against isolated replay commit; no Cloudflare release token passed and no deployment occurred.' };
+      } finally {
+        rmSync(askpassDir, { recursive: true, force: true });
+      }
     })();
+    const operatorAssistance = Array.isArray(task.operatorAssistance) ? task.operatorAssistance : [];
+    const runtimeAutonomous = task.dispatch?.actor === 'coordinator'
+      && task.dispatch?.method === 'workflow_dispatch'
+      && task.pr?.createdByRunner === true
+      && operatorAssistance.length === 0
+      && review?.independent === true
+      && review?.decision === 'approved'
+      && task.merge?.performedBy === 'guarded-engineering-runner'
+      && validation?.passed === true;
+    task.lifecycle = {
+      seededBy: task.createdBy || null,
+      dispatchedBy: task.dispatch?.actor || null,
+      dispatchMethod: task.dispatch?.method || null,
+      dispatchWorkflow: task.dispatch?.workflow || null,
+      dispatchTokenEnv: task.dispatch?.tokenEnv || null,
+      prCreatedByRunner: task.pr?.createdByRunner === true,
+      operatorAssistanceCount: operatorAssistance.length,
+      independentReview: review?.independent === true && review?.reviewerAgent === 'quality-security',
+      mergePerformedByRunner: task.merge?.performedBy === 'guarded-engineering-runner',
+      recoveryVerified: task.recoveryVerification?.passed === true,
+      productionReleaseBlocked: task.productionRelease?.eligible === false,
+      runtimeAutonomous,
+      fullyAutonomous: runtimeAutonomous && task.merge?.merged === true && task.recoveryVerification?.passed === true,
+      operatorAssisted: !runtimeAutonomous,
+      pendingOwnerRelease: !task.isolatedReplay && task.merge?.merged === true && task.recoveryVerification?.passed !== true,
+      classifiedAt: new Date().toISOString(),
+    };
     task.updatedAt = new Date().toISOString();
     await store.put('agent_engineering_task', task.taskId, { input: taskRow.input, result: task, status: 'completed', completedAt: task.updatedAt });
 
     if (task.isolatedReplay && task.incidentId) {
       const incident = await getIncident(store, task.incidentId);
       if (incident) {
+        const replayDefinition = task.replayCase ? loadReplayCases()[task.replayCase] : null;
         await appendIncidentEvent(store, incident.incidentId, { event: 'engineering_fix_merged', agent: 'incident-response', detail: `Replay fix merged PR #${pr.number} at ${task.merge.sha}; independent review approved; replay verification ${task.recoveryVerification?.passed ? 'passed' : 'failed'}`, evidence: { taskId: task.taskId, prNumber: pr.number, mergeSha: task.merge.sha, files: task.changedFiles.map((f) => f.path) } });
         if (task.recoveryVerification?.passed && task.merge.merged) {
           await closeIncidentWithVerification(store, incident.incidentId, {
             verification: {
               outcome: 'verified',
-              method: 'historical_replay_recovery_verified_and_isolated_merge',
+              method: task.lifecycle.fullyAutonomous ? 'historical_replay_autonomous_recovery_verified_and_isolated_merge' : 'historical_replay_recovery_verified_and_isolated_merge',
               verifiedAt: new Date().toISOString(),
-              evidence: { replayCase: task.replayCase, originalFailureReproduced: validation.replayVerification?.checks?.some((check) => check.name === 'incident_output_reproduces_original_failure' && check.passed) === true, verifierChecks: validation.replayVerification?.checks, validationCommands: validation.commands.map((c) => ({ command: c.command, exitCode: c.exitCode })), independentReview: { reviewerAgent: review.reviewerAgent, decision: review.decision, diffSha256: review.diffSha256 }, mergedPr: pr.number, mergeSha: task.merge.sha, productionReleaseRefusedByExactShaGuard: task.productionRelease.releaseGuard?.refused === true },
+              evidence: {
+                replayCase: task.replayCase,
+                originalFailureReproduced: validation.replayVerification?.checks?.some((check) => ['incident_output_reproduces_original_failure', 'historical_defect_sample_valid'].includes(check.name) && check.passed) === true,
+                verifierChecks: validation.replayVerification?.checks,
+                validationCommands: validation.commands.map((c) => ({ command: c.command, exitCode: c.exitCode })),
+                independentReview: { reviewerAgent: review.reviewerAgent, decision: review.decision, diffSha256: review.diffSha256, independent: review.independent === true },
+                autonomy: task.lifecycle,
+                mergedPr: pr.number,
+                mergeSha: task.merge.sha,
+                productionReleaseRefusedByExactShaGuard: task.productionRelease.releaseGuard?.refused === true,
+              },
             },
             resolutionMode: 'replay_demonstration',
-            rootCause: 'Historical root cause corrected in isolated replay: development-link diagnostics contaminated the captured stdout consumed by apply-workflow selected-count extraction; regression tests added and verified.',
+            rootCause: replayDefinition?.resolutionRootCause || 'Historical root cause corrected in isolated replay with focused regression coverage.',
             rootCauseKey: `replay_demonstration:${task.replayCase}`,
-            preventionActions: [{ action: 'retain_regression_tests_and_run_guarded_engineering_for_similar_output_parsing_incidents', replayCase: task.replayCase }],
+            preventionActions: replayDefinition?.preventionActions || [{ action: 'retain_regression_tests_and_verify_guarded_replay_recovery', replayCase: task.replayCase }],
             agent: 'incident-response',
             now: new Date(),
           });

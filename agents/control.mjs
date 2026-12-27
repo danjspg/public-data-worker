@@ -105,6 +105,8 @@ async function main() {
       task.requeuedFrom = previousStatus;
       task.requeuedAt = now.toISOString();
       task.requeueReason = args.reason || 'operator_requeue';
+      task.operatorAssistance = [...(Array.isArray(task.operatorAssistance) ? task.operatorAssistance : []), { action: 'requeue-engineering-task', at: now.toISOString(), reason: task.requeueReason, previousStatus }];
+      task.dispatch = { ...(task.dispatch || {}), lastResult: 'operator_requeued', lastReason: task.requeueReason };
       task.updatedAt = now.toISOString();
       await store.put('agent_engineering_task', args.taskId, { input: row.input, result: task, status: 'completed', completedAt: task.updatedAt });
       console.log(JSON.stringify({ ok: true, action: 'requeue-engineering-task', taskId: args.taskId, previousStatus, status: 'queued' }));
@@ -124,6 +126,8 @@ async function main() {
       task.resumeReason = args.reason || 'operator_resume_after_protected_step_failure';
       task.previousError = task.lastError || null;
       task.lastError = null;
+      task.operatorAssistance = [...(Array.isArray(task.operatorAssistance) ? task.operatorAssistance : []), { action: 'resume-engineering-task', at: now.toISOString(), reason: task.resumeReason, previousStatus }];
+      task.dispatch = { ...(task.dispatch || {}), lastResult: 'operator_resume_requested', lastReason: task.resumeReason };
       task.updatedAt = now.toISOString();
       await store.put('agent_engineering_task', args.taskId, { input: row.input, result: task, status: 'completed', completedAt: task.updatedAt });
       console.log(JSON.stringify({ ok: true, action: 'resume-engineering-task', taskId: args.taskId, previousStatus, status: 'queued', branch: task.branchName }));
