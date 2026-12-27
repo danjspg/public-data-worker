@@ -170,6 +170,13 @@ test("zoning reconciliation requires source-minus-exclusions to equal exported a
   assert.throws(() => reconcileLayer({ layer: "gzt", snapshot, sourceLayer: { layerFingerprint: "e".repeat(64), featureCount: 100, sourceModifiedAt: "2026-10-22T14:27:29.010Z" }, detail, overview, quarantineReasons: {} }), /fingerprint/)
 })
 
+test("archive validation passes decoded MVT dependencies into the sample feature finder", () => {
+  const source = readFileSync(new URL("../src/zoning-archive/build.mjs", import.meta.url), "utf8")
+  assert.match(source, /async function findSampleFeatureInTile\(pmtiles, z, samples, \{ VectorTile, Pbf \}\)/)
+  assert.match(source, /findSampleFeatureInTile\(pmtiles, ZONING_ARCHIVE\.maxZoom, layerResults\[layer\]\.detail\.sampleFeatureKeys, \{ VectorTile, Pbf \}\)/)
+  assert.match(source, /findSampleFeatureInTile\(pmtiles, 7, overviewSamples, \{ VectorTile, Pbf \}\)/)
+})
+
 test("archive full-source key policy preserves duplicate RZLT PARCEL_ID geometries without changing default ingest", () => {
   const rzlt = { id: "rzlt_final_map", keyFields: ["PARCEL_ID"] }
   const gzt = { id: "gzt_current_zoning", keyFields: ["OBJECTID"] }

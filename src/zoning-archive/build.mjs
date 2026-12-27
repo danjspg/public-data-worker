@@ -354,7 +354,7 @@ function latToTileY(lat, z) {
   return Math.floor(((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * 2 ** z)
 }
 
-async function findSampleFeatureInTile(pmtiles, z, samples) {
+async function findSampleFeatureInTile(pmtiles, z, samples, { VectorTile, Pbf }) {
   const tried = []
   for (const sample of samples.slice(0, 8)) {
     const cx = lonToTileX(sample.lon, z)
@@ -392,10 +392,10 @@ async function validateArchive({ archivePath, layerResults }) {
   try { metadata = await pmtiles.getMetadata() } catch {}
   const checks = {}
   for (const layer of ZONING_ARCHIVE.layers) {
-    const detailSample = await findSampleFeatureInTile(pmtiles, ZONING_ARCHIVE.maxZoom, layerResults[layer].detail.sampleFeatureKeys)
+    const detailSample = await findSampleFeatureInTile(pmtiles, ZONING_ARCHIVE.maxZoom, layerResults[layer].detail.sampleFeatureKeys, { VectorTile, Pbf })
     const overviewSamples = layerResults[layer].overview.firstSample ? [layerResults[layer].overview.firstSample] : []
     if (!overviewSamples.length) throw new Error(`zoning ${layer}: no overview sample coordinate`)
-    const overviewSample = await findSampleFeatureInTile(pmtiles, 7, overviewSamples)
+    const overviewSample = await findSampleFeatureInTile(pmtiles, 7, overviewSamples, { VectorTile, Pbf })
     checks[layer] = { detail: detailSample, overview: overviewSample }
   }
   return {
