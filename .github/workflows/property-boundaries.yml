@@ -215,6 +215,8 @@ jobs:
         with:
           name: property-boundaries-${{ inputs.scope || 'national' }}-${{ inputs.artifact_run_id || github.run_id }}
           path: ${{ runner.temp }}/pb-out
+          run-id: ${{ inputs.artifact_run_id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Download previous manifest (if any)
         run: |
           set -euo pipefail
