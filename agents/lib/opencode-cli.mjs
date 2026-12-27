@@ -38,6 +38,45 @@ export function buildRestrictedOpenCodeConfig({ model, agent = 'openlist-json' }
   };
 }
 
+function editResourceForPrefix(prefix) {
+  const normalized = String(prefix || '').replace(/\\/g, '/');
+  if (normalized.endsWith('/')) return `${normalized}**`;
+  return normalized;
+}
+
+export function buildEngineeringOpenCodeConfig({ model, agent = 'openlist-engineering', allowedPathPrefixes = [], maxSteps = 35 } = {}) {
+  const safeModel = validateModelName(model);
+  const permissions = [
+    { action: '*', resource: '*', effect: 'deny' },
+    { action: 'read', resource: '*', effect: 'allow' },
+    { action: 'glob', resource: '*', effect: 'allow' },
+    { action: 'grep', resource: '*', effect: 'allow' },
+    { action: 'external_directory', resource: '*', effect: 'deny' },
+    { action: 'read', resource: '*.env', effect: 'deny' },
+    { action: 'read', resource: '*.env.*', effect: 'deny' },
+    { action: 'read', resource: '.git/*', effect: 'deny' },
+    { action: 'read', resource: '*/.git/*', effect: 'deny' },
+    ...allowedPathPrefixes.map((prefix) => ({ action: 'edit', resource: editResourceForPrefix(prefix), effect: 'allow' })),
+  ];
+  return {
+    $schema: 'https://opencode.ai/config.json',
+    model: safeModel,
+    default_agent: agent,
+    snapshots: false,
+    permissions,
+    agents: {
+      [agent]: {
+        description: 'Guarded OpenList engineering agent: read/edit/glob/grep only in isolated worktree, no shell/network/subagents.',
+        mode: 'primary',
+        model: safeModel,
+        steps: Math.max(5, Math.min(Number(maxSteps) || 35, 60)),
+        system: 'You are an OpenList engineering agent working in an isolated repository worktree. You may only inspect and edit allowed source/test files. Shell, network, web, subagents and external directories are denied. Identify the root cause, make a minimal scoped fix, add regression tests, never weaken safeguards or expose secrets.',
+        permissions,
+      },
+    },
+  };
+}
+
 export function buildIsolatedOpenCodeEnv({ baseEnv = process.env, apiKey, dataRoot, provider = 'opencode' }) {
   const env = {};
   for (const key of SAFE_ENV_KEYS) {
@@ -184,6 +223,82 @@ export async function runOpenCodeInference({
       usage: parsed.usage,
       costUsd: parsed.providerCostUsd,
       providerCostUsd: parsed.providerCostUsd,
+      receivedAt: new Date().toISOString(),
+    };
+  } finally {
+    await rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function runOpenCodeEngineering({
+  projectDir,
+  messages,
+  model,
+  apiKey,
+  allowedPathPrefixes = [],
+  agent = 'openlist-engineering',
+  maxSteps = 35,
+  timeoutMs = 900000,
+  baseEnv = process.env,
+  spawnImpl = spawn,
+  cliBin = null,
+} = {}) {
+  const safeModel = validateModelName(model);
+  if (!apiKey) throw new Error('OPENCODE_API_KEY is required for OpenCode engineering execution');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'openlist-engineering-'));
+  try {
+    for (const dir of ['data', 'config/opencode', 'cache', 'state']) await mkdir(path.join(root, dir), { recursive: true });
+    const config = buildEngineeringOpenCodeConfig({ model: safeModel, agent, allowedPathPrefixes, maxSteps });
+    await writeFile(path.join(root, 'config', 'opencode', 'opencode.json'), JSON.stringify(config, null, 2), 'utf8');
+    const env = buildIsolatedOpenCodeEnv({ baseEnv, apiKey, dataRoot: root });
+    env.XDG_CONFIG_HOME = path.join(root, 'config');
+    env.XDG_DATA_HOME = path.join(root, 'data');
+    env.XDG_CACHE_HOME = path.join(root, 'cache');
+    env.XDG_STATE_HOME = path.join(root, 'state');
+    const prompt = messages.map((message) => `[${String(message.role || 'user').toUpperCase()}]\n${String(message.content || '')}`).join('\n\n');
+    const bin = cliBin || baseEnv.OPENCODE_CLI_BIN || (process.platform === 'win32' ? 'opencode.cmd' : 'opencode');
+    const args = ['run', '--standalone', '--archived', '--format', 'json', '--model', safeModel, '--agent', agent, 'Work on the repository task in the stdin block. Use only read/edit/glob/grep tools within the worktree. Do not use shell or network.'];
+    const useShell = process.platform === 'win32' && !String(bin).toLowerCase().endsWith('.exe');
+    const result = await new Promise((resolve) => {
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      const child = spawnImpl(bin, args, { cwd: projectDir, env, shell: useShell, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      const finish = (outcome) => { if (settled) return; settled = true; clearTimeout(timer); resolve(outcome); };
+      const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } finish({ code: null, signal: 'timeout', stdout, stderr }); }, Math.max(1000, Number(timeoutMs) || 900000));
+      child.stdout?.on('data', (chunk) => { if (stdout.length < 8 * 1024 * 1024) stdout += chunk.toString('utf8'); });
+      child.stderr?.on('data', (chunk) => { if (stderr.length < 1024 * 1024) stderr += chunk.toString('utf8'); });
+      child.on('error', (error) => finish({ code: null, signal: null, stdout, stderr: `${stderr}\n${error.message}` }));
+      child.on('close', (code, signal) => finish({ code, signal, stdout, stderr }));
+      try { child.stdin?.end(prompt); } catch { /* handled */ }
+    });
+    const scrub = (value) => redactString(String(value || '')).split(apiKey).join('[redacted-token]').slice(0, 2000);
+    if (result.signal === 'timeout') { const error = new Error('OpenCode engineering execution timed out'); error.code = 'OPENCODE_ENGINEERING_TIMEOUT'; throw error; }
+    const parsed = parseOpenCodeJsonl(result.stdout);
+    const toolEvents = [];
+    for (const line of String(result.stdout || '').split(/\r?\n/)) {
+      try {
+        const event = JSON.parse(line);
+        if (event.type === 'tool_use' || event.type === 'tool') toolEvents.push({ type: event.type, tool: event.part?.tool || event.part?.name || null });
+        if (event.type === 'tool_result' || event.type === 'tool') { /* count only */ }
+      } catch { /* ignore */ }
+    }
+    if (result.code !== 0 || !parsed.content.trim()) {
+      const detail = parsed.errors.join('; ') || scrub(result.stderr) || scrub(result.stdout).slice(-500) || 'empty response';
+      const error = new Error(`OpenCode engineering run failed (exit ${result.code}): ${detail}`);
+      error.parsed = parsed;
+      error.code = 'OPENCODE_ENGINEERING_FAILED';
+      throw error;
+    }
+    return {
+      content: parsed.content,
+      model: safeModel,
+      provider: 'opencode-go',
+      sessionId: parsed.sessionId,
+      usage: parsed.usage,
+      costUsd: parsed.providerCostUsd,
+      providerCostUsd: parsed.providerCostUsd,
+      toolEvents,
       receivedAt: new Date().toISOString(),
     };
   } finally {

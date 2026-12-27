@@ -1,0 +1,53 @@
+name: OpenList agent guarded engineering
+
+# Guarded autonomous engineering task execution for public-data-worker.
+# Coding agent runs in an isolated git worktree with no shell/tools beyond
+# read/edit/glob/grep and a scrubbed environment. Validation, PR creation,
+# independent review, merge eligibility and release guards are deterministic harness steps.
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: "Durable engineering task id from Worker Postgres"
+        required: true
+        type: string
+  repository_dispatch:
+    types: [openlist-engineering-task]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: read
+
+concurrency:
+  group: openlist-agent-runtime-engineering
+  cancel-in-progress: false
+
+jobs:
+  engineering:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TZ: UTC
+      AGENT_KILL_SWITCH: ${{ vars.AGENT_KILL_SWITCH }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      OPENCODE_CREDENTIAL_EXPIRES_AT: ${{ vars.OPENCODE_CREDENTIAL_EXPIRES_AT }}
+      ENGINEERING_TASK_ID: ${{ inputs.task_id || github.event.client_payload.task_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install runtime database dependency
+        run: npm install --no-audit --no-fund
+      - uses: ./.github/actions/setup-opencode
+      - name: Run guarded engineering task
+        run: node agents/engineering-runner.mjs --task-id "$ENGINEERING_TASK_ID" --target-dir "$GITHUB_WORKSPACE" --runner-dir "$GITHUB_WORKSPACE" --repo "$GITHUB_REPOSITORY"

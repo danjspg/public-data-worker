@@ -4,18 +4,21 @@ import { createPgStore, createMemoryStore, connectPgClient } from './lib/store.m
 import { readKillSwitch, readBulkControl, setControl, budgetSummary } from './lib/budget.mjs';
 import { buildScorecard, renderScorecardMarkdown } from './lib/metrics.mjs';
 import { listIncidents, isOpenIncident, getIncident, closeIncidentWithVerification } from './lib/incidents.mjs';
+import { createReplayTask, engineeringSummary } from './lib/engineering.mjs';
 import { redactString } from './lib/redact.mjs';
 
 function parseArgs(argv) {
-  const args = { action: 'status', reason: '', limit: 20, incidentId: '', verificationMethod: '' };
+  const args = { action: 'status', reason: '', limit: 20, incidentId: '', verificationMethod: '', replayCase: '', taskId: '' };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--action') args.action = argv[++i];
     else if (argv[i] === '--reason') args.reason = argv[++i];
     else if (argv[i] === '--limit') args.limit = Number(argv[++i]);
     else if (argv[i] === '--incident-id') args.incidentId = argv[++i];
     else if (argv[i] === '--verification-method') args.verificationMethod = argv[++i];
+    else if (argv[i] === '--replay-case') args.replayCase = argv[++i];
+    else if (argv[i] === '--task-id') args.taskId = argv[++i];
     else if (argv[i] === '--help' || argv[i] === '-h') {
-      console.log('Usage: node agents/control.mjs --action <status|kill|restore|pause|resume|incidents|scorecard|register|resolve-incident> [--incident-id ID --verification-method METHOD --reason TEXT] [--limit N]');
+      console.log('Usage: node agents/control.mjs --action <status|kill|restore|pause|resume|incidents|scorecard|register|resolve-incident|create-replay-task> [--incident-id ID --verification-method METHOD --reason TEXT] [--replay-case CASE --task-id ID] [--limit N]');
       process.exit(0);
     }
   }
@@ -84,6 +87,12 @@ async function main() {
       console.log(JSON.stringify({ ok: true, action: 'resolve-incident', incidentId: record.incidentId, verification: record.verification.method, rootCauseKey: record.rootCauseKey }));
       return;
     }
+    if (args.action === 'create-replay-task') {
+      if (!args.replayCase) throw new Error('create-replay-task requires --replay-case');
+      const outcome = await createReplayTask({ store, policies, replayCase: args.replayCase, taskId: args.taskId || null, actor: 'operator-control', now });
+      console.log(JSON.stringify({ ok: true, action: 'create-replay-task', created: outcome.created, task: outcome.task, summary: engineeringSummary({ result: outcome.task }), incidentId: outcome.incident.incidentId }));
+      return;
+    }
     if (args.action === 'incidents') {
       const incidents = await listIncidents(store, { limit: Math.max(1, Math.min(args.limit, 100)) });
       const summary = incidents.map(({ record }) => ({
@@ -113,10 +122,11 @@ async function main() {
       return;
     }
     if (args.action === 'register') {
-      const [incidents, runs, heartbeats] = await Promise.all([
+      const [incidents, runs, heartbeats, engineeringTasks] = await Promise.all([
         listIncidents(store, { limit: 100 }),
         store.list('agent_run', { limit: 50 }),
         store.list('agent_heartbeat', { limit: 50 }),
+        store.list('agent_engineering_task', { limit: 50 }),
       ]);
       console.log(JSON.stringify({
         generatedAt: now.toISOString(),
@@ -125,6 +135,7 @@ async function main() {
         budget: await budgetSummary({ store, policies, now, env }),
         heartbeats: heartbeats.map((row) => ({ agentId: row.workKey, ...row.result })),
         recentRuns: runs.slice(0, 20).map((row) => ({ runId: row.workKey, agentId: row.result?.agentId, status: row.result?.status, trigger: row.result?.trigger, startedAt: row.result?.startedAt, finishedAt: row.result?.finishedAt, summary: row.result?.summary })),
+        engineeringTasks: engineeringTasks.map((row) => engineeringSummary(row)),
         openIncidents: incidents.filter(({ record }) => isOpenIncident(record)).map(({ record }) => ({ incidentId: record.incidentId, severity: record.severity, status: record.status, ownerAgent: record.ownerAgent, category: record.category, service: record.service, detectedAt: record.detectedAt, title: record.title })),
       }, null, 2));
       return;

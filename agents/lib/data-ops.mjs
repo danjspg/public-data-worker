@@ -4,6 +4,7 @@ import { observeSignal, saveHealthSnapshot } from './runtime.mjs';
 import { hoursSince } from './config.mjs';
 import { readKillSwitch } from './budget.mjs';
 import { redactString } from './redact.mjs';
+import { createEngineeringTask, dispatchEngineeringTask } from './engineering.mjs';
 
 async function fetchFailedRunJobs({ token, repo, runId, fetchImpl }) {
   if (!token || !runId) return null;
@@ -290,6 +291,22 @@ export async function evaluateDataOps({
       },
     });
     incidents.push({ action: result.action, incidentId: result.record.incidentId, severity: result.record.severity });
+
+    // Data & Workflow agent may enqueue a guarded engineering task for recurring
+    // workflow failures (same agent-owned repo) assigned to Incident Response for implementation.
+    if (policies?.engineering?.enabled === true && (occurrence >= 2 || result.record.severity === 'P1')) {
+      const existingIncident = (await listIncidents(store)).map((entry) => entry.record).find((entry) => entry.incidentId === result.record.incidentId);
+      if (existingIncident && !existingIncident.investigation?.engineeringTaskId) {
+        const engineering = await createEngineeringTask({
+          store, policies, incident: existingIncident, repo: 'danjspg/public-data-worker', source: 'incident',
+          ownerAgent: 'incident-response', severity: existingIncident.severity, now, actor: 'data-workflow-operations',
+          instructions: `Investigate and fix recurring workflow failure ${workflowFile} (${run.name || workflowFile}). Evidence: failed run ${run.id}.`, evidence: { incidentId: existingIncident.incidentId, workflowPath: run.workflowPath, workflowName: run.name, runId: run.id, failedJobs: jobs?.failedJobs || null },
+        });
+        const dispatch = engineering.created ? await dispatchEngineeringTask({ store, task: engineering.task, env, token: githubToken, fetchImpl, now }) : null;
+        existingIncident.investigation = { ...(existingIncident.investigation || {}), engineeringTaskId: engineering.task.taskId, engineeringDispatch: dispatch };
+        await store.put('agent_incident', existingIncident.incidentId, { input: { fingerprint: existingIncident.fingerprint, category: existingIncident.category, service: existingIncident.service }, result: existingIncident, status: 'completed', completedAt: now.toISOString() });
+      }
+    }
 
     let remediation = null;
     const incident = result.record;

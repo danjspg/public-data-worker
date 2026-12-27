@@ -87,6 +87,16 @@ No schema migration is needed; state is namespaced by `job_type`:
 
 Public redacted artefacts/reports are also mirrored in rolling GitHub issues (`agents/lib/publish.mjs`) for the owner-facing Morning Scorecard; confidential detail stays private.
 
+## Guarded autonomous engineering (Phase 2)
+
+Routine diagnosis/review remains tool-denying JSON mode. For incidents requiring code changes, the Incident Response and Data & Workflow agents may enqueue a durable `agent_engineering_task`. The task is executed by `agents/engineering-runner.mjs` with strict separation:
+
+- Coding agent: OpenCode CLI `--standalone --archived --format json` with custom `openlist-engineering` agent confined to an isolated ephemeral git worktree; permissions allow only `read`, `edit`, `glob`, `grep` inside task-allowed paths. Shell, network, web, subagents and external directories are denied. Environment is scrubbed of GitHub/database/Cloudflare/other secrets and only `OPENCODE_API_KEY` + safe runtime vars are passed.
+- Harness (deterministic, outside the agent): stages/diffs changes, enforces scope/forbidden-path/line/file limits, audits workflow diffs (no permission/secret/trigger changes), runs fixed validation commands plus replay recovery verification in a scrubbed environment, commits and pushes via an askpass helper, opens a PR, runs an independent tool-denying quality-security code review of the actual diff, evaluates merge eligibility, and only merges eligible low-risk changes. P0/restricted paths require owner approval. Production release stays disabled/owner-controlled (`engineering.productionRelease.autonomousEnabled=false`) because the existing Cloudflare exact-SHA release token/gates are not exposed to agents.
+- Private OpenList source is executed only in the private `danjspg/openlist` workflow `.github/workflows/agent-engineering.yml` on an ephemeral GitHub runner; public-data-worker contains the runner/orchestration code, not private source or private diffs. Private workflow failure telemetry/release verification/rate-limit/edge health flow back via `.github/workflows/agent-operations-telemetry.yml` into the private Worker Postgres register.
+- Trigger: public-data-worker dispatches `agent-engineering.yml` for public repo tasks; private OpenList tasks are dispatched via `repository_dispatch` when `OPENLIST_OPS_TOKEN` is configured, or manually via `workflow_dispatch` with the `task_id` (precise owner instructions in `agents/README.md`/handover).
+- Historical replay: `agents/replay-cases.json` defines sanitized replay fixtures; `control.mjs --action create-replay-task --replay-case <case> --task-id <id>` creates a replay incident/task. Isolated replay PRs target `replay/*` branches only; recovery verification never counts as a live autonomous resolution.
+
 ## Running locally and validation
 
 Offline controlled fixtures (no network, no credentials):

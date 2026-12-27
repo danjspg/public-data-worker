@@ -33,12 +33,41 @@ function metric(id, label, value, status, reason, extra = {}) {
   return { id, label, value, status, reason: reason || null, ...extra };
 }
 
+function rateLimitingSummary(cloudflare, authoritativeFresh) {
+  if (authoritativeFresh) {
+    const c = cloudflare.rateLimit || {};
+    return {
+      source: cloudflare.source,
+      window: c.window || null,
+      observedEvents: c.observedEvents ?? null,
+      weightedBlockedRequests: Number(c.weightedRequests || 0),
+      uniqueAffectedIpDigests: c.uniqueIps ?? null,
+      effectiveEvidence: c.effectiveEvidence || null,
+      suspectedLegitimateUserImpact: c.suspectedLegitimateUserImpact || null,
+      mostAffectedRoutes: (c.mostAffectedRoutes || []).slice(0, 8),
+      sevenDayWeightedBlockedRequests: Number(c.currentSevenDays?.weightedRequests || 0),
+      previousSevenDayWeightedBlockedRequests: Number(c.previousSevenDays?.weightedRequests || 0),
+      sevenDayChangePct: c.currentSevenDays?.comparedWithPreviousSevenDays?.changePct ?? null,
+    };
+  }
+  return {
+    boundedSampleRows: cloudflare.rateLimit?.boundedSampleRows ?? null,
+    sampled: cloudflare.rateLimit?.sampled ?? null,
+    weightedBlockedRequests: cloudflare.rateLimit?.weightedBlockedRequests ?? null,
+    error1015SampleRows: cloudflare.rateLimit?.error1015SampleRows ?? null,
+    http429Requests: cloudflare.http?.byStatus?.['429'] ?? null,
+    http5xxRequests: Object.entries(cloudflare.http?.byStatus || {}).filter(([status]) => Number(status) >= 500).reduce((sum, [, count]) => sum + count, 0),
+  };
+}
+
 function computeIncidentMetrics(incidents, now, { monitoringHealthy }) {
   const nowMs = now.getTime();
   const all = incidents.map(({ record }) => record).filter(Boolean);
-  const last24 = all.filter((record) => inWindow(record.detectedAt, nowMs, 24));
-  const last7d = all.filter((record) => inWindow(record.detectedAt, nowMs, 168));
-  const last28d = all.filter((record) => inWindow(record.detectedAt, nowMs, 672));
+  const replayIncidents = all.filter((record) => record.category === 'replay_demonstration');
+  const live = all.filter((record) => record.category !== 'replay_demonstration');
+  const last24 = live.filter((record) => inWindow(record.detectedAt, nowMs, 24));
+  const last7d = live.filter((record) => inWindow(record.detectedAt, nowMs, 168));
+  const last28d = live.filter((record) => inWindow(record.detectedAt, nowMs, 672));
   const open = all.filter(isOpenIncident);
   const bySeverityOpen = { P0: 0, P1: 0, P2: 0 };
   for (const record of open) bySeverityOpen[record.severity] = (bySeverityOpen[record.severity] || 0) + 1;
@@ -60,7 +89,7 @@ function computeIncidentMetrics(incidents, now, { monitoringHealthy }) {
   });
   const mttaSamples = last28d.map((record) => {
     const detected = parseDate(record.detectedAt);
-    const ack = parseDate(record.acknowledgedAt);
+    const ack = parseDate(record.acknowledgedAt || (record.ownerAgent !== 'incident-response' ? record.createdAt || record.detectedAt : null));
     return detected !== null && ack !== null ? Math.max(0, ack - detected) : null;
   });
   const mttrSamples = last28d.filter((record) => record.verification?.outcome === 'verified' && parseDate(record.resolvedAt)).map((record) => {
@@ -112,9 +141,12 @@ function computeIncidentMetrics(incidents, now, { monitoringHealthy }) {
   const recurringStatus = recurring.length < recurringPrev ? 'green' : recurring.length > recurringPrev ? 'red' : recurring.length === 0 ? 'green' : 'amber';
   const sameRootP0P1 = recurring.some(([key]) => all.some((record) => record.rootCauseKey === key && ['P0', 'P1'].includes(record.severity) && inWindow(record.detectedAt, nowMs, 14 * 24)));
 
-  const detectedStatus = last24.some((record) => record.severity === 'P0') || bySeverity7d.P0 > 0
+  const investigated24 = last24.filter((record) => record.investigation || ['acknowledged', 'investigating', 'verifying', 'watching'].includes(record.status) || record.acknowledgedAt);
+  const investigated7d = last7d.filter((record) => record.investigation || ['acknowledged', 'investigating', 'verifying', 'watching'].includes(record.status) || record.acknowledgedAt);
+  const live24 = last24;
+  const detectedStatus = live24.some((record) => record.severity === 'P0') || bySeverity7d.P0 > 0
     ? 'red'
-    : last24.filter((record) => record.severity === 'P1').length >= 2 ? 'amber' : 'green';
+    : live24.filter((record) => record.severity === 'P1').length >= 2 ? 'amber' : 'green';
   const severityStatus = bySeverityOpen.P0 > 0 || bySeverityOpen.P1 > 0 ? 'red' : bySeverityOpen.P2 > 0 ? 'amber' : 'green';
   const autonomousStatus = unverifiedClosures.length > 0 ? 'red' : autonomousResolved.length > 0 ? 'green' : last24.length === 0 ? 'green' : 'amber';
   const ownerTrendStatus = ownerInterventions.length === 0 ? 'green' : ownerInterventions28.length > ownerInterventions.length ? 'red' : 'amber';
@@ -125,6 +157,10 @@ function computeIncidentMetrics(incidents, now, { monitoringHealthy }) {
     detected24h: last24.length,
     detected7d: last7d.length,
     detected28d: last28d.length,
+    liveDetected24h: live24.length,
+    replayIncidents: replayIncidents.length,
+    investigated24h: investigated24.length,
+    investigated7d: investigated7d.length,
     bySeverity24h: { P0: last24.filter((r) => r.severity === 'P0').length, P1: last24.filter((r) => r.severity === 'P1').length, P2: last24.filter((r) => r.severity === 'P2').length },
     bySeverity7d,
     bySeverityOpen,
@@ -146,7 +182,8 @@ function computeIncidentMetrics(incidents, now, { monitoringHealthy }) {
     recurring: { current14d: recurring.length, previous14d: recurringPrev, keys: recurring.map(([key, count]) => ({ key, count })).slice(0, 10) },
     mttd, mtta, mttr,
     metrics: {
-      production_incidents_detected: metric('production_incidents_detected', 'Production incidents detected', { last24h: last24.length, last7d: last7d.length }, detectedStatus, detectedStatus === 'red' ? 'P0 incident detected in window' : null),
+      production_incidents_detected: metric('production_incidents_detected', 'Production incidents detected', { last24h: last24.length, last7d: last7d.length, liveLast24h: live24.length }, detectedStatus, detectedStatus === 'red' ? 'P0 incident detected in window' : null),
+      incidents_investigated: metric('incidents_investigated', 'Incidents investigated', { last24h: investigated24.length, last7d: investigated7d.length, detected24h: last24.length }, last24.some((record) => !investigated24.includes(record)) ? 'amber' : 'green', last24.some((record) => !investigated24.includes(record)) ? 'some detected incidents lack investigation evidence' : null),
       incidents_by_severity: metric('incidents_by_severity', 'Incidents by severity', { open: bySeverityOpen, last7d: bySeverity7d, last24h: { P0: last24.filter((r) => r.severity === 'P0').length, P1: last24.filter((r) => r.severity === 'P1').length, P2: last24.filter((r) => r.severity === 'P2').length } }, severityStatus),
       incidents_autonomously_resolved: metric('incidents_autonomously_resolved', 'Incidents autonomously resolved', { last7d: autonomousResolved.length, unverifiedClosures: unverifiedClosures.length }, autonomousStatus, unverifiedClosures.length ? 'closure without verification detected' : (last24.length && !autonomousResolved.length ? 'incidents present but none autonomously resolved yet' : null)),
       owner_interventions: metric('owner_interventions', 'Incidents requiring owner intervention', { last7d: ownerInterventions.length, last28d: ownerInterventions28.length }, ownerTrendStatus),
@@ -225,7 +262,7 @@ function agentStatusFor({ agent, heartbeat, runs, now }) {
 }
 
 export async function buildScorecard({ store, registry, policies, metricDefinitions, now = new Date(), env = process.env, extras = {} } = {}) {
-  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, budget] = await Promise.all([
+  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, engineeringRows, cloudflareAuthoritativeRow, cloudflareHealthRow, releaseVerificationRow, privateWorkflowsRow, dailyMetricsRows, budget] = await Promise.all([
     store.list('agent_incident', { limit: 1000 }),
     store.list('agent_run', { limit: 2000 }),
     store.list('agent_heartbeat', { limit: 100 }),
@@ -234,6 +271,12 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     store.list('agent_health', { limit: 30 }),
     store.list('agent_usage', { limit: 1000 }),
     store.get('agent_health', 'latest:opencode_usage'),
+    store.list('agent_engineering_task', { limit: 500 }),
+    store.get('agent_health', 'latest:cloudflare_authoritative'),
+    store.get('agent_health', 'latest:cloudflare_health'),
+    store.get('agent_health', 'latest:release_verification'),
+    store.get('agent_health', 'latest:private_workflows'),
+    store.list('agent_metrics', { limit: 30 }),
     budgetSummary({ store, policies, now, env }),
   ]);
   const incidents = incidentRows.map((row) => ({ row, record: row.result || {} }));
@@ -268,9 +311,26 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   else if (customerIncidents.some(({ record }) => record.severity === 'P0' || record.severity === 'P1') || customerFindings.some((finding) => finding.severity === 'critical')) customerStatus = 'red';
   else if (probeStatuses.length && probesOk === 0) customerStatus = 'unavailable';
   else if (customerFindings.some((finding) => finding.severity === 'warning') || probeUnavailable > 0) customerStatus = 'amber';
+  const edgeHealth = cloudflareHealthRow?.result || null;
+  const edgeHealthFresh = edgeHealth?.available === true && edgeHealth?.checkedAt && hoursSince(edgeHealth.checkedAt, now) <= 36;
+  if (edgeHealthFresh && edgeHealth.serverErrors5xx === 0 && Number(edgeHealth.rateLimit429 || 0) === 0 && probeStatuses.length && probeStatuses.some((probe) => probe.edgeChallenge)) {
+    customerStatus = customerStatus === 'amber' && (reliabilityHealth?.findings || []).every((finding) => finding.code === 'probe_unavailable') ? 'amber' : customerStatus;
+  }
   const customerFacing = {
     status: customerStatus,
     available: Boolean(reliabilityHealth),
+    edgeHealth: edgeHealthFresh ? {
+      available: true,
+      source: edgeHealth.source,
+      checkedAt: edgeHealth.checkedAt,
+      window: edgeHealth.window,
+      requests: edgeHealth.requests,
+      success2xx: edgeHealth.success2xx,
+      clientErrors4xx: edgeHealth.clientErrors4xx,
+      rateLimit429: edgeHealth.rateLimit429,
+      serverErrors5xx: edgeHealth.serverErrors5xx,
+      note: edgeHealth.note,
+    } : { available: false, reason: edgeHealth?.reason || 'not_collected' },
     checkedAt: reliabilityHealth?.checkedAt || null,
     probes: probeStatuses.map((probe) => ({ id: probe.id, status: probe.status, ok: probe.ok, latencyMs: probe.latencyMs, edgeChallenge: probe.edgeChallenge, rateLimited1015: probe.rateLimited1015, error: probe.error })),
     releaseMarkerCommit: probeStatuses.find((probe) => probe.id === 'release-marker')?.markerCommit || null,
@@ -290,10 +350,24 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   if (!dataHealth) backgroundStatus = 'unavailable';
   else if (dataFindings.some((finding) => finding.severity === 'critical') || openDataIncidents.some(({ record }) => record.severity === 'P1')) backgroundStatus = 'red';
   else if (dataFindings.some((finding) => finding.severity === 'warning') || openDataIncidents.length) backgroundStatus = 'amber';
+  const privateWorkflows = privateWorkflowsRow?.result || null;
+  const privateWorkflowsFresh = privateWorkflows?.available === true && privateWorkflows?.checkedAt && hoursSince(privateWorkflows.checkedAt, now) <= 36;
+  if (privateWorkflowsFresh && Number(privateWorkflows.failedCount || 0) > 0) {
+    dataFindings.push({ severity: 'warning', code: 'private_workflow_failures_observed', message: `${privateWorkflows.failedCount} private OpenList workflow failure(s) in the last ${privateWorkflows.windowHours || 24}h (aggregate bridge; details private).`, metric: 'private_workflows' });
+    if (backgroundStatus === 'green') backgroundStatus = 'amber';
+  }
   const backgroundProcessing = {
     status: backgroundStatus,
     available: Boolean(dataHealth),
     checkedAt: dataHealth?.checkedAt || null,
+    privateWorkflowFailures: privateWorkflowsFresh ? {
+      available: true,
+      checkedAt: privateWorkflows.checkedAt,
+      windowHours: privateWorkflows.windowHours || 24,
+      failedCount: Number(privateWorkflows.failedCount || 0),
+      source: privateWorkflows.source,
+      note: privateWorkflows.note,
+    } : { available: false, reason: privateWorkflows?.reason || 'not_collected' },
     findings: dataFindings,
     workerDatabaseMb: dataHealth?.worker?.databaseMb ?? null,
     queues: dataHealth?.worker?.queues || null,
@@ -304,7 +378,8 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     openIncidents: openDataIncidents.length,
   };
 
-  const credential = credentialStatus(env, policies);
+  const credential = credentialStatus(env, policies, now);
+  const credentialExpiry = credential.credentialExpiry || { status: 'unknown', reason: 'credential_expiry_not_declared' };
   const monthUsageRows = usageRows.filter((row) => ['ok', 'invalid_output', 'error'].includes(row.result?.status) && inWindow(row.createdAt, now.getTime(), 24 * 40));
   const usage24h = monthUsageRows.filter((row) => inWindow(row.createdAt, now.getTime(), 24));
   const providerReportedCostMonth = Math.round(monthUsageRows.reduce((sum, row) => sum + Number(row.result?.providerReportedCostUsd ?? row.result?.estimatedCostUsd ?? 0), 0) * 1_000_000) / 1_000_000;
@@ -369,6 +444,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     reason: allowance.reason || 'not_collected',
     checkedAt: allowance.checkedAt || allowanceRow?.updatedAt || null,
   };
+  const credentialExpiryStatusValue = credentialExpiry.status || 'unknown';
   const deepseek = {
     credentialAvailable: credential.available,
     provider: credential.provider,
@@ -377,6 +453,17 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     model: credential.model,
     reason: credential.reason || null,
     detail: credential.detail || null,
+    credentialExpiry: {
+      status: credentialExpiryStatusValue,
+      expiresAt: credentialExpiry.expiresAt || null,
+      daysRemaining: credentialExpiry.daysRemaining ?? null,
+      neverExpires: credentialExpiry.neverExpires === true,
+      warningDays: credentialExpiry.warningDays ?? null,
+      criticalDays: credentialExpiry.criticalDays ?? null,
+      reason: credentialExpiry.reason || null,
+      detail: credentialExpiry.detail || null,
+      recommendedKind: credentialExpiry.recommendedKind || null,
+    },
     allowance: allowanceSummary,
     usedAllowancePercent: allowanceSummary.usedPercent ?? null,
     remainingAllowancePercent: allowanceSummary.remainingPercent ?? null,
@@ -417,21 +504,55 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     }, deepseekStatus, deepseekReason),
   };
 
-  const cloudflare = extras.cloudflare || { available: false, reason: 'not_collected' };
+  const authoritativeCloudflare = cloudflareAuthoritativeRow?.result || null;
+  const authoritativeFresh = authoritativeCloudflare?.available === true && authoritativeCloudflare?.checkedAt && hoursSince(authoritativeCloudflare.checkedAt, now) <= 48;
+  const cloudflare = authoritativeFresh ? {
+    available: true,
+    source: authoritativeCloudflare.source || 'cloudflare_authoritative_rate_limit_report',
+    checkedAt: authoritativeCloudflare.checkedAt,
+    rateLimit: {
+      ...authoritativeCloudflare.current,
+      currentSevenDays: authoritativeCloudflare.currentSevenDays || null,
+      previousSevenDays: authoritativeCloudflare.previousSevenDays || null,
+    },
+    authoritative: true,
+  } : (extras.cloudflare || { available: false, reason: 'not_collected' });
+  const legitImpact = authoritativeFresh ? Number(authoritativeCloudflare?.current?.suspectedLegitimateUserImpact?.requests || 0) : null;
+  const weightedBlocks = authoritativeFresh ? Number(authoritativeCloudflare?.current?.weightedRequests || 0) : null;
+  const sevenDayBlocks = authoritativeFresh ? Number(authoritativeCloudflare?.currentSevenDays?.weightedRequests || 0) : null;
+  const prevSevenDayBlocks = authoritativeFresh ? Number(authoritativeCloudflare?.previousSevenDays?.weightedRequests || 0) : null;
+  const rateLimitStatus = !cloudflare.available ? 'unavailable'
+    : authoritativeFresh
+      ? (legitImpact > 0 && (sevenDayBlocks > prevSevenDayBlocks || legitImpact >= 50) ? 'red' : legitImpact > 0 ? 'amber' : 'green')
+      : (Number(cloudflare.rateLimit?.error1015SampleRows || 0) > 2 ? 'amber' : 'green');
   const rateLimiting = {
     available: Boolean(cloudflare.available),
+    authoritative: Boolean(authoritativeFresh),
+    source: cloudflare.source || null,
     reason: cloudflare.reason || null,
     detail: cloudflare.detail || cloudflare.error || null,
     checkedAt: cloudflare.checkedAt || null,
-    summary: cloudflare.available ? {
+    summary: cloudflare.available ? (authoritativeFresh ? {
+      source: authoritativeCloudflare.source || 'existing_openlist_rate_limit_collector',
+      window: authoritativeCloudflare.current?.window || null,
+      observedEvents: authoritativeCloudflare.current?.observedEvents ?? null,
+      weightedBlockedRequests: weightedBlocks,
+      uniqueAffectedIpDigests: authoritativeCloudflare.current?.uniqueIps ?? null,
+      effectiveEvidence: authoritativeCloudflare.current?.effectiveEvidence || null,
+      suspectedLegitimateUserImpact: authoritativeCloudflare.current?.suspectedLegitimateUserImpact || null,
+      mostAffectedRoutes: (authoritativeCloudflare.current?.mostAffectedRoutes || []).slice(0, 8),
+      sevenDayWeightedBlockedRequests: sevenDayBlocks,
+      previousSevenDayWeightedBlockedRequests: prevSevenDayBlocks,
+      sevenDayChangePct: authoritativeCloudflare.currentSevenDays?.comparedWithPreviousSevenDays?.changePct ?? null,
+    } : {
       boundedSampleRows: cloudflare.rateLimit?.boundedSampleRows ?? null,
       sampled: cloudflare.rateLimit?.sampled ?? null,
       weightedBlockedRequests: cloudflare.rateLimit?.weightedBlockedRequests ?? null,
       error1015SampleRows: cloudflare.rateLimit?.error1015SampleRows ?? null,
       http429Requests: cloudflare.http?.byStatus?.['429'] ?? null,
       http5xxRequests: Object.entries(cloudflare.http?.byStatus || {}).filter(([status]) => Number(status) >= 500).reduce((sum, [, count]) => sum + count, 0),
-    } : null,
-    metric: metric('rate_limiting_including_1015', 'Rate limiting including Cloudflare Error 1015', cloudflare.available ? cloudflare.rateLimit : null, cloudflare.available ? (Number(cloudflare.rateLimit?.error1015SampleRows || 0) > 2 ? 'amber' : 'green') : 'unavailable', cloudflare.available ? null : `${cloudflare.reason || 'credential_missing'}: Cloudflare rate-limit metrics unavailable, not zero`),
+    }) : null,
+    metric: metric('rate_limiting_including_1015', 'Rate limiting including Cloudflare Error 1015', cloudflare.available ? rateLimitingSummary(cloudflare, authoritativeFresh) : null, rateLimitStatus, cloudflare.available ? (rateLimitStatus !== 'green' ? `legitimate impact heuristic=${legitImpact ?? 'n/a'}` : null) : `${cloudflare.reason || 'credential_missing'}: Cloudflare rate-limit metrics unavailable, not zero`),
   };
 
   const freshnessStatus = !dataHealth ? 'unavailable' : dataFindings.some((finding) => finding.severity === 'critical') ? 'red' : dataFindings.some((finding) => finding.severity === 'warning') ? 'amber' : 'green';
@@ -490,23 +611,148 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   };
 
   const incidentSummary = computeIncidentMetrics(incidents, now, { monitoringHealthy: availabilityStatus === 'green' });
-  const remediationStatus = unverifiedClosureCount ? 'red' : failedRuns.length && failedRuns.length > passedReviews.length + 5 ? 'amber' : 'green';
+  const releaseVerificationData = releaseVerificationRow?.result || null;
+  const releaseVerificationFresh = releaseVerificationData?.available === true && releaseVerificationData?.checkedAt && hoursSince(releaseVerificationData.checkedAt, now) <= 30;
+  const deploymentVerification = extras.deploymentVerification || (releaseVerificationFresh ? {
+    available: true,
+    checkedAt: releaseVerificationData.checkedAt,
+    mainSha: releaseVerificationData.mainSha || null,
+    markerCommit: releaseVerificationData.markerCommit || customerFacing.releaseMarkerCommit || null,
+    matches: releaseVerificationData.matches === true,
+    source: releaseVerificationData.source || 'private_openlist_release_verification_bridge',
+    note: 'Exact comparison of repository main SHA against public /cloudflare-release.json marker from the private OpenList workspace.',
+  } : {
+    available: false,
+    reason: releaseVerificationData?.reason || 'private_main_sha_not_observable_without_scoped_cross_repo_token',
+    publicMarkerCommit: customerFacing.releaseMarkerCommit,
+    note: 'Public release marker is observed; exact match against private openlist main is not claimed.',
+  });
+  const remediationStatus = unverifiedClosureCount ? 'red' : (releaseVerificationFresh && releaseVerificationData.matches === false) ? 'red' : failedRuns.length && failedRuns.length > passedReviews.length + 5 ? 'amber' : 'green';
   const remediation = {
     status: remediationStatus,
     autonomousResolved7d: incidentSummary.autonomousResolved7d,
     unverifiedClosures: unverifiedClosureCount,
-    deploymentVerification: extras.deploymentVerification || {
-      available: false,
-      reason: 'private_main_sha_not_observable_without_scoped_cross_repo_token',
-      publicMarkerCommit: customerFacing.releaseMarkerCommit,
-      note: 'Public release marker is observed; exact match against private openlist main is not claimed.',
-    },
+    deploymentVerification,
     metric: metric('remediation_and_deployment_outcomes', 'Remediation and deployment outcomes', {
       autonomousResolved7d: incidentSummary.autonomousResolved7d,
       unverifiedClosures: unverifiedClosureCount,
-      deploymentVerificationAvailable: Boolean(extras.deploymentVerification?.available),
-    }, remediationStatus, unverifiedClosureCount ? 'unverified closure' : null),
+      deploymentVerificationAvailable: Boolean(deploymentVerification.available),
+      deploymentVerificationMatches: deploymentVerification.matches ?? null,
+    }, remediationStatus, unverifiedClosureCount ? 'unverified closure' : deploymentVerification.matches === false ? 'live release marker does not match main SHA' : null),
   };
+
+  // Agent-specific inference consumption (distinct from shared interactive subscription usage).
+  const agentConsumption = {};
+  for (const row of usageRows) {
+    const items = Array.isArray(row.result?.items) ? row.result.items : [row];
+    for (const item of items) {
+      const agentId = row.result?.agentId || row.input?.agentId || 'engineering-task';
+      const entry = agentConsumption[agentId] || { calls: 0, tokens24h: 0, tokensMonth: 0, providerReportedCostUsdMonth: 0, estimatedEquivalentCostUsdMonth: 0 };
+      const tokens = Number(item.result?.usage?.totalTokens || 0);
+      const createdMs = parseDate(row.createdAt);
+      if (createdMs !== null && createdMs >= now.getTime() - 86400000) { entry.calls += 1; entry.tokens24h += tokens; }
+      if (createdMs !== null && createdMs >= now.getTime() - 40 * 86400000) {
+        entry.tokensMonth += tokens;
+        entry.providerReportedCostUsdMonth += Number(item.result?.providerReportedCostUsd ?? item.result?.estimatedCostUsd ?? 0);
+        entry.estimatedEquivalentCostUsdMonth += Number(item.result?.estimatedEquivalentCostUsd ?? item.result?.estimatedCostUsd ?? 0);
+      }
+      agentConsumption[agentId] = entry;
+    }
+  }
+  for (const entry of Object.values(agentConsumption)) {
+    entry.providerReportedCostUsdMonth = Math.round(entry.providerReportedCostUsdMonth * 1_000_000) / 1_000_000;
+    entry.estimatedEquivalentCostUsdMonth = Math.round(entry.estimatedEquivalentCostUsdMonth * 1_000_000) / 1_000_000;
+  }
+
+  // Engineering pipeline metrics.
+  const tasks = engineeringRows.map((row) => row.result || {});
+  const replayTasks = tasks.filter((task) => task.isolatedReplay === true);
+  const liveTasks = tasks.filter((task) => task.isolatedReplay !== true);
+  const codeFixesProduced = tasks.filter((task) => ['changes_ready', 'reviewed', 'merged', 'verified', 'review_changes_requested', 'blocked'].includes(task.status) || task.changedFiles?.length).length;
+  const prsOpened = tasks.filter((task) => task.pr?.number).length;
+  const fixesReviewed = tasks.filter((task) => task.review?.decision).length;
+  const fixesMerged = tasks.filter((task) => task.merge?.merged === true).length;
+  const fixesMergedToMain = tasks.filter((task) => task.merge?.merged === true && task.merge?.baseBranch === 'main').length;
+  const recoveredVerified = tasks.filter((task) => task.recoveryVerification?.passed === true).length;
+  const failedEngineeringTasks = tasks.filter((task) => ['failed', 'scope_violation', 'review_changes_requested', 'blocked'].includes(task.status)).length;
+  const suspendedOrBlocked = tasks.filter((task) => ['queued', 'running', 'awaiting_dispatch', 'awaiting_owner_approval'].includes(task.status)).length;
+  const engineeringStatus = failedEngineeringTasks > 0 ? 'amber' : suspendedOrBlocked > 0 ? 'amber' : 'green';
+  const engineering = {
+    status: engineeringStatus,
+    totalTasks: tasks.length,
+    liveTasks: liveTasks.length,
+    replayTasks: replayTasks.length,
+    queuedOrRunning: liveTasks.filter((task) => ['queued', 'running', 'awaiting_dispatch'].includes(task.status)).length,
+    codeFixesProduced,
+    prsOpened,
+    fixesIndependentlyReviewed: fixesReviewed,
+    fixesMerged,
+    fixesMergedToMain,
+    fixesReplayedMerged: tasks.filter((task) => task.isolatedReplay === true && task.merge?.merged === true).length,
+    verifiedRecovery: recoveredVerified,
+    productionReleasesDeployedAutonomously: 0,
+    productionReleasePolicy: policies?.engineering?.productionRelease || { autonomousEnabled: false },
+    ownerApprovalRequired: tasks.filter((task) => task.mergeEligibility?.requiresOwnerApproval || task.status === 'awaiting_owner_approval').length,
+    recentTasks: tasks.slice(0, 10).map((task) => ({
+      taskId: task.taskId,
+      repo: task.repo,
+      status: task.status,
+      source: task.source,
+      isolatedReplay: task.isolatedReplay === true,
+      severity: task.severity,
+      prNumber: task.pr?.number ?? null,
+      prUrl: task.pr?.htmlUrl ?? null,
+      reviewDecision: task.review?.decision ?? null,
+      merged: task.merge?.merged === true,
+      mergedToMain: task.merge?.merged === true && task.merge?.baseBranch === 'main',
+      recoveryVerified: task.recoveryVerification?.passed === true,
+      mergeEligible: task.mergeEligibility?.eligible ?? null,
+      updatedAt: task.updatedAt || null,
+    })),
+    metric: metric('engineering_pipeline', 'Autonomous engineering pipeline', {
+      liveTasks: liveTasks.length,
+      replayTasks: replayTasks.length,
+      codeFixesProduced,
+      prsOpened,
+      fixesIndependentlyReviewed: fixesReviewed,
+      fixesMerged,
+      fixesMergedToMain,
+      fixesReplayedMerged: tasks.filter((task) => task.isolatedReplay === true && task.merge?.merged === true).length,
+      verifiedRecovery: recoveredVerified,
+      productionReleasesDeployedAutonomously: 0,
+      failedOrBlockedTasks: failedEngineeringTasks,
+    }, engineeringStatus, failedEngineeringTasks ? `${failedEngineeringTasks} engineering task(s) failed or blocked` : null),
+  };
+  engineering.prsOpened = prsOpened;
+
+  const baselineStart = policies?.phase2?.baselineStartDate || null;
+  const targetDays = Number(policies?.phase2?.observationDays || 7);
+  const baselineElapsedDays = baselineStart ? Math.max(0, Math.floor((now.getTime() - Date.parse(`${baselineStart}T00:00:00Z`)) / 86400000) + 1) : 0;
+  const observationBaseline = {
+    startedAt: baselineStart,
+    targetDays,
+    elapsedDays: baselineElapsedDays,
+    complete: baselineElapsedDays >= targetDays,
+    dailySnapshotCount: dailyMetricsRows.filter((row) => /^daily:\d{4}-\d{2}-\d{2}$/.test(row.workKey || '')).length,
+    note: 'Seven-day observation baseline measures trends; live alerting remains active during the baseline.',
+  };
+
+  const monitoringBlindSpots = [];
+  if (!rateLimiting.available) monitoringBlindSpots.push({ id: 'cloudflare_rate_limit_1015', status: 'open', reason: rateLimiting.reason || 'unavailable', mitigation: 'Existing private OpenList rate-limit telemetry bridge or scoped CLOUDFLARE_OPS_READ_TOKEN' });
+  const challengedRequired = probeStatuses.filter((probe) => probe.required && probe.edgeChallenge);
+  if (challengedRequired.length) monitoringBlindSpots.push({
+    id: 'customer_html_availability',
+    status: 'partial',
+    reason: `GitHub runner HTTP probes receive Cloudflare managed challenge for ${challengedRequired.length} required HTML journey(s); ${edgeHealthFresh ? `24h Cloudflare edge summary available (5xx=${edgeHealth.serverErrors5xx}, 429=${edgeHealth.rateLimit429})` : 'no edge summary available'}`,
+    mitigation: 'Private Cloudflare edge telemetry + existing trusted-network smoke remain authoritative; do not bypass challenges',
+  });
+  if (!deploymentVerification.available) monitoringBlindSpots.push({ id: 'exact_main_vs_release_marker', status: 'open', reason: deploymentVerification.reason, mitigation: 'Private OpenList read-only release verification bridge' });
+  if (!privateWorkflowsFresh) monitoringBlindSpots.push({ id: 'private_workflow_failures', status: 'partial', reason: privateWorkflows?.reason || 'Private OpenList workflow failure summaries not yet bridged', mitigation: 'Private read-only workflow failure bridge' });
+  if (incidentSummary.mtta.status === 'unavailable') monitoringBlindSpots.push({ id: 'mtta_timestamps', status: 'open', reason: incidentSummary.mtta.reason, mitigation: 'Automatic acknowledge timestamps for all agents' });
+  if (!credential.available || credentialExpiry.status !== 'green') monitoringBlindSpots.push({ id: 'durable_inference_credential', status: credentialExpiry.status === 'red' ? 'open' : 'partial', reason: credential.reason || credentialExpiry.reason || 'credential rotation/warning', mitigation: 'OpenCode Console personal/service API key (oc_sk_...) before expiry' });
+  if (!credential.available) monitoringBlindSpots.push({ id: 'inference_reasoning', status: 'open', reason: credential.reason || 'unavailable', mitigation: 'Configure durable OpenCode credential/allowance' });
+  else if (deepseekStatus !== 'green') monitoringBlindSpots.push({ id: 'inference_discretionary_capacity', status: 'partial', reason: deepseekReason || 'allowance or expiry warning', mitigation: 'Incident response remains prioritised; restore allowance/rotate credential' });
+  const monitoringBlindSpotStatus = monitoringBlindSpots.length ? 'amber' : 'green';
 
   const githubUsage = extras.githubUsage || { available: false, reason: 'not_collected' };
   const githubRuns24h = githubUsage.available ? Number(githubUsage.totalRuns || 0) : null;
@@ -529,6 +775,18 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   const metrics = {
     agent_availability: metric('agent_availability', 'Agent availability', { agents }, availabilityStatus, availabilityStatus !== 'green' ? `agents needing attention: ${agentUnavailable.join(', ') || agents.filter((a) => a.status === 'amber').map((a) => a.id).join(', ')}` : null),
     ...incidentSummary.metrics,
+    engineering_pipeline: engineering.metric,
+    agent_model_consumption: metric('agent_model_consumption', 'Agent-specific model consumption', {
+      byAgent: agentConsumption,
+      sharedAllowance: allowanceSummary,
+      attributionNote: 'Token/cost ledger measures autonomous-agent calls only. The OpenCode Go allowance meter is shared with interactive OpenCode usage; interactive usage is not visible to GitHub Actions runners.',
+    }, deepseekStatus === 'red' ? 'red' : deepseekStatus === 'amber' ? 'amber' : 'green', deepseekStatus === 'amber' ? 'shared subscription allowance/credential rotation action needed' : null),
+    monitoring_blind_spots: metric('monitoring_blind_spots', 'Monitoring blind spots', {
+      count: monitoringBlindSpots.length,
+      spots: monitoringBlindSpots,
+      independentVerification: verificationStatus,
+    }, monitoringBlindSpotStatus, monitoringBlindSpots.map((spot) => `${spot.id}:${spot.status}`).join(', ') || null),
+    observation_baseline: metric('observation_baseline', 'Seven-day observation baseline', observationBaseline, observationBaseline.complete ? 'green' : 'amber', observationBaseline.complete ? null : `baseline building (${observationBaseline.elapsedDays}/${observationBaseline.targetDays} days)`),
     failed_workflows_investigated: metric('failed_workflows_investigated', 'Failed workflows investigated', {
       observed24h: workflowFailures ? wfObserved : null,
       investigated24h: workflowFailures ? wfInvestigated : null,
@@ -537,6 +795,14 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     agent_failures_and_stalled: agentFailureMetric,
     remediation_and_deployment_outcomes: remediation.metric,
     deepseek_usage_and_cost: deepseek.metric,
+    credential_expiry: metric('credential_expiry', 'Inference credential expiry', {
+      expiresAt: credentialExpiry.expiresAt || null,
+      daysRemaining: credentialExpiry.daysRemaining ?? null,
+      neverExpires: credentialExpiry.neverExpires === true,
+      warningDays: credentialExpiry.warningDays ?? null,
+      criticalDays: credentialExpiry.criticalDays ?? null,
+      recommendedKind: credentialExpiry.recommendedKind || null,
+    }, credentialExpiryStatusValue === 'unknown' ? 'unavailable' : credentialExpiryStatusValue, credentialExpiry.status === 'green' ? null : (credentialExpiry.reason || 'expiry metadata unavailable')),
     rate_limiting_including_1015: rateLimiting.metric,
     data_freshness_and_coverage: dataFreshness.metric,
     independent_verification: independentVerification.metric,
@@ -560,6 +826,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     backgroundStatus,
     deepseekStatus,
     verificationStatus,
+    engineeringStatus,
   ];
   const coverageGaps = Object.values(metrics).filter((entry) => entry.status === 'unavailable').map((entry) => ({ id: entry.id, reason: entry.reason || 'unavailable' }));
   let overallStatus = worst(coreStatuses);
@@ -578,10 +845,23 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     agents,
     incidents: incidentSummary,
     deepseek,
+    modelConsumption: {
+      byAgent: agentConsumption,
+      attributionNote: 'Autonomous-agent token/cost ledger is distinct from interactive OpenCode usage; the subscription allowance meter is shared and interactive usage is not visible to runners.',
+      interactiveUsage: { available: false, reason: 'interactive_usage_not_visible_from_ci', note: 'Local interactive OpenCode usage is not reported to GitHub Actions; only the shared provider allowance percentage is available.' },
+    },
+    engineering,
+    releaseVerification: deploymentVerification,
+    observationBaseline,
     rateLimiting,
     dataFreshness,
     independentVerification,
     remediation,
+    monitoringBlindSpots: {
+      count: monitoringBlindSpots.length,
+      status: monitoringBlindSpotStatus,
+      spots: monitoringBlindSpots,
+    },
     githubActions: {
       available: Boolean(githubUsage.available),
       reason: githubUsage.reason || null,
@@ -625,7 +905,10 @@ export function renderScorecardMarkdown(scorecard) {
     `- Background processing health: **${icon(scorecard.backgroundProcessing.status)}**`,
     `- Inference (${scorecard.deepseek.provider}${scorecard.deepseek.model ? `, ${scorecard.deepseek.model}` : ''}): **${icon(scorecard.deepseek.status)}**${scorecard.deepseek.reason ? ` (${scorecard.deepseek.reason})` : ''}`,
     `- Inference allowance: ${scorecard.deepseek.allowance?.available ? `${scorecard.deepseek.usedAllowancePercent}% used / ${scorecard.deepseek.remainingAllowancePercent}% remaining (${scorecard.deepseek.allowance.highestMeter}, resets ${scorecard.deepseek.allowance.resetsAt || 'unknown'})` : `unavailable (${scorecard.deepseek.allowance?.reason || 'not collected'})`}`,
+    `- Inference credential expiry: ${scorecard.deepseek.credentialExpiry?.expiresAt ? `${scorecard.deepseek.credentialExpiry.expiresAt} (${scorecard.deepseek.credentialExpiry.daysRemaining} days remaining, ${scorecard.deepseek.credentialExpiry.status})` : (scorecard.deepseek.credentialExpiry?.neverExpires ? 'non-expiring declared' : `unknown (${scorecard.deepseek.credentialExpiry?.reason || 'not declared'})`)}`,
     `- Independent verification: **${icon(scorecard.independentVerification.status)}**`,
+    `- Release verification: ${scorecard.releaseVerification?.available ? `${scorecard.releaseVerification.matches ? 'main SHA matches live release marker' : 'MISMATCH'} (main ${String(scorecard.releaseVerification.mainSha || '').slice(0, 12)}, marker ${String(scorecard.releaseVerification.markerCommit || '').slice(0, 12)})` : `unavailable (${scorecard.releaseVerification?.reason || 'not collected'})`}`,
+    `- Observation baseline: ${scorecard.observationBaseline?.elapsedDays ?? 0}/${scorecard.observationBaseline?.targetDays ?? 7} days (${scorecard.observationBaseline?.complete ? 'complete' : 'building'})`,
     '',
     '## Agents',
     '',
@@ -640,10 +923,22 @@ export function renderScorecardMarkdown(scorecard) {
     `- Autonomously resolved (7d verified): **${scorecard.incidents.autonomousResolved7d}**; owner interventions 7d: **${scorecard.incidents.ownerInterventions7d}**; closures without verification: **${scorecard.incidents.unverifiedClosures}**`,
     `- MTTD ${scorecard.incidents.mttd.valueMinutes ?? 'n/a'} min / MTTA ${scorecard.incidents.mtta.valueMinutes ?? 'n/a'} min / MTTR ${scorecard.incidents.mttr.valueMinutes ?? 'n/a'} min (an unavailable value is never reported as zero)`,
     `- Recurring root causes: 14d ${scorecard.incidents.recurring.current14d} vs previous 14d ${scorecard.incidents.recurring.previous14d}`,
+    `- Investigated: 24h **${scorecard.incidents.investigated24h}**; replay incidents (excluded from live counts): **${scorecard.incidents.replayIncidents ?? 0}**`,
+    '',
+    '## Autonomous engineering',
+    '',
+    `- Tasks: ${scorecard.engineering?.totalTasks ?? 0} (live ${scorecard.engineering?.liveTasks ?? 0}, replay ${scorecard.engineering?.replayTasks ?? 0}); code fixes ${scorecard.engineering?.codeFixesProduced ?? 0}; PRs ${scorecard.engineering?.prsOpened ?? 0}; independently reviewed ${scorecard.engineering?.fixesIndependentlyReviewed ?? 0}; merged ${scorecard.engineering?.fixesMerged ?? 0} (main ${scorecard.engineering?.fixesMergedToMain ?? 0}); replay merged ${scorecard.engineering?.fixesReplayedMerged ?? 0}; verified recovery ${scorecard.engineering?.verifiedRecovery ?? 0}`,
+    `- Production autonomous release: ${scorecard.engineering?.productionReleasePolicy?.autonomousEnabled ? 'enabled' : 'disabled (owner-controlled exact-SHA release)'}`,
+    ...(scorecard.engineering?.recentTasks?.length ? scorecard.engineering.recentTasks.map((task) => `  - ${task.taskId} [${task.repo}] ${task.source}${task.isolatedReplay ? ' (replay)' : ''}: ${task.status}${task.prNumber ? ` PR #${task.prNumber}` : ''}${task.reviewDecision ? ` review=${task.reviewDecision}` : ''}${task.merged ? ` merged=${task.mergedToMain ? 'main' : 'replay-branch'}` : ''}${task.recoveryVerified ? ' recovery=verified' : ''}`) : []),
+    '',
+    '## Monitoring blind spots',
+    '',
+    ...(scorecard.monitoringBlindSpots?.spots?.length ? scorecard.monitoringBlindSpots.spots.map((spot) => `- ${spot.id} (${spot.status}): ${spot.reason} — ${spot.mitigation}`) : ['- None reported']),
     '',
     '## Cost and limits',
     '',
     `- Inference calls 24h: ${scorecard.deepseek.calls24h}; tokens today: ${scorecard.deepseek.dayUsedTokens}/${scorecard.deepseek.dailyTokenLimit}; tokens month: ${scorecard.deepseek.tokensMonth}/${scorecard.deepseek.monthlyTokenLimit}; provider-reported cost month: $${scorecard.deepseek.providerReportedCostUsdMonth.toFixed(4)}; estimated equivalent month: $${scorecard.deepseek.estimatedEquivalentCostUsdMonth.toFixed(4)}; local budget cap: $${scorecard.deepseek.monthlyCostLimitUsd}`,
+    `- Agent-specific consumption (autonomous ledger; shared allowance excludes interactive attribution): ${Object.entries(scorecard.modelConsumption?.byAgent || {}).map(([agent, value]) => `${agent}: ${value.calls} calls/24h, ${value.tokensMonth} tokens/month`).join('; ') || 'no agent calls recorded'}`,
     `- GitHub Actions (public-data-worker, 24h): ${scorecard.githubActions.available ? `${scorecard.githubActions.runs24h} runs, ${scorecard.githubActions.runDurationMinutes24h} min elapsed; agent runs ${scorecard.githubActions.agentRuns24h}, ${scorecard.githubActions.agentRunDurationMinutes24h} min` : `unavailable (${scorecard.githubActions.reason})`}`,
     `- Cloudflare rate-limiting/1015: ${scorecard.rateLimiting.available ? JSON.stringify(scorecard.rateLimiting.summary) : `unavailable (${scorecard.rateLimiting.reason})`}`,
     `- Bulk processing control: ${scorecard.controls.bulkProcessing?.state || 'normal'}; kill switch: ${scorecard.controls.killSwitch?.enabled ? 'ENABLED' : 'not enabled'}`,

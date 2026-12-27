@@ -34,6 +34,8 @@ jobs:
       NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      OPENCODE_CREDENTIAL_EXPIRES_AT: ${{ vars.OPENCODE_CREDENTIAL_EXPIRES_AT }}
+      OPENLIST_OPS_TOKEN: ${{ secrets.OPENLIST_OPS_TOKEN }}
       # Optional scoped read-only Cloudflare credential; absent means unavailable, never zero.
       CLOUDFLARE_OPS_READ_TOKEN: ${{ secrets.CLOUDFLARE_OPS_READ_TOKEN }}
     steps:
