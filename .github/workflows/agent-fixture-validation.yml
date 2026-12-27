@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: openlist-agent-runtime
+  group: openlist-agent-runtime-fixture
   cancel-in-progress: false
 
 jobs:
