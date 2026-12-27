@@ -1,8 +1,9 @@
 name: OpenList agent runtime watchdog
 
 on:
+  # Aligned with the operations cycle to avoid extra Neon compute wake windows.
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "17,47 * * * *"
   workflow_dispatch:
 
 permissions:

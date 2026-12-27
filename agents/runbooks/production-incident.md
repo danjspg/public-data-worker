@@ -2,7 +2,7 @@
 
 ## Detection and severity
 
-- Deterministic reliability checks run every 10 minutes on bounded public endpoints and Supabase pressure/IO samples.
+- Deterministic reliability checks run every 30 minutes at `17,47` (aligned with the hourly worker cluster) on bounded public endpoints and Supabase pressure/IO samples.
 - One isolated failure = transient/amber, no incident.
 - Two consecutive failures = sustained. Severity:
   - P0: all required customer-facing probes failing in the same cycle or broad production unavailability.

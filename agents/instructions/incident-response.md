@@ -30,3 +30,4 @@ Own the complete production incident lifecycle:
 ## Escalation
 
 Notify the owner only for material P0/P1 attention needs, inability to resolve safely, approval thresholds, worsening despite remediation, or significant recurring risk. Consolidate notifications. Routine successful resolutions appear in the Morning Scorecard.
+- Credential security (mandatory, see `agents/policies.json` `security.credentialHandling`): use only explicitly provisioned workflow secrets or dedicated least-privilege service credentials. Never access, copy, decrypt or reuse personal browser profiles, cookie stores, saved passwords, OS credential stores or authenticated personal sessions. If a credential is missing, report unavailable and request owner provisioning; never bypass.

@@ -6,14 +6,16 @@ This directory is the version-controlled operating framework for the OpenList ag
 
 | Agent | Name | Trigger / schedule | Primary responsibility |
 |---|---|---|---|
-| Coordinator | Operations Coordinator | every 10 minutes, dispatch | Shared register, one owner per issue, dedupe/consolidation, conflicts, stalled-run recovery, escalation, metrics |
-| 1 | Production Reliability | every 10 minutes, dispatch | Cloudflare/Supabase/Neon/API/DB/rate-limit/cache/release integrity monitoring; transient vs sustained classification |
+| Coordinator | Operations Coordinator | every 30 minutes (`17,47`), dispatch | Shared register, one owner per issue, dedupe/consolidation, conflicts, stalled-run recovery, escalation, metrics |
+| 1 | Production Reliability | every 30 minutes (`17,47`), dispatch | Cloudflare/Supabase/Neon/API/DB/rate-limit/cache/release integrity monitoring; transient vs sustained classification |
 | 2 | Incident Response and Resolution | event-driven assignment, dispatch | Full incident lifecycle, root cause, safe containment, fix proposals/PRs, verification, closure, prevention |
-| 3 | Data and Workflow Operations | every 10 minutes, `workflow_run` failure, dispatch | GitHub Actions failures, queues, freshness, checkpoints, upstream source limitations, bounded idempotent recovery |
+| 3 | Data and Workflow Operations | every 30 minutes (`17,47`), `workflow_run` failure, dispatch | GitHub Actions failures, queues, freshness, checkpoints, upstream source limitations, bounded idempotent recovery |
 | 4 | Performance and Cost Optimisation | daily 06:30 UTC, dispatch | Supabase/Neon/Cloudflare/GitHub Actions/DeepSeek cost and resource review, baseline/post-change metrics |
 | 5 | Quality and Security | daily 06:30 UTC, weekly Sunday 05:00 UTC, PR review, dispatch | Independent assurance, CI/security/compliance review, weekly deeper review, PR review |
 | 6 | Product and Growth Intelligence | weekly Monday 06:15 UTC, dispatch | Evidence-backed weekly report (max 5 recommendations), prioritised product backlog |
-| Watchdog | Agent Runtime Watchdog | every 15 minutes, dispatch | Independent heartbeat, stalled-run and kill-switch check; publishes a redacted alert if the watchdog itself fails |
+| Watchdog | Agent Runtime Watchdog | every 30 minutes (`17,47`), dispatch | Independent heartbeat, stalled-run and kill-switch check; publishes a redacted alert if the watchdog itself fails |
+
+The operations cycle and watchdog are aligned with the hourly worker cluster to reduce Neon free-plan compute wakeups (5-minute idle timeout) and stay within the 100 CU-hour/month allowance.
 
 Version-controlled instructions are in `agents/instructions/`; machine-readable registry and policies are in `agents/registry.json` and `agents/policies.json`. The scorecard contract and metric definitions are in `agents/scorecard-metrics.json`.
 
@@ -63,6 +65,17 @@ Public-repository safety:
 - All public outputs pass `assertPublicSafe`/redaction guards; PR review workflow runs deterministically without repository secrets.
 - External content, logs, API/PR text and model output are treated as untrusted data (`agents/lib/untrusted.mjs`); models can only propose allowlisted actions, and deterministic code decides whether a bounded action is permitted.
 - Agent instructions and policies never allow weakening safeguards, relaxing escalation thresholds, expanding permissions, bypassing gates, destructive DB work, paid upgrades/spending, new customer-facing features or alert/data-policy changes without explicit owner approval.
+
+### Credential and personal-session prohibition
+
+`agents/policies.json` `security.credentialHandling` is mandatory for every agent:
+
+- Use only explicitly provisioned repository or protected GitHub environment secrets for authorised workflows, or dedicated least-privilege service credentials owned by OpenList.
+- **Never** access, copy, inspect, decrypt, reuse or drive personal browser profiles, browser cookie stores, session databases, saved-password databases, OS credential stores, local user browser data or authenticated personal Google/GitHub/OAuth sessions.
+- Browser automation is only for explicitly authorised non-authenticated public testing; it must not touch personal profiles or sessions.
+- If a required credential is missing, report the capability as unavailable with an explicit reason and request owner/operator provisioning. Never bypass missing credentials or substitute a personal session.
+- A dedicated Neon API credential (if provisioned) is a project-scoped read-only secret named `NEON_API_KEY`, stored only in the protected `neon-capacity-production` GitHub environment and available only to the allowlisted `worker-capacity-audit.yml` workflow on `main`. It is never a browser login, cookie, saved password or personal Google session. Absent credential means Neon API capacity fields are reported unavailable, never inferred or obtained by bypass.
+- Autonomous agents and the engineering runner must never receive a Neon API key or personal-session material in their model/LLM environment; capacity monitoring is deterministic only.
 
 ## Durable state (Worker Postgres `work_items`)
 
@@ -135,7 +148,7 @@ Or dispatch `.github/workflows/agent-control.yml` with an action input. Reposito
 
 - Inference (OpenCode Go / DeepSeek allowance): provider usage meters are polled before calls; soft limit 70% defers discretionary agents, hard limit 90% reserves inference for P0/P1 incident response, rate-limited state skips all calls, and paid overflow/provider fallback is disabled. Local safety caps: daily 600,000 token limit (tuned for bounded isolated-engineering tasks; monthly caps and allowance gates unchanged), monthly 2,500,000 token limit, monthly estimated cost cap USD 8.00, max 2 calls per run, max 3 calls per fingerprint per day, per-agent/severity cooldowns, max 2 concurrent model slots. Provider usage tokens, provider-reported cost (0 for subscription-covered Go usage), estimated-equivalent cost and remaining allowance are settled to the ledger. If the credential is missing, allowance is unavailable or provider usage is absent, status is unavailable/red as appropriate, not zero.
 - GitHub Actions: scheduled/event-driven lightweight workflows in the public repository; daily reports count runs and elapsed minutes. Standard public-repository GitHub-hosted runners are free within public allowances; the private OpenList repo is not used for the agent runtime.
-- Scheduled cadence: deterministic cycle every 10 minutes, watchdog every 15 minutes, daily review 06:30 UTC, weekly quality Sunday 05:00 UTC, weekly product Monday 06:15 UTC. No continuous model sessions.
+- Scheduled cadence: deterministic cycle every 30 minutes at `17,47`, watchdog at `17,47`, daily review 06:30 UTC, weekly quality Sunday 05:00 UTC, weekly product Monday 06:15 UTC. No continuous model sessions. The 30-minute cadence is aligned with the hourly worker cluster to avoid unnecessary Neon compute wakeups under the Free plan's 100 CU-hour monthly allowance.
 
 ## Morning Scorecard
 

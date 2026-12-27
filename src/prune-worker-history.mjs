@@ -46,7 +46,10 @@ async function compactAppliedPayloads() {
                'source_policy_version',w.input->>'source_policy_version'
              )
              when w.job_type in ('active_planning_exact','active_planning_agile_detail','eplan_active_lifecycle') and w.result ? 'checked_at'
-             then jsonb_build_object('application_id',w.input->>'application_id') else '{}'::jsonb end,
+             then jsonb_build_object('application_id',w.input->>'application_id')
+             when w.job_type='acp_current_case' then
+             jsonb_strip_nulls(jsonb_build_object('acp_case_number',w.input->'acp_case_number'))
+             else '{}'::jsonb end,
            result=case when w.job_type in ('active_planning_exact','active_planning_agile_detail','eplan_active_lifecycle') and w.result ? 'checked_at' then
              (select coalesce(jsonb_object_agg(key,value),'{}'::jsonb) from jsonb_each(w.result)
                where key in ('checked_at','ok','found','change_detected','baseline_missing','superseded',
@@ -60,11 +63,13 @@ async function compactAppliedPayloads() {
                'lifecycle_observation_compacted',true
              )
              when w.job_type='acp_current_case' then
-             jsonb_build_object(
+             jsonb_strip_nulls(jsonb_build_object(
+               'planning_authority_case_reference',w.result->'planning_authority_case_reference',
+               'reference_lookup_at',w.result->'reference_lookup_at',
+               'reference_lookup_status',w.result->'reference_lookup_status',
                'source_signature',w.result->'source_signature',
-               'checked_at',w.result->'checked_at',
-               'lifecycle_observation_compacted',true
-             )
+               'checked_at',w.result->'checked_at'
+             )) || '{"lifecycle_observation_compacted":true}'::jsonb
              else null end,
            last_error=null,
            updated_at=now()
@@ -76,6 +81,80 @@ async function compactAppliedPayloads() {
     if (!rowCount || rowCount < limit) break;
   }
   return compacted;
+}
+
+// Agent run records contain large diagnostic snapshots. Keep a compact,
+// auditable summary after six hours; incident records, reviews, engineering
+// tasks and agent state are stored separately and are not touched here.
+async function compactAgentRuns(compactAfterHours = 6) {
+  let compacted = 0;
+  while (compacted < maxRows) {
+    const limit = Math.min(batchSize, maxRows - compacted);
+    const { rowCount } = await db.query(
+      `with targets as (
+         select id
+         from work_items
+         where job_type = 'agent_run'
+           and status <> 'running'
+           and completed_at is not null
+           and completed_at < now() - make_interval(hours => $1::int)
+           and result is not null
+           and coalesce(result->>'lifecycle_observation_compacted','false') != 'true'
+         order by completed_at, id
+         limit $2
+       )
+       update work_items w
+       set input = jsonb_strip_nulls(jsonb_build_object(
+             'agentId', coalesce(w.input->'agentId', w.result->'agentId'),
+             'runId', coalesce(w.input->'runId', w.result->'runId', to_jsonb(w.work_key))
+           )),
+           result = jsonb_strip_nulls(jsonb_build_object(
+             'runId', w.result->'runId',
+             'agentId', w.result->'agentId',
+             'agentNumber', w.result->'agentNumber',
+             'trigger', w.result->'trigger',
+             'mode', w.result->'mode',
+             'status', w.result->'status',
+             'startedAt', w.result->'startedAt',
+             'finishedAt', w.result->'finishedAt',
+             'durationMs', w.result->'durationMs',
+             'model', w.result->'model',
+             'summary', w.result->'summary',
+             'error', w.result->'error',
+             'metadata', w.result->'metadata',
+             'counts', w.result->'counts',
+             'lifecycle_observation_compacted', true
+           )),
+           updated_at = now()
+       from targets t
+       where w.id=t.id`,
+      [compactAfterHours, limit],
+    );
+    compacted += rowCount || 0;
+    if (!rowCount || rowCount < limit) break;
+  }
+  return compacted;
+}
+
+async function deleteExpiredAgentHistory() {
+  let runsDeleted = 0;
+  let metricsDeleted = 0;
+  const { rowCount: runRows } = await db.query(
+    `delete from work_items
+     where job_type = 'agent_run'
+       and status <> 'running'
+       and completed_at is not null
+       and completed_at < now() - interval '90 days'`,
+  );
+  runsDeleted = runRows || 0;
+  const { rowCount: metricRows } = await db.query(
+    `delete from work_items
+     where job_type = 'agent_metrics'
+       and work_key like 'daily:%'
+       and work_key < 'daily:' || to_char(now() - interval '90 days', 'YYYY-MM-DD')`,
+  );
+  metricsDeleted = metricRows || 0;
+  return { runsDeleted, metricsDeleted };
 }
 
 async function deleteOldRecurringTombstones() {
@@ -113,6 +192,8 @@ try {
 
   const compacted = await compactAppliedPayloads();
   const deleted = await deleteOldRecurringTombstones();
+  const agentRunsCompacted = await compactAgentRuns(Math.max(compactAfterHours, 24));
+  const agentHistoryDeleted = await deleteExpiredAgentHistory();
 
   const after = await db.query(`
     select count(*)::bigint as rows,
@@ -127,6 +208,8 @@ try {
     recurringJobTypes,
     compacted,
     deleted,
+    agentRunsCompacted,
+    agentHistoryDeleted,
     before: before.rows[0],
     after: after.rows[0],
   }, null, 2));

@@ -6,6 +6,41 @@
     "dbKey": "kill_switch",
     "appliesTo": "agent execution and autonomous remediation only; existing production monitoring and data workflows are unaffected"
   },
+  "security": {
+    "credentialHandling": {
+      "version": 1,
+      "approvedCredentialSources": [
+        "Explicitly provisioned repository or protected GitHub environment secrets injected into an authorised operational workflow",
+        "Dedicated least-privilege service credentials owned by the OpenList project"
+      ],
+      "prohibitedCredentialSources": [
+        "personal browser profiles or copied browser profile directories",
+        "browser cookie stores, session databases or exported cookies",
+        "saved-password databases, browser password stores or OS credential stores",
+        "authenticated personal Google, GitHub or other OAuth browser sessions",
+        "interactive desktop sessions or local user browser data",
+        "decrypting or reusing another person's browser, session or credential data"
+      ],
+      "missingCredentialBehaviour": "Report the capability as unavailable with an explicit reason and request owner/operator provisioning of a dedicated scoped credential. Never bypass missing credentials, guess, scrape, replay or reuse personal sessions.",
+      "browserAutomation": "Only for explicitly authorised non-authenticated public testing. Autonomous agents must never launch, copy, inspect, decrypt or drive a personal browser profile, cookie store, saved-password store or authenticated personal session.",
+      "neon": {
+        "credentialName": "NEON_API_KEY",
+        "environment": "neon-capacity-production",
+        "storage": "Protected GitHub environment secret available only to the allowlisted capacity workflow on main; never a personal login or browser session.",
+        "allowedWorkflows": ["worker-capacity-audit.yml"],
+        "scope": "Dedicated project-scoped read-only Neon API credential for consumption, storage, compute, network-transfer and limit monitoring; no project, branch, database or data mutation permission.",
+        "missingCredential": "Report Neon API capacity metrics unavailable. Do not attempt login, browser-profile, cookie, saved-password or Google-session fallback.",
+        "prohibitedFallbacks": [
+          "personal_browser_profile",
+          "browser_cookie_store",
+          "saved_password_database",
+          "authenticated_google_session",
+          "os_credential_store",
+          "interactive_desktop_session"
+        ]
+      }
+    }
+  },
   "concurrency": {
     "group": "openlist-agent-runtime",
     "maxActiveRunsPerRepo": 2,
@@ -244,7 +279,11 @@
       "access_secret_values",
       "disable_production_monitoring",
       "modify_production_data",
-      "replay_migration"
+      "replay_migration",
+      "access_personal_browser_session",
+      "copy_browser_profile_or_cookies",
+      "use_personal_oauth_session",
+      "bypass_missing_credential"
     ],
     "autoMerge": {
       "enabled": false,

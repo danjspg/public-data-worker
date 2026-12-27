@@ -1,8 +1,9 @@
 name: "[PUBLIC] Historical planning discovery"
 
+# Historical discovery/backfill completed: 31 authorities x 60 months
+# (2012-01..2016-12) are fully recorded and no pending discovery remains.
+# Keep manual dispatch for explicit re-runs; do not wake Neon on a schedule.
 on:
-  schedule:
-    - cron: '17 */2 * * *'
   workflow_dispatch:
 
 permissions:

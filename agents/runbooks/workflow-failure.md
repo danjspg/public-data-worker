@@ -1,6 +1,6 @@
 # Runbook - failed workflow investigation
 
-1. Trigger: `workflow_run` completed with conclusion `failure` (agent workflows excluded to avoid recursion) and the scheduled safety net every 10 minutes (last 60 minutes lookback).
+1. Trigger: `workflow_run` completed with conclusion `failure` (agent workflows excluded to avoid recursion) and the scheduled safety net every 30 minutes at `17,47` (last 60 minutes lookback).
 2. Deduplicate by workflow run id (`agent_workflow_run` work_key = run id). Repeat events do not create duplicate work or retries.
 3. Collect only run metadata and failed job/step names via GitHub API. Do not download raw logs into prompts or public outputs.
 4. Record investigation: incident linked to `data-workflow-operations`, evidence includes workflow path/name, run id, occurrence count in 24h, failed step names.

@@ -1,0 +1,50 @@
+name: "[PUBLIC] Worker Neon capacity repair"
+
+# Manual, confirmation-gated physical reclamation after bounded compaction.
+# No row deletion or schema mutation; rewrites work_items (heap/TOAST/indexes).
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Exact confirmation token: RECLAIM_WORKER_CAPACITY_20261227"
+        required: true
+        type: string
+      run_compaction:
+        description: "Run bounded payload compaction before physical reclamation"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-capacity-repair
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Bounded payload compaction
+        if: ${{ inputs.run_compaction }}
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+          WORKER_COMPACT_AFTER_HOURS: '6'
+          WORKER_DELETE_RECURRING_AFTER_DAYS: '1'
+          WORKER_PRUNE_BATCH_SIZE: '2000'
+          WORKER_PRUNE_MAX_ROWS: '100000'
+        run: npm run work:prune-history
+      - name: Reclaim work_items physical bloat
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+        run: node src/worker-capacity-repair.mjs --confirm="${{ inputs.confirm }}"

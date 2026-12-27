@@ -1,8 +1,11 @@
 name: OpenList agent operations cycle
 
 on:
+  # Every 30 minutes, aligned just after the hourly worker cluster, to keep
+  # Neon compute from being woken continuously by the 5-minute idle timeout.
+  # This protects the free-plan compute allowance without changing monitoring.
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "17,47 * * * *"
   workflow_dispatch:
     inputs:
       trigger:
