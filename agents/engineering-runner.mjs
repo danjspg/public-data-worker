@@ -537,7 +537,7 @@ async function main() {
               outcome: 'verified',
               method: 'historical_replay_recovery_verified_and_isolated_merge',
               verifiedAt: new Date().toISOString(),
-              evidence: { replayCase: task.replayCase, originalFailureReproduced: true, verifierChecks: validation.replayVerification?.checks, validationCommands: validation.commands.map((c) => ({ command: c.command, exitCode: c.exitCode })), independentReview: { reviewerAgent: review.reviewerAgent, decision: review.decision, diffSha256: review.diffSha256 }, mergedPr: pr.number, mergeSha: task.merge.sha, productionReleaseRefusedByExactShaGuard: task.productionRelease.releaseGuard?.refused === true },
+              evidence: { replayCase: task.replayCase, originalFailureReproduced: validation.replayVerification?.checks?.some((check) => check.name === 'incident_output_reproduces_original_failure' && check.passed) === true, verifierChecks: validation.replayVerification?.checks, validationCommands: validation.commands.map((c) => ({ command: c.command, exitCode: c.exitCode })), independentReview: { reviewerAgent: review.reviewerAgent, decision: review.decision, diffSha256: review.diffSha256 }, mergedPr: pr.number, mergeSha: task.merge.sha, productionReleaseRefusedByExactShaGuard: task.productionRelease.releaseGuard?.refused === true },
             },
             resolutionMode: 'replay_demonstration',
             rootCause: 'Historical root cause corrected in isolated replay: development-link diagnostics contaminated captured stdout and workflow JSON extraction was not strict; regression tests added and verified.',

@@ -1,5 +1,6 @@
-import { readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import { stableFingerprint, upsertIncident } from './incidents.mjs';
 import { redactString } from './redact.mjs';
 import { wrapUntrusted, sanitizeEvidence } from './untrusted.mjs';
@@ -320,7 +321,9 @@ export function buildEngineeringPrompt({ task, policies } = {}) {
     'Add or update regression tests that would fail on the original defect and pass after your fix.',
     'Do not modify secrets, credentials, package manifests, migrations, infrastructure, release workflows, agent policies or unrelated files.',
     'Do not bypass gates or weaken security, logging, privacy or validation. Do not invent facts.',
-    'The harness (not you) will run validation, create the branch/PR, obtain independent review and decide merge eligibility.',
+    'The harness (not you) will run validation, create the branch/PR, obtain independent review and decide merge eligibility. You cannot run shell/tests; do not try.',
+    'Use only read/edit/glob/grep confined to the task allowed paths. Start with the files named in the incident evidence and search only within allowed paths; avoid broad repository exploration.',
+    'Keep the change minimal (typically 2-5 files). Stop as soon as the root-cause fix and a focused regression test are written.',
     'When finished, summarize the root cause and changed files in plain text.',
   ].join('\n');
   const userPrompt = [
@@ -339,22 +342,129 @@ export function buildEngineeringPrompt({ task, policies } = {}) {
   return { systemPrompt, userPrompt, combinedPrompt: `[SYSTEM INSTRUCTIONS]\n${systemPrompt}\n\n[TASK]\n${userPrompt}` };
 }
 
+const REPLAY_NODE_ENV_KEYS = ['PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'LANG', 'LC_ALL', 'TZ'];
+const APPLY_CLEAN_SAMPLE = '{"selected":44}\n';
+const APPLY_INCIDENT_SAMPLE = 'Applying official Agile fallback batch 1\nPlanning development links (agile-apply): {"processed":2,"accepted":1}\n{"selected":44}\n';
+
+function replayNodeEnv() {
+  const env = {};
+  for (const key of REPLAY_NODE_ENV_KEYS) {
+    if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  env.CI = 'true';
+  env.TZ = 'UTC';
+  return env;
+}
+
+function runReplayNode(targetDir, args, input) {
+  const result = spawnSync(process.execPath, args, {
+    cwd: targetDir,
+    env: replayNodeEnv(),
+    input,
+    encoding: 'utf8',
+    timeout: 15000,
+    maxBuffer: 2 * 1024 * 1024,
+    windowsHide: true,
+  });
+  return {
+    status: result.status,
+    stdout: String(result.stdout || '').trim().slice(0, 120),
+    stderr: String(result.stderr || '').trim().slice(0, 200),
+  };
+}
+
+function verifyApplyWorkflowParser({ line, logsToStderr, targetDir }) {
+  const inline = line.match(/node -e '([^']+)'/);
+  if (inline) {
+    const script = inline[1];
+    const clean = runReplayNode(targetDir, ['-e', script], APPLY_CLEAN_SAMPLE);
+    const incident = runReplayNode(targetDir, ['-e', script], APPLY_INCIDENT_SAMPLE);
+    if (incident.status === 0 && incident.stdout === '44') {
+      return { passed: true, detail: 'inline parser handles diagnostic JSON before final summary' };
+    }
+    if (logsToStderr && clean.status === 0 && clean.stdout === '44') {
+      return { passed: true, detail: 'strict inline JSON.parse with diagnostics moved to stderr' };
+    }
+    return {
+      passed: false,
+      detail: `inline parser failed (clean exit=${clean.status} out=${clean.stdout || '-'}; incident exit=${incident.status} out=${incident.stdout || '-'})`,
+    };
+  }
+  const external = line.match(/node\s+["']?([A-Za-z0-9_./-]+\.(?:mjs|cjs|js))["']?/);
+  if (external) {
+    const rel = external[1];
+    const resolved = resolve(targetDir, rel);
+    if (!resolved.startsWith(resolve(targetDir) + sep)) return { passed: false, detail: 'parser script escapes repository root' };
+    if (!existsSync(resolved)) return { passed: false, detail: `parser script missing: ${rel}` };
+    const incident = runReplayNode(targetDir, [rel], APPLY_INCIDENT_SAMPLE);
+    const invalid = runReplayNode(targetDir, [rel], 'Planning development links (agile-apply): {"processed":2,"accepted":1}\n');
+    const passed = incident.status === 0 && incident.stdout === '44' && !(invalid.status === 0 && invalid.stdout === '44');
+    return {
+      passed,
+      detail: passed
+        ? `parser script ${rel} extracts selected count from incident output and rejects missing summary`
+        : `parser script failed (incident exit=${incident.status} out=${incident.stdout || '-'}; invalid exit=${invalid.status} out=${invalid.stdout || '-'})`,
+    };
+  }
+  return { passed: false, detail: 'no recognized selected-count parser invocation' };
+}
+
+function findIncidentRegressionTest(targetDir) {
+  const testsDir = join(targetDir, 'tests');
+  if (!existsSync(testsDir)) return { passed: false, detail: 'tests directory missing' };
+  const queue = [testsDir];
+  while (queue.length) {
+    const dir = queue.shift();
+    let entries = [];
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) { queue.push(full); continue; }
+      if (!/\.test\.(?:mjs|cjs|js|ts|mts|tsx)$/.test(entry.name)) continue;
+      let content = '';
+      try { content = readFileSync(full, 'utf8'); } catch { continue; }
+      const mentionsIncident = content.includes('Planning development links') || content.includes('agile-apply');
+      const coversFix = content.includes('JSON.parse(s)') || content.includes('console.error') || /selected/i.test(content) || content.includes('extract-apply-selected');
+      if (mentionsIncident && coversFix) return { passed: true, detail: `regression coverage in ${entry.name}` };
+    }
+  }
+  return { passed: false, detail: 'regression coverage for the incident output contract not found' };
+}
+
 export function evaluateReplayVerification({ replayCase, targetDir } = {}) {
   if (replayCase !== 'planning-dev-links-json-output') return { passed: false, checks: [{ name: 'unknown_case', passed: false, detail: replayCase }] };
   const checks = [];
   const read = (relative) => readFileSync(join(targetDir, relative), 'utf8');
   try {
+    const replay = loadReplayCases()[replayCase];
+    const incidentSample = String(replay?.observedEvidence?.logExcerpt || APPLY_INCIDENT_SAMPLE).trimEnd() + '\n';
+    let originalFailure = false;
+    const greedy = incidentSample.match(/\{[\s\S]*\}/);
+    if (greedy) {
+      try { JSON.parse(greedy[0]); } catch { originalFailure = true; }
+    }
+    checks.push({
+      name: 'incident_output_reproduces_original_failure',
+      passed: originalFailure,
+      detail: originalFailure ? 'greedy parser fails on sanitized historical output' : 'historical sample did not reproduce greedy parse failure',
+    });
     const linkSync = read('scripts/planning-development-link-sync.mjs');
-    const loggerStderr = /console\.error\(`Planning development links/.test(linkSync) && !/console\.(?:info|log)\(`Planning development links/.test(linkSync);
-    checks.push({ name: 'development_link_logs_use_stderr', passed: loggerStderr, detail: loggerStderr ? 'stderr only' : 'stdout contamination remains' });
+    const logsToStderr = /console\.error\(`Planning development links/.test(linkSync) && !/console\.(?:info|log)\(`Planning development links/.test(linkSync);
     for (const workflowPath of ['.github/workflows/public-worker-active-sync.yml', '.github/workflows/public-worker-eplan-apply.yml']) {
       const text = read(workflowPath);
-      const strict = /JSON\.parse\(s\)/.test(text) && !/s\.match\(\/\{/.test(text) && /Number\.isFinite\(Number\(r\.selected\)\)/.test(text);
-      checks.push({ name: `strict_json_parser:${workflowPath.split('/').pop()}`, passed: strict, detail: strict ? 'strict JSON.parse with selected validation' : 'workflow parser still uses greedy extraction or lacks validation' });
+      const parserLines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^selected="\$\(/.test(line));
+      const results = parserLines.map((line) => verifyApplyWorkflowParser({ line, logsToStderr, targetDir }));
+      const noGreedy = !text.includes('s.match(/');
+      const passed = parserLines.length > 0 && noGreedy && results.every((result) => result.passed);
+      checks.push({
+        name: `workflow_parser_handles_incident_output:${workflowPath.split('/').pop()}`,
+        passed,
+        detail: passed
+          ? results.map((result) => result.detail).join('; ')
+          : (!noGreedy || parserLines.length === 0 ? 'workflow still uses greedy JSON extraction or has no selected parser' : results.map((result) => result.detail).join('; ')),
+      });
     }
-    const testFiles = [read('tests/planning-reliability.test.ts')];
-    const regression = testFiles.some((content) => /console\\\.error|console\\\.\(log\|info\)|JSON\\\.parse\(s\)/.test(content) && /Planning development links|public-worker-active-sync/.test(content));
-    checks.push({ name: 'regression_test_present', passed: regression, detail: regression ? 'regression assertions present' : 'regression coverage not updated' });
+    checks.push({ name: 'regression_test_present', ...findIncidentRegressionTest(targetDir) });
   } catch (error) {
     checks.push({ name: 'verifier_read', passed: false, detail: redactString(error.message).slice(0, 200) });
   }

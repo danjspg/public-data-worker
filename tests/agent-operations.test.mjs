@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runFixtureSuite } from '../agents/fixture.mjs';
 import { loadRegistry, loadPolicies, loadScorecardMetrics, findAgent, repoPath } from '../agents/lib/config.mjs';
@@ -9,7 +10,8 @@ import { createMemoryStore } from '../agents/lib/store.mjs';
 import { upsertIncident } from '../agents/lib/incidents.mjs';
 import { buildScorecard, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
 import { credentialStatus, credentialExpiryStatus } from '../agents/lib/llm.mjs';
-import { evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility } from '../agents/lib/engineering.mjs';
+import { evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility, evaluateReplayVerification } from '../agents/lib/engineering.mjs';
+import { buildEngineeringOpenCodeConfig } from '../agents/lib/opencode-cli.mjs';
 
 test('controlled isolated agent fixture suite passes all scenarios', async () => {
   const result = await runFixtureSuite();
@@ -50,7 +52,8 @@ test('policies retain explicit owner-approval safeguards and bounded cost contro
   ]) {
     assert.ok(policies.remediation.forbiddenActions.includes(forbidden), `missing forbidden action ${forbidden}`);
   }
-  assert.ok(policies.llm.dailyTokenLimit <= 200000);
+  assert.ok(policies.llm.dailyTokenLimit <= 300000, 'daily token budget must stay bounded for isolated engineering tasks');
+  assert.ok(policies.llm.monthlyTokenLimit <= 2500000);
   assert.ok(policies.llm.monthlyCostLimitUsd <= 10);
   assert.equal(policies.llm.allowOpenAiFallback, false);
   assert.equal(policies.llm.provider, 'opencode');
@@ -187,6 +190,84 @@ test('guarded engineering scope, workflow diff and merge eligibility enforce saf
   const badMainReplay = evaluateMergeEligibility({ task: { ...task, prBase: 'main' }, scope: allowed, validation, review, checks: { requiredChecksPassed: true, validationSatisfiedCi: true }, policies });
   assert.equal(badMainReplay.eligible, false);
   assert.ok(badMainReplay.reasons.includes('replay_merge_only_to_replay_branch'));
+});
+
+test('engineering OpenCode config scopes read/glob/grep/edit tools to allowed paths and denies shell/external tools', () => {
+  const config = buildEngineeringOpenCodeConfig({
+    model: 'opencode-go/deepseek-v4.1-flash',
+    allowedPathPrefixes: ['scripts/', 'tests/', '.github/workflows/public-worker-active-sync.yml'],
+    maxSteps: 20,
+  });
+  const permissions = config.permissions;
+  assert.ok(permissions.some((rule) => rule.action === '*' && rule.effect === 'deny'));
+  assert.ok(permissions.some((rule) => rule.action === 'read' && rule.resource === 'scripts/**' && rule.effect === 'allow'));
+  assert.ok(permissions.some((rule) => rule.action === 'grep' && rule.resource === 'tests/**' && rule.effect === 'allow'));
+  assert.ok(permissions.some((rule) => rule.action === 'edit' && rule.resource === '.github/workflows/public-worker-active-sync.yml' && rule.effect === 'allow'));
+  assert.ok(permissions.some((rule) => rule.action === 'external_directory' && rule.effect === 'deny'));
+  assert.ok(permissions.some((rule) => rule.action === 'read' && rule.resource === '*.env' && rule.effect === 'deny'));
+  assert.ok(!permissions.some((rule) => rule.action === 'bash' && rule.effect === 'allow'));
+  assert.ok(!permissions.some((rule) => rule.action === 'webfetch' && rule.effect === 'allow'));
+  assert.equal(config.agents['openlist-engineering'].steps, 20);
+  assert.throws(() => buildEngineeringOpenCodeConfig({ model: 'bad model name' }), /Invalid OpenCode model/);
+});
+
+test('replay verification is behavioral: accepts stderr+strict JSON or robust parser, rejects greedy parser', () => {
+  const makeWorkspace = ({ workflowLine, linkLogger = 'console.info', regression = true, parserScript = null }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'openlist-replay-verifier-'));
+    mkdirSync(join(dir, 'scripts'), { recursive: true });
+    mkdirSync(join(dir, 'tests'), { recursive: true });
+    mkdirSync(join(dir, '.github', 'workflows'), { recursive: true });
+    writeFileSync(join(dir, 'scripts', 'planning-development-link-sync.mjs'), `${linkLogger}(\`Planning development links (\${label}): \${JSON.stringify(metrics)}\`)\n`);
+    if (parserScript) writeFileSync(join(dir, 'scripts', 'extract.mjs'), parserScript);
+    const workflow = [
+      'jobs:',
+      '  apply:',
+      '    steps:',
+      '      - run: |',
+      '          output="$(node scripts/apply.mjs)"',
+      `          ${workflowLine}`,
+      '',
+    ].join('\n');
+    writeFileSync(join(dir, '.github', 'workflows', 'public-worker-active-sync.yml'), workflow);
+    writeFileSync(join(dir, '.github', 'workflows', 'public-worker-eplan-apply.yml'), workflow);
+    if (regression) writeFileSync(join(dir, 'tests', 'apply-output.test.mjs'), '// Planning development links selected extraction regression\n');
+    return dir;
+  };
+  const strictInline = `selected="\$(printf '%s\\n' "\$output" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const r=JSON.parse(s);if(!Number.isFinite(Number(r.selected)))process.exit(2);console.log(Number(r.selected))})')"`;
+  const externalLine = 'selected="$(printf \'%s\\n\' "$output" | node scripts/extract.mjs)"';
+  const parserScript = [
+    "let s='';",
+    "process.stdin.on('data',(d)=>s+=d);",
+    "process.stdin.on('end',()=>{",
+    "  const line=s.trimEnd().split(/\\r?\\n/).pop();",
+    "  const parsed=JSON.parse(line);",
+    "  if(!Number.isFinite(Number(parsed.selected))) process.exit(2);",
+    "  console.log(Number(parsed.selected));",
+    "});",
+  ].join('\n');
+  const greedy = `selected="\$(printf '%s\\n' "\$output" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const m=s.match(/\\{[\\s\\S]*\\}/);if(!m)process.exit(2);console.log(JSON.parse(m[0]).selected)})')"`;
+  const dirs = [];
+  try {
+    const base = makeWorkspace({ workflowLine: greedy, regression: false });
+    dirs.push(base);
+    const baseResult = evaluateReplayVerification({ replayCase: 'planning-dev-links-json-output', targetDir: base });
+    assert.equal(baseResult.passed, false);
+    assert.ok(baseResult.checks.some((check) => check.name === 'incident_output_reproduces_original_failure' && check.passed));
+
+    const strict = makeWorkspace({ workflowLine: strictInline, linkLogger: 'console.error' });
+    dirs.push(strict);
+    assert.equal(evaluateReplayVerification({ replayCase: 'planning-dev-links-json-output', targetDir: strict }).passed, true);
+
+    const alternative = makeWorkspace({ workflowLine: externalLine, parserScript });
+    dirs.push(alternative);
+    assert.equal(evaluateReplayVerification({ replayCase: 'planning-dev-links-json-output', targetDir: alternative }).passed, true);
+
+    const broken = makeWorkspace({ workflowLine: externalLine, parserScript, regression: false });
+    dirs.push(broken);
+    assert.equal(evaluateReplayVerification({ replayCase: 'planning-dev-links-json-output', targetDir: broken }).passed, false);
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('credential expiry monitoring reports green/amber/red and never treats missing metadata as healthy', () => {

@@ -46,17 +46,23 @@ function editResourceForPrefix(prefix) {
 
 export function buildEngineeringOpenCodeConfig({ model, agent = 'openlist-engineering', allowedPathPrefixes = [], maxSteps = 35 } = {}) {
   const safeModel = validateModelName(model);
+  const allowedResources = [...new Set((allowedPathPrefixes || []).map((prefix) => editResourceForPrefix(prefix)).filter(Boolean))];
   const permissions = [
     { action: '*', resource: '*', effect: 'deny' },
-    { action: 'read', resource: '*', effect: 'allow' },
-    { action: 'glob', resource: '*', effect: 'allow' },
-    { action: 'grep', resource: '*', effect: 'allow' },
+    // Scope every tool to the task's allowed paths. This is least-privilege
+    // isolation for private source and also keeps repository exploration
+    // focused so token budgets remain bounded.
+    ...allowedResources.flatMap((resource) => [
+      { action: 'read', resource, effect: 'allow' },
+      { action: 'glob', resource, effect: 'allow' },
+      { action: 'grep', resource, effect: 'allow' },
+      { action: 'edit', resource, effect: 'allow' },
+    ]),
     { action: 'external_directory', resource: '*', effect: 'deny' },
     { action: 'read', resource: '*.env', effect: 'deny' },
     { action: 'read', resource: '*.env.*', effect: 'deny' },
     { action: 'read', resource: '.git/*', effect: 'deny' },
     { action: 'read', resource: '*/.git/*', effect: 'deny' },
-    ...allowedPathPrefixes.map((prefix) => ({ action: 'edit', resource: editResourceForPrefix(prefix), effect: 'allow' })),
   ];
   return {
     $schema: 'https://opencode.ai/config.json',
