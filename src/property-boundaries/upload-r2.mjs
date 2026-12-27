@@ -82,8 +82,15 @@ async function waitForHealth(url, token, timeoutMs = 60000) {
         headers: { authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(10000),
       })
-      if (response.status === 200) return
-      lastError = new Error(`health HTTP ${response.status}`)
+      const body = await response.text().catch(() => "")
+      if (response.status === 200) {
+        try {
+          if (JSON.parse(body)?.ok === true) return
+        } catch {}
+        lastError = new Error(`health HTTP 200 unexpected body: ${body.slice(0, 200)}`)
+      } else {
+        lastError = new Error(`health HTTP ${response.status}: ${body.slice(0, 200)}`)
+      }
     } catch (error) {
       lastError = error
     }
@@ -116,7 +123,7 @@ async function uploadPartWithRetry({ baseUrl, token, uploadId, index, chunk, att
         signal: AbortSignal.timeout(120000),
       })
       const text = await response.text().catch(() => "")
-      if (!response.ok) throw new Error(`HTTP ${response.status} ${text.slice(0, 200)}`)
+      if (!response.ok) throw new Error(`HTTP ${response.status} server=${response.headers.get("server") || ""} cf-ray=${response.headers.get("cf-ray") || ""} body=${text.slice(0, 500)}`)
       const payload = JSON.parse(text)
       if (!payload?.ok || Number(payload.size) !== chunk.byteLength) throw new Error("uploaded part size mismatch")
       return payload
@@ -191,7 +198,10 @@ export async function uploadArchiveToR2({
       const output = `${error?.stdout || ""}\n${error?.stderr || ""}`.slice(-2000)
       throw new Error(`Temporary uploader Worker deployment failed: ${error?.message || error}\n${output}`)
     }
+    const deployUrls = [...new Set(deployOutput.match(/https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev/g) || [])]
+    console.log(JSON.stringify({ uploaderDeployUrls: deployUrls }))
     uploaderUrl = await resolveWorkerUrl({ deployOutput, token, accountId, workerName })
+    console.log(JSON.stringify({ uploaderUrl }))
     await waitForHealth(uploaderUrl, uploaderToken)
     for (const chunk of chunks) {
       const buffer = Buffer.allocUnsafe(chunk.length)
