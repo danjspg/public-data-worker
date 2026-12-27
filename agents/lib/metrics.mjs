@@ -582,6 +582,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
       reason: githubUsage.reason || null,
       repo: githubUsage.repo || 'danjspg/public-data-worker',
       runs24h: githubRuns24h,
+      durationSampledRuns: githubUsage.available ? githubUsage.durationSampledRuns ?? null : null,
       runDurationMinutes24h: githubUsage.available ? githubUsage.totalRunDurationMinutes : null,
       agentRuns24h: githubUsage.available ? githubUsage.agentRuns : null,
       agentRunDurationMinutes24h: githubUsage.available ? githubUsage.agentRunDurationMinutes : null,
