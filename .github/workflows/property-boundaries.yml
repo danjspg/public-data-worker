@@ -1,0 +1,219 @@
+name: "[PUBLIC] Property Boundaries archive refresh"
+
+# Permanent offline archive pipeline for the OpenList Property Boundaries layer.
+# Source: Tailte Éireann Cadastral Parcels Freehold + Leasehold (CC BY 4.0).
+# Build is a read-only official download + offline PMTiles build on a throwaway
+# GitHub-hosted runner. No cadastral geometry is written to Supabase or Neon.
+# Publish is main-only, gated by PROPERTY_BOUNDARIES_PUBLISH_ENABLED=true and
+# the protected property-boundaries-production environment (required reviewers).
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Operation mode (auto = refresh check then build only if changed)"
+        type: choice
+        options: [auto, check, build, publish]
+        default: auto
+      scope:
+        description: "Archive scope (cork = isolated county pilot; national = all counties)"
+        type: choice
+        options: [national, cork]
+        default: national
+  schedule:
+    # Weekly lightweight source/manifest fingerprint check; a build only runs if
+    # Tailte Éireann's item metadata, layer edit date, count or licence changes.
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: property-boundaries-refresh
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: ${{ github.event_name == 'schedule' || inputs.mode == 'auto' || inputs.mode == 'check' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.refresh.outputs.changed }}
+      reason: ${{ steps.refresh.outputs.reason }}
+      source_fingerprint: ${{ steps.refresh.outputs.source_fingerprint }}
+      source_modified_at: ${{ steps.refresh.outputs.source_modified_at }}
+      total_features: ${{ steps.refresh.outputs.total_features }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check official source and published manifest fingerprint
+        id: refresh
+        env:
+          PROPERTY_BOUNDARIES_MANIFEST_URL: https://www.openlist.ie/api/property-boundaries/manifest
+        run: node src/property-boundaries/refresh.mjs
+
+  build:
+    needs: check
+    if: >-
+      ${{
+        always() &&
+        (inputs.mode == 'build' || inputs.mode == 'publish' ||
+         (needs.check.result == 'success' && needs.check.outputs.changed == 'true'))
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install GDAL, SQLite and build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gdal-bin sqlite3 build-essential libsqlite3-dev zlib1g-dev git curl
+      - name: Build pinned tippecanoe (PMTiles output)
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 2.79.0 https://github.com/felt/tippecanoe.git /tmp/tippecanoe
+          make -C /tmp/tippecanoe -j"$(nproc)"
+          sudo make -C /tmp/tippecanoe install
+          tippecanoe --version
+      - name: Build property boundaries archive (offline, no production writes)
+        env:
+          SCOPE: ${{ inputs.scope || 'national' }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/pb-work" "$RUNNER_TEMP/pb-out"
+          node src/property-boundaries/build.mjs \
+            --scope="$SCOPE" \
+            --work-dir="$RUNNER_TEMP/pb-work" \
+            --output-dir="$RUNNER_TEMP/pb-out"
+          ls -lh "$RUNNER_TEMP/pb-out"
+      - name: Upload archive and reconciliation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: property-boundaries-${{ inputs.scope || 'national' }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/pb-out/
+          retention-days: 14
+          compression-level: 0
+      - name: Write aggregate build summary
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import path from 'node:path'
+          const dir = path.join(process.env.RUNNER_TEMP, 'pb-out')
+          const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
+          const reconciliation = JSON.parse(fs.readFileSync(path.join(dir, `${manifest.generation}.reconciliation.json`), 'utf8'))
+          const lines = [
+            '## Property Boundaries archive build',
+            '',
+            `- Scope: **${manifest.scope}**`,
+            `- Generation: \`${manifest.generation}\``,
+            `- Source modified: ${manifest.sourceModifiedAt}`,
+            `- Archive: ${manifest.archive.bytes.toLocaleString('en-IE')} bytes (SHA-256 \`${manifest.archive.sha256}\`)`,
+            `- Source / exported: ${reconciliation.sourceCount.toLocaleString('en-IE')} / ${reconciliation.exportedCount.toLocaleString('en-IE')}`,
+            `- Excluded (null/empty): ${reconciliation.excludedCount.toLocaleString('en-IE')}`,
+            `- Repaired (-makevalid): ${reconciliation.repairedCount.toLocaleString('en-IE')}`,
+            `- Quarantined: ${reconciliation.quarantinedCount.toLocaleString('en-IE')}`,
+            '',
+            '### Myrtleville 25/4466 point check',
+            '',
+            '- Containing freehold SP_IDs: ' + (reconciliation.myrtleville?.containingFreeholdSpIds?.join(', ') || '(none)'),
+            '- Baseline match: ' + String(reconciliation.myrtleville?.matchesBaseline),
+          ]
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n')
+          NODE
+
+  publish:
+    needs: build
+    if: >-
+      ${{
+        inputs.mode == 'publish' &&
+        github.ref == 'refs/heads/main' &&
+        vars.PROPERTY_BOUNDARIES_PUBLISH_ENABLED == 'true'
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: property-boundaries-production
+    env:
+      TZ: UTC
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: "713f19b9c0db00cc05c625964eb239dc"
+      PROPERTY_BOUNDARIES_BUCKET: openlist-property-boundaries
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download validated archive artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: property-boundaries-${{ inputs.scope || 'national' }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/pb-out
+      - name: Download previous manifest (if any)
+        run: |
+          set -euo pipefail
+          curl -fsSL --max-time 30 "https://www.openlist.ie/api/property-boundaries/manifest" -o "$RUNNER_TEMP/previous-manifest.json" || echo '{}' > "$RUNNER_TEMP/previous-manifest.json"
+          if ! node -e "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).generation" "$RUNNER_TEMP/previous-manifest.json" 2>/dev/null; then
+            rm -f "$RUNNER_TEMP/previous-manifest.json"
+          fi
+      - name: Prepare atomic manifest and bounded generation retention
+        run: |
+          set -euo pipefail
+          args=(--manifest="$RUNNER_TEMP/pb-out/manifest.json" --cleanup-out="$RUNNER_TEMP/cleanup-keys.json")
+          if [[ -f "$RUNNER_TEMP/previous-manifest.json" ]]; then args+=(--previous="$RUNNER_TEMP/previous-manifest.json"); fi
+          node src/property-boundaries/prepare-publish.mjs "${args[@]}"
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import crypto from 'node:crypto'
+          import path from 'node:path'
+          const dir = path.join(process.env.RUNNER_TEMP, 'pb-out')
+          const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
+          const archive = path.join(dir, manifest.archive.filename)
+          const bytes = fs.statSync(archive).size
+          const hash = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex')
+          if (bytes !== manifest.archive.bytes || hash !== manifest.archive.sha256) {
+            throw new Error('Downloaded archive does not match manifest size/SHA-256; refusing to publish.')
+          }
+          console.log(`Verified ${archive}: ${bytes} bytes ${hash}`)
+          NODE
+      - name: Upload immutable archive to dedicated R2 bucket
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import path from 'node:path'
+          const manifest = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'pb-out', 'manifest.json'), 'utf8'))
+          if (!manifest.archiveKey || !manifest.archive?.filename) throw new Error('Manifest archive metadata is missing.')
+          NODE
+          ARCHIVE_KEY=$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).archiveKey)" "$RUNNER_TEMP/pb-out/manifest.json")
+          ARCHIVE_FILE=$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).archive.filename)" "$RUNNER_TEMP/pb-out/manifest.json")
+          npx --yes wrangler@4.177.0 r2 object put "$PROPERTY_BOUNDARIES_BUCKET/$ARCHIVE_KEY" --file "$RUNNER_TEMP/pb-out/$ARCHIVE_FILE" --remote
+      - name: Publish manifest atomically and prune only older retired generations
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4.177.0 r2 object put "$PROPERTY_BOUNDARIES_BUCKET/property-boundaries/manifest.json" --file "$RUNNER_TEMP/pb-out/manifest.json" --remote
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          const keys = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/cleanup-keys.json', 'utf8'))
+          fs.writeFileSync(process.env.RUNNER_TEMP + '/cleanup-keys.txt', keys.join('\n') + (keys.length ? '\n' : ''))
+          NODE
+          while IFS= read -r key; do
+            [[ -z "$key" ]] && continue
+            case "$key" in property-boundaries/generations/*) ;; *) echo "Refusing cleanup outside property-boundaries generations: $key" >&2; exit 1;; esac
+            npx --yes wrangler@4.177.0 r2 object delete "$PROPERTY_BOUNDARIES_BUCKET/$key" --remote
+          done < "$RUNNER_TEMP/cleanup-keys.txt"
+      - name: Publish summary
+        run: |
+          node -e "const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); console.log('Published '+m.generation+' retained: '+m.retainedGenerations.map(x=>x.generation).join(', '))" "$RUNNER_TEMP/pb-out/manifest.json"
