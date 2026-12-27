@@ -203,10 +203,12 @@ async function main() {
   let worktree = null;
   let lockOwner = null;
   let taskRow = null;
+  let currentTask = null;
   try {
     taskRow = await store.get('agent_engineering_task', args.taskId);
     if (!taskRow) throw new Error(`Unknown engineering task ${args.taskId}`);
     const task = { ...taskRow.result };
+    currentTask = task;
     if (task.repo !== args.repo) throw new Error(`Task repo ${task.repo} does not match runner repo ${args.repo}`);
     if (!['queued', 'awaiting_dispatch', 'needs_dispatch'].includes(task.status)) {
       console.log(JSON.stringify({ ok: true, skipped: true, reason: `task_status_${task.status}`, taskId: task.taskId }));
@@ -308,6 +310,7 @@ async function main() {
           model,
           apiKey: env.OPENCODE_API_KEY,
           allowedPathPrefixes: task.allowedPathPrefixes || [],
+          readOnlyPathPrefixes: task.readOnlyPathPrefixes || [],
           maxSteps: Number(policies.engineering?.maxAgentSteps || 35),
           timeoutMs: Number(policies.engineering?.maxRuntimeMinutes || 20) * 60000,
           baseEnv: env,
@@ -542,7 +545,7 @@ async function main() {
               evidence: { replayCase: task.replayCase, originalFailureReproduced: validation.replayVerification?.checks?.some((check) => check.name === 'incident_output_reproduces_original_failure' && check.passed) === true, verifierChecks: validation.replayVerification?.checks, validationCommands: validation.commands.map((c) => ({ command: c.command, exitCode: c.exitCode })), independentReview: { reviewerAgent: review.reviewerAgent, decision: review.decision, diffSha256: review.diffSha256 }, mergedPr: pr.number, mergeSha: task.merge.sha, productionReleaseRefusedByExactShaGuard: task.productionRelease.releaseGuard?.refused === true },
             },
             resolutionMode: 'replay_demonstration',
-            rootCause: 'Historical root cause corrected in isolated replay: development-link diagnostics contaminated captured stdout and workflow JSON extraction was not strict; regression tests added and verified.',
+            rootCause: 'Historical root cause corrected in isolated replay: development-link diagnostics contaminated the captured stdout consumed by apply-workflow selected-count extraction; regression tests added and verified.',
             rootCauseKey: `replay_demonstration:${task.replayCase}`,
             preventionActions: [{ action: 'retain_regression_tests_and_run_guarded_engineering_for_similar_output_parsing_incidents', replayCase: task.replayCase }],
             agent: 'incident-response',
@@ -564,6 +567,16 @@ async function main() {
     // Store final summary again after recovery/incident updates.
     await store.put('agent_engineering_task', task.taskId, { input: taskRow.input, result: task, status: 'completed', completedAt: new Date().toISOString() });
     console.log(JSON.stringify({ ok: true, taskId: task.taskId, status: task.status, prNumber: pr.number, merge: task.merge, reviewDecision: review.decision, recoveryVerified: task.recoveryVerification?.passed === true, productionReleaseEligible: task.productionRelease?.eligible === true }));
+  } catch (error) {
+    if (currentTask && taskRow) {
+      try {
+        currentTask.status = 'failed';
+        currentTask.lastError = redactString(error instanceof Error ? error.message : String(error)).slice(0, 500);
+        currentTask.updatedAt = new Date().toISOString();
+        await store.put('agent_engineering_task', currentTask.taskId, { input: taskRow.input, result: currentTask, status: 'completed', completedAt: currentTask.updatedAt });
+      } catch { /* preserve original failure */ }
+    }
+    throw error;
   } finally {
     if (worktree && existsSync(worktree)) {
       try { git(['worktree', 'remove', '--force', worktree], targetDir, { timeoutMs: 60000 }); } catch { /* ignore */ }

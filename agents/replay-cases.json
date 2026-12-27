@@ -19,7 +19,9 @@
       },
       "allowedPathPrefixes": [
         "scripts/",
-        "tests/",
+        "tests/"
+      ],
+      "readOnlyPathPrefixes": [
         ".github/workflows/public-worker-active-sync.yml",
         ".github/workflows/public-worker-eplan-apply.yml"
       ],

@@ -195,14 +195,17 @@ test('guarded engineering scope, workflow diff and merge eligibility enforce saf
 test('engineering OpenCode config scopes read/glob/grep/edit tools to allowed paths and denies shell/external tools', () => {
   const config = buildEngineeringOpenCodeConfig({
     model: 'opencode-go/deepseek-v4.1-flash',
-    allowedPathPrefixes: ['scripts/', 'tests/', '.github/workflows/public-worker-active-sync.yml'],
+    allowedPathPrefixes: ['scripts/', 'tests/'],
+    readOnlyPathPrefixes: ['.github/workflows/public-worker-active-sync.yml'],
     maxSteps: 20,
   });
   const permissions = config.permissions;
   assert.ok(permissions.some((rule) => rule.action === '*' && rule.effect === 'deny'));
   assert.ok(permissions.some((rule) => rule.action === 'read' && rule.resource === 'scripts/**' && rule.effect === 'allow'));
   assert.ok(permissions.some((rule) => rule.action === 'grep' && rule.resource === 'tests/**' && rule.effect === 'allow'));
-  assert.ok(permissions.some((rule) => rule.action === 'edit' && rule.resource === '.github/workflows/public-worker-active-sync.yml' && rule.effect === 'allow'));
+  assert.ok(permissions.some((rule) => rule.action === 'edit' && rule.resource === 'scripts/**' && rule.effect === 'allow'));
+  assert.ok(permissions.some((rule) => rule.action === 'read' && rule.resource === '.github/workflows/public-worker-active-sync.yml' && rule.effect === 'allow'));
+  assert.ok(!permissions.some((rule) => rule.action === 'edit' && rule.resource === '.github/workflows/public-worker-active-sync.yml'), 'read-only workflow paths must not be editable');
   assert.ok(permissions.some((rule) => rule.action === 'external_directory' && rule.effect === 'deny'));
   assert.ok(permissions.some((rule) => rule.action === 'read' && rule.resource === '*.env' && rule.effect === 'deny'));
   assert.ok(!permissions.some((rule) => rule.action === 'bash' && rule.effect === 'allow'));
@@ -257,6 +260,10 @@ test('replay verification is behavioral: accepts stderr+strict JSON or robust pa
     const strict = makeWorkspace({ workflowLine: strictInline, linkLogger: 'console.error' });
     dirs.push(strict);
     assert.equal(evaluateReplayVerification({ replayCase: 'planning-dev-links-json-output', targetDir: strict }).passed, true);
+
+    const scriptOnly = makeWorkspace({ workflowLine: greedy, linkLogger: 'console.error' });
+    dirs.push(scriptOnly);
+    assert.equal(evaluateReplayVerification({ replayCase: 'planning-dev-links-json-output', targetDir: scriptOnly }).passed, true, 'moving diagnostics to stderr makes existing greedy parser safe for the incident output');
 
     const alternative = makeWorkspace({ workflowLine: externalLine, parserScript });
     dirs.push(alternative);
