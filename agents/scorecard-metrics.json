@@ -33,7 +33,7 @@
       "id": "engineering_pipeline",
       "label": "Autonomous engineering pipeline",
       "source": "agent_engineering_task records (task status, PR, diff scope, validation, independent code review, merge, recovery verification) and private OpenList isolated execution.",
-      "calculation": "Counts live/replay tasks, code fixes produced, PRs opened, independent reviews, merges (main vs isolated replay branch), verified recovery, failed/blocked tasks. Production autonomous release count remains 0 while owner-controlled release policy is disabled.",
+      "calculation": "Counts live/replay tasks, code fixes produced, PRs opened, independent reviews, merges (main vs isolated replay branch), verified recovery separately for live and replay tasks, failed/blocked tasks. Production autonomous release count remains 0 while owner-controlled release policy is disabled.",
       "window": "last 28d and live task state",
       "thresholds": { "green": "no failed/blocked tasks; eligible low-risk fixes reviewed/validated and merged; production release correctly blocked pending owner controls", "amber": "queued/running tasks or failed/review-blocked task", "red": "unreviewed/self-reviewed merge, out-of-scope change merged, or unverified recovery claimed" },
       "success": "Routine low-risk defects are fixed, tested, independently reviewed and verified without owner involvement; production release remains gated."

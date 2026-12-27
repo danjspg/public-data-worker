@@ -19,6 +19,8 @@ on:
           - resume
           - resolve-incident
           - create-replay-task
+          - requeue-engineering-task
+          - resume-engineering-task
       reason:
         description: "Audit reason for kill/restore/pause/resume or resolve-incident"
         required: false
@@ -40,7 +42,7 @@ on:
         default: ""
         type: string
       task_id:
-        description: "Optional task id for create-replay-task"
+        description: "Task id for create-replay-task, requeue-engineering-task or resume-engineering-task"
         required: false
         default: ""
         type: string

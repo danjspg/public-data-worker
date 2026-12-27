@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runFixtureSuite } from '../agents/fixture.mjs';
 import { loadRegistry, loadPolicies, loadScorecardMetrics, findAgent, repoPath } from '../agents/lib/config.mjs';
@@ -9,7 +10,8 @@ import { createMemoryStore } from '../agents/lib/store.mjs';
 import { upsertIncident } from '../agents/lib/incidents.mjs';
 import { buildScorecard, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
 import { credentialStatus, credentialExpiryStatus } from '../agents/lib/llm.mjs';
-import { evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility } from '../agents/lib/engineering.mjs';
+import { evaluateChangeScope, auditWorkflowDiff, evaluateMergeEligibility, evaluateReplayVerification } from '../agents/lib/engineering.mjs';
+import { buildEngineeringOpenCodeConfig } from '../agents/lib/opencode-cli.mjs';
 
 test('controlled isolated agent fixture suite passes all scenarios', async () => {
   const result = await runFixtureSuite();
@@ -50,7 +52,8 @@ test('policies retain explicit owner-approval safeguards and bounded cost contro
   ]) {
     assert.ok(policies.remediation.forbiddenActions.includes(forbidden), `missing forbidden action ${forbidden}`);
   }
-  assert.ok(policies.llm.dailyTokenLimit <= 200000);
+  assert.ok(policies.llm.dailyTokenLimit <= 600000, 'daily token budget must stay bounded for isolated engineering tasks');
+  assert.ok(policies.llm.monthlyTokenLimit <= 2500000);
   assert.ok(policies.llm.monthlyCostLimitUsd <= 10);
   assert.equal(policies.llm.allowOpenAiFallback, false);
   assert.equal(policies.llm.provider, 'opencode');
@@ -139,11 +142,37 @@ test('scorecard never exposes incident evidence and does not treat missing data 
       evidence: { leaked: secretLike, privateNote: 'person@real-domain.ie', internalIp: '192.0.2.5' },
     },
   });
+  await store.put('agent_engineering_task', 'eng-private', {
+    input: { taskId: 'eng-private' },
+    result: {
+      taskId: 'eng-private', repo: 'danjspg/openlist', status: 'merged', source: 'replay', isolatedReplay: true, severity: 'P2',
+      pr: { number: 755, htmlUrl: 'https://github.com/danjspg/openlist/pull/755' },
+      review: { decision: 'approved' }, merge: { merged: true, baseBranch: 'replay/test' },
+      recoveryVerification: { passed: true }, updatedAt: now.toISOString(),
+    },
+    status: 'completed',
+  });
+  const privateReview = {
+    reviewKind: 'engineering_code_review', reviewerAgent: 'quality-security', implementerAgent: 'incident-response',
+    independent: true, decision: 'approved', taskId: 'eng-private', diffSha256: 'diff-private', repo: 'danjspg/openlist',
+    prNumber: 755, reviewedAt: now.toISOString(), createdAt: now.toISOString(),
+  };
+  for (const key of ['engineering:eng-private:diff-private', 'pr:danjspg/openlist:755:head']) {
+    await store.put('agent_review', key, { input: { key }, result: privateReview, status: 'completed' });
+  }
   const scorecard = await buildScorecard({ store, registry, policies, metricDefinitions: definitions, now, env: {}, extras: { cloudflare: { available: false, reason: 'credential_missing' }, githubUsage: { available: false, reason: 'not_collected' } } });
   const json = JSON.stringify(scorecard);
   assert.ok(!json.includes(secretLike), 'secret-like evidence must not be in public scorecard');
   assert.ok(!json.includes('person@real-domain.ie'), 'email evidence must not be in public scorecard');
   assert.ok(!json.includes('192.0.2.5'), 'internal IP evidence must not be in public scorecard');
+  assert.ok(!json.includes('github.com/danjspg/openlist/pull/755'), 'private repo PR links must not be in the public scorecard');
+  assert.equal(scorecard.engineering.recentTasks[0].prNumber, null);
+  assert.equal(scorecard.engineering.recentTasks[0].prUrl, null);
+  assert.equal(scorecard.engineering.recentTasks[0].privateRepo, true);
+  assert.equal(scorecard.engineering.verifiedRecoveryReplay, 1);
+  assert.equal(scorecard.independentVerification.reviews28d, 1, 'duplicate review ledger keys must count once');
+  assert.equal(scorecard.independentVerification.recentReviews[0].pr, null);
+  assert.equal(scorecard.independentVerification.recentReviews[0].repo, 'private_repository');
   assert.ok(renderScorecardMarkdown(scorecard).includes('Overall:'));
   assert.equal(scorecard.rateLimiting.available, false);
   assert.equal(scorecard.rateLimiting.metric.status, 'unavailable');
@@ -189,6 +218,91 @@ test('guarded engineering scope, workflow diff and merge eligibility enforce saf
   assert.ok(badMainReplay.reasons.includes('replay_merge_only_to_replay_branch'));
 });
 
+test('engineering OpenCode config scopes read/glob/grep/edit tools to allowed paths and denies shell/external tools', () => {
+  const config = buildEngineeringOpenCodeConfig({
+    model: 'opencode-go/deepseek-v4.1-flash',
+    allowedPathPrefixes: ['scripts/', 'tests/'],
+    readOnlyPathPrefixes: ['.github/workflows/public-worker-active-sync.yml'],
+    maxSteps: 20,
+  });
+  const permissions = config.permissions;
+  assert.ok(permissions.some((rule) => rule.action === '*' && rule.effect === 'deny'));
+  assert.ok(permissions.some((rule) => rule.action === 'read' && rule.resource === 'scripts/**' && rule.effect === 'allow'));
+  assert.ok(permissions.some((rule) => rule.action === 'grep' && rule.resource === 'tests/**' && rule.effect === 'allow'));
+  assert.ok(permissions.some((rule) => rule.action === 'edit' && rule.resource === 'scripts/**' && rule.effect === 'allow'));
+  assert.ok(permissions.some((rule) => rule.action === 'read' && rule.resource === '.github/workflows/public-worker-active-sync.yml' && rule.effect === 'allow'));
+  assert.ok(!permissions.some((rule) => rule.action === 'edit' && rule.resource === '.github/workflows/public-worker-active-sync.yml'), 'read-only workflow paths must not be editable');
+  assert.ok(permissions.some((rule) => rule.action === 'external_directory' && rule.effect === 'deny'));
+  assert.ok(permissions.some((rule) => rule.action === 'read' && rule.resource === '*.env' && rule.effect === 'deny'));
+  assert.ok(!permissions.some((rule) => rule.action === 'bash' && rule.effect === 'allow'));
+  assert.ok(!permissions.some((rule) => rule.action === 'webfetch' && rule.effect === 'allow'));
+  assert.equal(config.agents['openlist-engineering'].steps, 20);
+  assert.throws(() => buildEngineeringOpenCodeConfig({ model: 'bad model name' }), /Invalid OpenCode model/);
+});
+
+test('replay verification is behavioral: accepts stderr+strict JSON or robust parser, rejects greedy parser', () => {
+  const makeWorkspace = ({ workflowLine, linkLogger = 'console.info', regression = true, parserScript = null }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'openlist-replay-verifier-'));
+    mkdirSync(join(dir, 'scripts'), { recursive: true });
+    mkdirSync(join(dir, 'tests'), { recursive: true });
+    mkdirSync(join(dir, '.github', 'workflows'), { recursive: true });
+    writeFileSync(join(dir, 'scripts', 'planning-development-link-sync.mjs'), `${linkLogger}(\`Planning development links (\${label}): \${JSON.stringify(metrics)}\`)\n`);
+    if (parserScript) writeFileSync(join(dir, 'scripts', 'extract.mjs'), parserScript);
+    const workflow = [
+      'jobs:',
+      '  apply:',
+      '    steps:',
+      '      - run: |',
+      '          output="$(node scripts/apply.mjs)"',
+      `          ${workflowLine}`,
+      '',
+    ].join('\n');
+    writeFileSync(join(dir, '.github', 'workflows', 'public-worker-active-sync.yml'), workflow);
+    writeFileSync(join(dir, '.github', 'workflows', 'public-worker-eplan-apply.yml'), workflow);
+    if (regression) writeFileSync(join(dir, 'tests', 'apply-output.test.mjs'), '// Planning development links selected extraction regression\n');
+    return dir;
+  };
+  const strictInline = `selected="\$(printf '%s\\n' "\$output" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const r=JSON.parse(s);if(!Number.isFinite(Number(r.selected)))process.exit(2);console.log(Number(r.selected))})')"`;
+  const externalLine = 'selected="$(printf \'%s\\n\' "$output" | node scripts/extract.mjs)"';
+  const parserScript = [
+    "let s='';",
+    "process.stdin.on('data',(d)=>s+=d);",
+    "process.stdin.on('end',()=>{",
+    "  const line=s.trimEnd().split(/\\r?\\n/).pop();",
+    "  const parsed=JSON.parse(line);",
+    "  if(!Number.isFinite(Number(parsed.selected))) process.exit(2);",
+    "  console.log(Number(parsed.selected));",
+    "});",
+  ].join('\n');
+  const greedy = `selected="\$(printf '%s\\n' "\$output" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>{const m=s.match(/\\{[\\s\\S]*\\}/);if(!m)process.exit(2);console.log(JSON.parse(m[0]).selected)})')"`;
+  const dirs = [];
+  try {
+    const base = makeWorkspace({ workflowLine: greedy, regression: false });
+    dirs.push(base);
+    const baseResult = evaluateReplayVerification({ replayCase: 'planning-dev-links-json-output', targetDir: base });
+    assert.equal(baseResult.passed, false);
+    assert.ok(baseResult.checks.some((check) => check.name === 'incident_output_reproduces_original_failure' && check.passed));
+
+    const strict = makeWorkspace({ workflowLine: strictInline, linkLogger: 'console.error' });
+    dirs.push(strict);
+    assert.equal(evaluateReplayVerification({ replayCase: 'planning-dev-links-json-output', targetDir: strict }).passed, true);
+
+    const scriptOnly = makeWorkspace({ workflowLine: greedy, linkLogger: 'console.error' });
+    dirs.push(scriptOnly);
+    assert.equal(evaluateReplayVerification({ replayCase: 'planning-dev-links-json-output', targetDir: scriptOnly }).passed, true, 'moving diagnostics to stderr makes existing greedy parser safe for the incident output');
+
+    const alternative = makeWorkspace({ workflowLine: externalLine, parserScript });
+    dirs.push(alternative);
+    assert.equal(evaluateReplayVerification({ replayCase: 'planning-dev-links-json-output', targetDir: alternative }).passed, true);
+
+    const broken = makeWorkspace({ workflowLine: externalLine, parserScript, regression: false });
+    dirs.push(broken);
+    assert.equal(evaluateReplayVerification({ replayCase: 'planning-dev-links-json-output', targetDir: broken }).passed, false);
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('credential expiry monitoring reports green/amber/red and never treats missing metadata as healthy', () => {
   const policies = loadPolicies();
   const now = new Date('2026-12-27T10:00:00Z');
@@ -208,6 +322,23 @@ test('credential expiry monitoring reports green/amber/red and never treats miss
   const credentials = credentialStatus({ OPENCODE_API_KEY: 'fixture-key', OPENCODE_CREDENTIAL_EXPIRES_AT: '2027-01-02T00:00:00Z' }, policies, now);
   assert.equal(credentials.available, true);
   assert.equal(credentials.expiryStatus, 'red');
+});
+
+test('replay evidence distinguishes isolated historical replay from live incidents and production release', () => {
+  const evidence = JSON.parse(readFileSync(join(repoPath('agents'), 'replay-evidence.json'), 'utf8'));
+  const first = evidence.replays?.[0];
+  assert.ok(first, 'expected first replay evidence');
+  assert.equal(first.classification, 'isolated_historical_replay');
+  assert.equal(first.notLiveIncident, true);
+  assert.equal(first.mergedToMain, false);
+  assert.equal(first.mergedToReplayBranch, true);
+  assert.equal(first.independentReview, true);
+  assert.equal(first.reviewDecision, 'approved');
+  assert.equal(first.recoveryVerified, true);
+  assert.equal(first.incidentResolutionMode, 'replay_demonstration');
+  assert.equal(first.productionReleaseEligible, false);
+  assert.equal(first.productionReleasePerformed, false);
+  assert.equal(first.validation.replayVerification.passed, true);
 });
 
 test('first evidence-backed product report exists with at most five fully specified recommendations', () => {

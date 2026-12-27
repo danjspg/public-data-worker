@@ -18,25 +18,76 @@ const REVIEW_SCHEMA = {
   type: 'object',
   required: ['decision', 'summary', 'findings', 'requiresOwnerApproval', 'confidence'],
   properties: {
-    decision: { type: 'string', enum: ['approved', 'changes_requested', 'blocked'] },
-    summary: { type: 'string', minLength: 5, maxLength: 1200 },
+    decision: { type: 'string', minLength: 2, maxLength: 40 },
+    summary: { type: 'string', minLength: 5, maxLength: 1600 },
     findings: {
       type: 'array', maxItems: 12,
       items: {
         type: 'object',
         required: ['severity', 'category', 'file', 'message'],
         properties: {
-          severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'info'] },
-          category: { type: 'string', enum: ['security', 'privacy', 'quality', 'data_accuracy', 'configuration_drift', 'migration_safety', 'release_integrity', 'agent_compliance'] },
-          file: { type: 'string', maxLength: 240 },
-          message: { type: 'string', minLength: 5, maxLength: 500 },
+          severity: { type: 'string', minLength: 1, maxLength: 40 },
+          category: { type: 'string', minLength: 1, maxLength: 60 },
+          file: { type: 'string', maxLength: 300 },
+          message: { type: 'string', minLength: 3, maxLength: 800 },
         },
       },
     },
-    requiresOwnerApproval: { type: 'boolean' },
-    confidence: { type: 'number', minimum: 0, maximum: 1 },
+    // Normalized after validation so harmless synonym wording from the reviewer
+    // does not discard an otherwise substantive review.
+    requiresOwnerApproval: {},
+    confidence: {},
   },
 };
+
+function normalizeReviewDecision(value) {
+  const normalized = String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (['approved', 'approve', 'pass', 'lgtm', 'approved_with_findings', 'approve_with_findings'].includes(normalized)) return 'approved';
+  if (['changes_requested', 'request_changes', 'need_changes', 'needs_changes', 'revise', 'revision_required'].includes(normalized)) return 'changes_requested';
+  if (['blocked', 'block', 'reject', 'rejected', 'deny', 'denied'].includes(normalized)) return 'blocked';
+  return 'blocked';
+}
+
+function normalizeReviewSeverity(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  if (['critical', 'blocker', 'urgent', 'severe'].includes(normalized)) return 'critical';
+  if (['high', 'major', 'important'].includes(normalized)) return 'high';
+  if (['medium', 'moderate'].includes(normalized)) return 'medium';
+  if (['low', 'minor', 'trivial'].includes(normalized)) return 'low';
+  return 'info';
+}
+
+function normalizeReviewCategory(value) {
+  const normalized = String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (normalized.includes('security') || normalized.includes('secret')) return 'security';
+  if (normalized.includes('privacy')) return 'privacy';
+  if (normalized.includes('data') || normalized.includes('accuracy')) return 'data_accuracy';
+  if (normalized.includes('config') || normalized.includes('drift')) return 'configuration_drift';
+  if (normalized.includes('migration')) return 'migration_safety';
+  if (normalized.includes('release') || normalized.includes('integrity')) return 'release_integrity';
+  if (normalized.includes('agent') || normalized.includes('compliance')) return 'agent_compliance';
+  return 'quality';
+}
+
+function normalizeReview(value) {
+  const findings = (Array.isArray(value.findings) ? value.findings : []).slice(0, 12).map((finding) => ({
+    severity: normalizeReviewSeverity(finding?.severity),
+    category: normalizeReviewCategory(finding?.category),
+    file: String(finding?.file ?? '').slice(0, 300),
+    message: String(finding?.message ?? '').slice(0, 800),
+  }));
+  const confidenceNumber = Number(value.confidence);
+  const confidence = Number.isFinite(confidenceNumber) ? Math.min(1, Math.max(0, confidenceNumber)) : 0.5;
+  const ownerRaw = value.requiresOwnerApproval;
+  const requiresOwnerApproval = ownerRaw === true || String(ownerRaw).trim().toLowerCase() === 'true';
+  return {
+    decision: normalizeReviewDecision(value.decision),
+    summary: String(value.summary ?? '').slice(0, 1600),
+    findings,
+    requiresOwnerApproval,
+    confidence,
+  };
+}
 
 function parseArgs(argv) {
   const args = { taskId: process.env.ENGINEERING_TASK_ID, targetDir: process.env.TARGET_REPO_DIR, runnerDir: process.env.RUNNER_REPO_DIR, repo: process.env.GITHUB_REPOSITORY };
@@ -92,12 +143,14 @@ function cleanValidationEnv() {
 
 function runClean(command, args, { cwd, timeoutMs = 600000 } = {}) {
   const env = cleanValidationEnv();
-  const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  const combined = `${result.stdout || ''}\n${result.stderr || ''}`;
   return {
     status: result.status,
     signal: result.signal,
-    stdout: redactString(result.stdout || '').slice(0, 20000),
-    stderr: redactString(result.stderr || '').slice(0, 8000),
+    // Keep the actual tail of combined output; TAP failure summaries are at the
+    // end, so taking the head previously hid the failing test from feedback.
+    output: redactString(combined.slice(-60000)).slice(-20000),
   };
 }
 
@@ -186,6 +239,83 @@ async function recordUsage({ store, agentId, purpose, taskId, provider, model, u
   });
 }
 
+function inspectChangeSet({ worktree, baseCommit = null, task, policies }) {
+  let numstatRaw;
+  let patchFor;
+  let diffRaw;
+  if (baseCommit) {
+    numstatRaw = safeGit(['diff', '--numstat', `${baseCommit}..HEAD`], worktree);
+    patchFor = (filePath) => safeGit(['diff', `${baseCommit}..HEAD`, '--', filePath], worktree);
+    diffRaw = safeGit(['diff', `${baseCommit}..HEAD`], worktree);
+  } else {
+    // Remove any harness cache dir and never stage dependency/cache dirs.
+    rmSync(path.join(worktree, '.npm-cache'), { recursive: true, force: true });
+    git(['add', '-A', '--', '.', ':!.npm-cache', ':!node_modules'], worktree);
+    numstatRaw = safeGit(['diff', '--cached', '--numstat'], worktree);
+    patchFor = (filePath) => safeGit(['diff', '--cached', '--', filePath], worktree);
+    diffRaw = safeGit(['diff', '--cached'], worktree);
+  }
+  const numstat = numstatRaw.split('\n').filter(Boolean);
+  const files = numstat.map((line) => {
+    const [added, removed, file] = line.split('\t');
+    return { path: file, additions: Number(added) || 0, deletions: Number(removed) || 0, status: 'modified' };
+  });
+  const additions = files.reduce((sum, file) => sum + file.additions, 0);
+  const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
+  let scope = evaluateChangeScope({ files, additions, deletions, repo: task.repo, policies, task });
+  const workflowFindings = [];
+  for (const file of files.filter((entry) => entry.path.startsWith('.github/workflows/'))) {
+    const patch = patchFor(file.path);
+    const audit = auditWorkflowDiff({ file: file.path, patch, policies });
+    if (!audit.allowed) workflowFindings.push(...audit.findings.map((finding) => ({ file: file.path, ...finding })));
+  }
+  if (!scope.allowed || workflowFindings.length) {
+    scope = { ...scope, allowed: false, reasons: [...scope.reasons, ...workflowFindings.map((finding) => `workflow_diff:${finding.file}:${finding.message}`)], workflowFindings };
+  }
+  const diffSha256 = createHash('sha256').update(diffRaw).digest('hex');
+  return { scope, diff: { files: scope.files, additions, deletions, diffSha256, diffText: diffRaw } };
+}
+
+function runWorktreeValidation({ worktree, task, scope, diff }) {
+  const validation = { passed: false, commands: [], replayVerification: null, ranAt: new Date().toISOString() };
+  if (scope.allowed) {
+    const install = runClean('npm', ['ci', '--no-audit', '--no-fund'], { cwd: worktree, timeoutMs: 420000 });
+    validation.commands.push({ command: 'npm ci --no-audit --no-fund', exitCode: install.status, output: (install.output || '').slice(-1200) });
+    if (install.status === 0) {
+      for (const commandString of task.validationCommands || []) {
+        const parts = String(commandString).trim().split(/\s+/);
+        const base = parts[0];
+        if (!['npm', 'node', 'npx'].includes(base)) { validation.commands.push({ command: commandString, exitCode: 126, output: 'command_not_allowlisted' }); continue; }
+        const result = runClean(parts[0], parts.slice(1), { cwd: worktree, timeoutMs: 600000 });
+        validation.commands.push({ command: commandString, exitCode: result.status, output: (result.output || '').slice(-4000) });
+      }
+    }
+    if (task.replayVerification) {
+      validation.replayVerification = evaluateReplayVerification({ replayCase: task.replayVerification, targetDir: worktree });
+    }
+  }
+  validation.passed = scope.allowed && validation.commands.length > 0 && validation.commands.every((command) => command.exitCode === 0) && (validation.replayVerification ? validation.replayVerification.passed : true);
+  validation.diffSha256 = diff.diffSha256;
+  return validation;
+}
+
+function fetchRemoteBranch({ targetDir, repo, branch, token }) {
+  const askpassDir = path.join(os.tmpdir(), `openlist-fetch-${Date.now()}`);
+  mkdirSync(askpassDir, { recursive: true });
+  const askpass = path.join(askpassDir, 'askpass.sh');
+  writeFileSync(askpass, '#!/bin/sh\ncase "$1" in *Username*) echo x-access-token ;; *) echo "$GIT_PUSH_TOKEN" ;; esac\n', { mode: 0o700 });
+  try { chmodSync(askpass, 0o700); } catch { /* windows */ }
+  try {
+    const result = git(['fetch', 'origin', `refs/heads/${branch}:refs/remotes/origin/${branch}`], targetDir, {
+      timeoutMs: 180000,
+      env: { GIT_ASKPASS: askpass, GIT_ASKPASS_REQUIRE: 'force', GIT_TERMINAL_PROMPT: '0', GIT_PUSH_TOKEN: token },
+    });
+    if (result.status !== 0) throw new Error(`Could not fetch ${repo} branch ${branch}: ${result.combined.slice(0, 300)}`);
+  } finally {
+    rmSync(askpassDir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const policies = loadPolicies();
@@ -201,10 +331,12 @@ async function main() {
   let worktree = null;
   let lockOwner = null;
   let taskRow = null;
+  let currentTask = null;
   try {
     taskRow = await store.get('agent_engineering_task', args.taskId);
     if (!taskRow) throw new Error(`Unknown engineering task ${args.taskId}`);
     const task = { ...taskRow.result };
+    currentTask = task;
     if (task.repo !== args.repo) throw new Error(`Task repo ${task.repo} does not match runner repo ${args.repo}`);
     if (!['queued', 'awaiting_dispatch', 'needs_dispatch'].includes(task.status)) {
       console.log(JSON.stringify({ ok: true, skipped: true, reason: `task_status_${task.status}`, taskId: task.taskId }));
@@ -256,22 +388,27 @@ async function main() {
       }
     }
     if (!baseCommit) {
-      const askpassDir = path.join(os.tmpdir(), `openlist-fetch-${Date.now()}`);
-      mkdirSync(askpassDir, { recursive: true });
-      const askpass = path.join(askpassDir, 'askpass.sh');
-      writeFileSync(askpass, '#!/bin/sh\ncase "$1" in *Username*) echo x-access-token ;; *) echo "$GIT_PUSH_TOKEN" ;; esac\n', { mode: 0o700 });
-      try { chmodSync(askpass, 0o700); } catch { /* windows */ }
-      try {
-        const fetchResult = git(['fetch', 'origin', baseRef], targetDir, { timeoutMs: 180000, env: { GIT_ASKPASS: askpass, GIT_ASKPASS_REQUIRE: 'force', GIT_TERMINAL_PROMPT: '0', GIT_PUSH_TOKEN: token } });
-        if (fetchResult.status !== 0) throw new Error(`Could not fetch baseRef ${baseRef}: ${fetchResult.combined.slice(0, 300)}`);
-      } finally {
-        rmSync(askpassDir, { recursive: true, force: true });
-      }
+      fetchRemoteBranch({ targetDir, repo: task.repo, branch: baseRef, token });
       baseCommit = safeGit(['rev-parse', `${baseRef}^{commit}`], targetDir).split('\n')[0];
     }
-    worktree = path.join(os.tmpdir(), `openlist-eng-${task.taskId}-${Date.now()}`);
-    safeGit(['worktree', 'add', '--detach', worktree, baseCommit], targetDir, { timeoutMs: 180000 });
-    safeGit(['switch', '-c', task.branchName], worktree);
+    const resuming = task.resumeRequested === true && Boolean(task.branchName);
+    if (resuming) {
+      fetchRemoteBranch({ targetDir, repo: task.repo, branch: task.branchName, token });
+      const branchCommit = safeGit(['rev-parse', `refs/remotes/origin/${task.branchName}`], targetDir).split('\n')[0];
+      const resumeBase = task.worktreeBaseCommit || baseCommit;
+      const ancestor = git(['merge-base', '--is-ancestor', resumeBase, branchCommit], targetDir);
+      if (ancestor.status !== 0) throw new Error(`Resume branch ${task.branchName} is not based on recorded base commit`);
+      baseCommit = resumeBase;
+      worktree = path.join(os.tmpdir(), `openlist-eng-resume-${task.taskId}-${Date.now()}`);
+      safeGit(['worktree', 'add', '--detach', worktree, branchCommit], targetDir, { timeoutMs: 180000 });
+      task.resumedBranch = task.branchName;
+      task.resumedCommit = branchCommit;
+      task.resumeRequested = false;
+    } else {
+      worktree = path.join(os.tmpdir(), `openlist-eng-${task.taskId}-${Date.now()}`);
+      safeGit(['worktree', 'add', '--detach', worktree, baseCommit], targetDir, { timeoutMs: 180000 });
+      safeGit(['switch', '-c', task.branchName], worktree);
+    }
     task.worktreeBaseCommit = baseCommit;
 
     const model = validateModelName(env.OPENCODE_MODEL || policies.llm?.opencode?.model || policies.llm?.defaultModel || 'opencode-go/deepseek-v4.1-flash');
@@ -282,6 +419,13 @@ async function main() {
     let scope = null;
     let reviewResult = null;
     const rounds = [];
+    if (task.resumedBranch) {
+      const inspected = inspectChangeSet({ worktree, baseCommit, task, policies });
+      scope = inspected.scope;
+      diff = inspected.diff;
+      validation = runWorktreeValidation({ worktree, task, scope, diff });
+      rounds.push({ round: 'resume', agentSummary: `resumed from existing branch ${task.resumedBranch} without new coding model call`, tokens: 0, providerTokens: 0, changedFiles: scope.files.map((file) => file.path), scopeAllowed: scope.allowed, validationPassed: validation.passed });
+    } else {
     for (let round = 1; round <= maxRounds; round += 1) {
       const budget = await reserveEngineeringTokens({ store, policies, env, task, now: new Date() });
       if (!budget.reservation.ok) {
@@ -306,6 +450,7 @@ async function main() {
           model,
           apiKey: env.OPENCODE_API_KEY,
           allowedPathPrefixes: task.allowedPathPrefixes || [],
+          readOnlyPathPrefixes: task.readOnlyPathPrefixes || [],
           maxSteps: Number(policies.engineering?.maxAgentSteps || 35),
           timeoutMs: Number(policies.engineering?.maxRuntimeMinutes || 20) * 60000,
           baseEnv: env,
@@ -315,60 +460,20 @@ async function main() {
         const equivalentCost = estimateCostUsd(usage, budget.pricing);
         await store.settleBudget({ dayKey: budget.dayKey, monthKey: budget.monthKey, reservedTokens: budget.estimate, actualTokens, actualCostUsd: result.providerCostUsd ?? 0 });
         await recordUsage({ store, agentId: task.implementerAgent, purpose: `engineering_round_${round}`, taskId: task.taskId, provider: 'opencode', model: result.model, usage, providerCostUsd: result.providerCostUsd ?? 0, estimatedEquivalentCostUsd: equivalentCost, allowance, now: new Date() });
-        agentOutput = { summary: redactString(result.content || '').slice(0, 1000), tokens: actualTokens, providerCostUsd: result.providerCostUsd ?? 0, estimatedEquivalentCostUsd: equivalentCost, model: result.model };
+        agentOutput = { summary: redactString(result.content || '').slice(0, 1000), tokens: actualTokens, providerTokens: Number(usage.totalTokens || 0), providerCostUsd: result.providerCostUsd ?? 0, estimatedEquivalentCostUsd: equivalentCost, model: result.model };
       } catch (error) {
         await store.releaseBudget({ dayKey: budget.dayKey, monthKey: budget.monthKey, reservedTokens: budget.estimate }).catch(() => {});
         await recordUsage({ store, agentId: task.implementerAgent, purpose: `engineering_round_${round}`, taskId: task.taskId, provider: 'opencode', model, usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 }, providerCostUsd: 0, estimatedEquivalentCostUsd: 0, allowance, status: 'error', errors: [redactString(error.message).slice(0, 300)], now: new Date() });
         throw error;
       }
 
-      // Stage and inspect changes. Remove any harness-created cache dir that
-      // could exist in older worktrees, and never stage dependency/cache dirs.
-      rmSync(path.join(worktree, '.npm-cache'), { recursive: true, force: true });
-      git(['add', '-A', '--', '.', ':!.npm-cache', ':!node_modules'], worktree);
-      const numstat = safeGit(['diff', '--cached', '--numstat'], worktree).split('\n').filter(Boolean);
-      const files = numstat.map((line) => {
-        const [added, removed, file] = line.split('\t');
-        return { path: file, additions: Number(added) || 0, deletions: Number(removed) || 0, status: 'modified' };
-      });
-      const additions = files.reduce((sum, file) => sum + file.additions, 0);
-      const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
-      scope = evaluateChangeScope({ files, additions, deletions, repo: task.repo, policies, task });
-      const workflowFindings = [];
-      for (const file of files.filter((entry) => entry.path.startsWith('.github/workflows/'))) {
-        const patch = safeGit(['diff', '--cached', '--', file.path], worktree);
-        const audit = auditWorkflowDiff({ file: file.path, patch, policies });
-        if (!audit.allowed) workflowFindings.push(...audit.findings.map((finding) => ({ file: file.path, ...finding })));
-      }
-      if (!scope.allowed || workflowFindings.length) {
-        scope = { ...scope, allowed: false, reasons: [...scope.reasons, ...workflowFindings.map((finding) => `workflow_diff:${finding.file}:${finding.message}`)], workflowFindings };
-      }
-      const diffText = safeGit(['diff', '--cached'], worktree);
-      const diffSha256 = createHash('sha256').update(diffText).digest('hex');
-      diff = { files: scope.files, additions, deletions, diffSha256, diffText };
-
-      // Validation runs outside the coding agent with a scrubbed environment.
-      validation = { passed: false, commands: [], replayVerification: null, ranAt: new Date().toISOString() };
-      if (scope.allowed) {
-        const install = runClean('npm', ['ci', '--no-audit', '--no-fund'], { cwd: worktree, timeoutMs: 420000 });
-        validation.commands.push({ command: 'npm ci --no-audit --no-fund', exitCode: install.status, output: (install.stderr || install.stdout || '').slice(-800) });
-        if (install.status === 0) {
-          for (const commandString of task.validationCommands || []) {
-            const parts = String(commandString).trim().split(/\s+/);
-            const base = parts[0];
-            if (!['npm', 'node', 'npx'].includes(base)) { validation.commands.push({ command: commandString, exitCode: 126, output: 'command_not_allowlisted' }); continue; }
-            const result = runClean(parts[0], parts.slice(1), { cwd: worktree, timeoutMs: 600000 });
-            validation.commands.push({ command: commandString, exitCode: result.status, output: redactString(`${result.stdout || ''}\n${result.stderr || ''}`).slice(-1200) });
-          }
-        }
-        if (task.replayVerification) {
-          validation.replayVerification = evaluateReplayVerification({ replayCase: task.replayVerification, targetDir: worktree });
-        }
-      }
-      validation.passed = scope.allowed && validation.commands.length > 0 && validation.commands.every((command) => command.exitCode === 0) && (validation.replayVerification ? validation.replayVerification.passed : true);
-      validation.diffSha256 = diffSha256;
-      rounds.push({ round, agentSummary: agentOutput?.summary, tokens: agentOutput?.tokens, changedFiles: scope.files.map((file) => file.path), scopeAllowed: scope.allowed, validationPassed: validation.passed });
+      const inspected = inspectChangeSet({ worktree, task, policies });
+      scope = inspected.scope;
+      diff = inspected.diff;
+      validation = runWorktreeValidation({ worktree, task, scope, diff });
+      rounds.push({ round, agentSummary: agentOutput?.summary, tokens: agentOutput?.tokens, providerTokens: agentOutput?.providerTokens, changedFiles: scope.files.map((file) => file.path), scopeAllowed: scope.allowed, validationPassed: validation.passed });
       if (!scope.allowed || validation.passed) break;
+    }
     }
     task.rounds = rounds;
     task.changedFiles = scope?.files || [];
@@ -387,18 +492,28 @@ async function main() {
       task.status = 'validation_failed';
       task.updatedAt = new Date().toISOString();
       await store.put('agent_engineering_task', task.taskId, { input: taskRow.input, result: task, status: 'completed', completedAt: task.updatedAt });
-      console.log(JSON.stringify({ ok: false, taskId: task.taskId, status: task.status, validation: validation?.commands?.map((c) => ({ command: c.command, exitCode: c.exitCode })) }));
+      console.log(JSON.stringify({ ok: false, taskId: task.taskId, status: task.status, validation: validation?.commands?.map((c) => ({ command: c.command, exitCode: c.exitCode, outputTail: (c.output || '').slice(-1200) })) }));
       return;
     }
 
-    // Commit and push only after deterministic validation.
-    safeGit(['-c', 'user.name=OpenList Agent', '-c', 'user.email=openlist-agent@users.noreply.github.com', 'commit', '-m', `Fix ${task.incidentId || task.replayCase || task.taskId}`], worktree, { timeoutMs: 120000 });
-    const headSha = safeGit(['rev-parse', 'HEAD'], worktree).split('\n')[0];
-    askpassPush({ targetDir: worktree, repo: task.repo, branch: task.branchName, token });
+    // Commit and push only after deterministic validation. On resume the branch
+    // was already pushed by the failed run and is re-fetched for fresh checks.
+    let headSha;
+    if (task.resumedBranch) {
+      headSha = safeGit(['rev-parse', 'HEAD'], worktree).split('\n')[0];
+    } else {
+      safeGit(['-c', 'user.name=OpenList Agent', '-c', 'user.email=openlist-agent@users.noreply.github.com', 'commit', '-m', `Fix ${task.incidentId || task.replayCase || task.taskId}`], worktree, { timeoutMs: 120000 });
+      headSha = safeGit(['rev-parse', 'HEAD'], worktree).split('\n')[0];
+      askpassPush({ targetDir: worktree, repo: task.repo, branch: task.branchName, token });
+    }
 
     // Open or reuse the PR (private repo API).
     const existingPulls = await githubApi({ token, repo: task.repo, endpoint: `/pulls?head=${encodeURIComponent(task.repo.split('/')[0])}:${encodeURIComponent(task.branchName)}&state=open` });
     let pr = Array.isArray(existingPulls) ? existingPulls[0] : null;
+    if (pr) {
+      if (pr.base?.ref && pr.base.ref !== task.prBase) throw new Error(`Existing PR base ${pr.base.ref} does not match allowed base ${task.prBase}`);
+      if (pr.head?.sha && pr.head.sha !== headSha) throw new Error(`Existing PR head ${pr.head.sha} does not match validated branch commit ${headSha}`);
+    }
     if (!pr) {
       const bodyLines = [
         `Automated guarded engineering fix for ${task.isolatedReplay ? 'isolated historical replay' : 'incident'} \`${task.taskId}\`.`,
@@ -433,7 +548,7 @@ async function main() {
       console.log(JSON.stringify({ ok: true, deferred: true, reason: task.deferral.reason, taskId: task.taskId }));
       return;
     }
-    let reviewerClient;
+    let reviewSettled = false;
     try {
       const reviewModel = validateModelName(env.OPENCODE_MODEL || policies.llm?.opencode?.model || policies.llm?.defaultModel || 'opencode-go/deepseek-v4.1-flash');
       const systemPrompt = [
@@ -451,7 +566,9 @@ async function main() {
         '',
         wrapUntrusted('validation_evidence', { commands: validation.commands, replayVerification: validation.replayVerification, files: task.changedFiles, scopeRisks: scope.risks, scopeReasons: scope.reasons }, { maxChars: 8000 }),
         '',
-        'Return JSON: {decision,summary,findings:[{severity,category,file,message}],requiresOwnerApproval,confidence}',
+        'Return ONLY a JSON object with exactly these fields:',
+        '{"decision":"approved" | "changes_requested" | "blocked","summary":"concise review summary","findings":[{"severity":"critical" | "high" | "medium" | "low" | "info","category":"security" | "privacy" | "quality" | "data_accuracy" | "configuration_drift" | "migration_safety" | "release_integrity" | "agent_compliance","file":"relative/path","message":"specific finding"}],"requiresOwnerApproval":false,"confidence":0.9}',
+        'Use only the listed decision, severity and category values verbatim. Use an empty findings array when there are no findings.',
       ].join('\n');
       const raw = await runOpenCodeInference({
         messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }],
@@ -460,11 +577,12 @@ async function main() {
         baseEnv: env,
         timeoutMs: 180000,
       });
+      reviewSettled = true;
       await store.settleBudget({ dayKey: reviewBudget.dayKey, monthKey: reviewBudget.monthKey, reservedTokens: reviewBudget.estimate, actualTokens: raw.usage?.totalTokens || 0, actualCostUsd: raw.providerCostUsd ?? 0 });
       await recordUsage({ store, agentId: 'quality-security', purpose: 'engineering_code_review', taskId: task.taskId, provider: 'opencode', model: raw.model, usage: raw.usage, providerCostUsd: raw.providerCostUsd ?? 0, estimatedEquivalentCostUsd: estimateCostUsd(raw.usage, reviewBudget.pricing), allowance, now: new Date() });
       const parsed = parseModelJson(raw.content, REVIEW_SCHEMA);
-      if (!parsed.ok) throw new Error(`Independent review schema invalid: ${parsed.errors.slice(0, 3).join('; ')}`);
-      const reviewValue = parsed.value;
+      if (!parsed.ok) throw new Error(`Independent review schema invalid: ${parsed.errors.slice(0, 6).join('; ')}`);
+      const reviewValue = normalizeReview(parsed.value);
       const diffSha256 = diff?.diffSha256;
       review = {
         reviewKind: 'engineering_code_review',
@@ -489,8 +607,8 @@ async function main() {
       await store.put('agent_review', `engineering:${task.taskId}:${diffSha256}`, { input: { taskId: task.taskId, diffSha256 }, result: review, status: 'completed', completedAt: review.reviewedAt });
       await store.put('agent_review', `pr:${task.repo}:${pr.number}:${headSha}`, { input: { repo: task.repo, prNumber: pr.number, headSha }, result: review, status: 'completed', completedAt: review.reviewedAt });
     } catch (error) {
-      await store.releaseBudget({ dayKey: reviewBudget.dayKey, monthKey: reviewBudget.monthKey, reservedTokens: reviewBudget.estimate }).catch(() => {});
-      review = { reviewKind: 'engineering_code_review', reviewerAgent: 'quality-security', implementerAgent: task.implementerAgent, independent: true, decision: 'blocked', summary: `Review failed: ${redactString(error.message).slice(0, 250)}`, findings: [{ severity: 'high', category: 'quality', file: '', message: 'Independent review could not complete' }], requiresOwnerApproval: true, reviewedAt: new Date().toISOString(), createdAt: new Date().toISOString(), repo: task.repo, prNumber: pr.number, taskId: task.taskId, diffSha256: diff?.diffSha256 };
+      if (!reviewSettled) await store.releaseBudget({ dayKey: reviewBudget.dayKey, monthKey: reviewBudget.monthKey, reservedTokens: reviewBudget.estimate }).catch(() => {});
+      review = { reviewKind: 'engineering_code_review', reviewerAgent: 'quality-security', implementerAgent: task.implementerAgent, independent: true, decision: 'blocked', summary: `Review failed: ${redactString(error.message).slice(0, 500)}`, findings: [{ severity: 'high', category: 'quality', file: '', message: 'Independent review could not complete' }], requiresOwnerApproval: true, reviewedAt: new Date().toISOString(), createdAt: new Date().toISOString(), repo: task.repo, prNumber: pr.number, taskId: task.taskId, diffSha256: diff?.diffSha256 };
     }
     task.review = review;
     task.status = review.decision === 'approved' ? 'reviewed' : 'review_changes_requested';
@@ -537,10 +655,10 @@ async function main() {
               outcome: 'verified',
               method: 'historical_replay_recovery_verified_and_isolated_merge',
               verifiedAt: new Date().toISOString(),
-              evidence: { replayCase: task.replayCase, originalFailureReproduced: true, verifierChecks: validation.replayVerification?.checks, validationCommands: validation.commands.map((c) => ({ command: c.command, exitCode: c.exitCode })), independentReview: { reviewerAgent: review.reviewerAgent, decision: review.decision, diffSha256: review.diffSha256 }, mergedPr: pr.number, mergeSha: task.merge.sha, productionReleaseRefusedByExactShaGuard: task.productionRelease.releaseGuard?.refused === true },
+              evidence: { replayCase: task.replayCase, originalFailureReproduced: validation.replayVerification?.checks?.some((check) => check.name === 'incident_output_reproduces_original_failure' && check.passed) === true, verifierChecks: validation.replayVerification?.checks, validationCommands: validation.commands.map((c) => ({ command: c.command, exitCode: c.exitCode })), independentReview: { reviewerAgent: review.reviewerAgent, decision: review.decision, diffSha256: review.diffSha256 }, mergedPr: pr.number, mergeSha: task.merge.sha, productionReleaseRefusedByExactShaGuard: task.productionRelease.releaseGuard?.refused === true },
             },
             resolutionMode: 'replay_demonstration',
-            rootCause: 'Historical root cause corrected in isolated replay: development-link diagnostics contaminated captured stdout and workflow JSON extraction was not strict; regression tests added and verified.',
+            rootCause: 'Historical root cause corrected in isolated replay: development-link diagnostics contaminated the captured stdout consumed by apply-workflow selected-count extraction; regression tests added and verified.',
             rootCauseKey: `replay_demonstration:${task.replayCase}`,
             preventionActions: [{ action: 'retain_regression_tests_and_run_guarded_engineering_for_similar_output_parsing_incidents', replayCase: task.replayCase }],
             agent: 'incident-response',
@@ -562,6 +680,16 @@ async function main() {
     // Store final summary again after recovery/incident updates.
     await store.put('agent_engineering_task', task.taskId, { input: taskRow.input, result: task, status: 'completed', completedAt: new Date().toISOString() });
     console.log(JSON.stringify({ ok: true, taskId: task.taskId, status: task.status, prNumber: pr.number, merge: task.merge, reviewDecision: review.decision, recoveryVerified: task.recoveryVerification?.passed === true, productionReleaseEligible: task.productionRelease?.eligible === true }));
+  } catch (error) {
+    if (currentTask && taskRow) {
+      try {
+        currentTask.status = 'failed';
+        currentTask.lastError = redactString(error instanceof Error ? error.message : String(error)).slice(0, 500);
+        currentTask.updatedAt = new Date().toISOString();
+        await store.put('agent_engineering_task', currentTask.taskId, { input: taskRow.input, result: currentTask, status: 'completed', completedAt: currentTask.updatedAt });
+      } catch { /* preserve original failure */ }
+    }
+    throw error;
   } finally {
     if (worktree && existsSync(worktree)) {
       try { git(['worktree', 'remove', '--force', worktree], targetDir, { timeoutMs: 60000 }); } catch { /* ignore */ }
