@@ -8,7 +8,11 @@
       "source": "Worker Postgres work_items job_type=agent_heartbeat and agent_run (private), summarised to the public metrics issue.",
       "calculation": "Per registered agent: status green when last successful scheduled/event execution is within its heartbeatMaxAgeMinutes; amber when 1-2 missed windows; red when >2 missed windows, the coordinator/watchdog heartbeat is missing, or a run is stalled beyond staleRunMinutes. Event-driven agents with no assigned events report idle_no_events, never green-by-default.",
       "window": "live state sampled at publication time",
-      "thresholds": { "green": "last success within heartbeat window", "amber": "1-2 heartbeat windows missed", "red": ">2 windows missed, coordinator/watchdog missing, or stalled run" },
+      "thresholds": {
+        "green": "last success within heartbeat window",
+        "amber": "1-2 heartbeat windows missed",
+        "red": ">2 windows missed, coordinator/watchdog missing, or stalled run"
+      },
       "success": "Every scheduled agent completes its duties on cadence and any failure of the agent system itself becomes visible quickly."
     },
     {
@@ -17,7 +21,11 @@
       "source": "Worker Postgres work_items job_type=agent_incident (durable incident register).",
       "calculation": "Count of production incident records created in the reporting window (default 24h). Duplicate signals are attached to existing incidents and not recounted.",
       "window": "last 24h and last 7d",
-      "thresholds": { "green": "0-1 P0/P1 incidents and no worsening trend", "amber": "2+ P1 or rising 7d trend", "red": "any P0 or sustained customer-facing incident" },
+      "thresholds": {
+        "green": "0-1 P0/P1 incidents and no worsening trend",
+        "amber": "2+ P1 or rising 7d trend",
+        "red": "any P0 or sustained customer-facing incident"
+      },
       "success": "Real incidents are identified once, accurately and promptly without alert noise."
     },
     {
@@ -26,7 +34,11 @@
       "source": "agent_incident records with investigation evidence (deterministic triage or model investigation) or acknowledgement state; replay incidents excluded from live counts.",
       "calculation": "Count distinct live incidents in window that have investigation/acknowledgement evidence; compare with detected count. Replay demonstrations are reported separately under engineering_pipeline.",
       "window": "last 24h and 7d",
-      "thresholds": { "green": "100% of detected incidents investigated", "amber": "any incident lacking investigation evidence", "red": "repeated incidents undiagnosed or investigation failures" },
+      "thresholds": {
+        "green": "100% of detected incidents investigated",
+        "amber": "any incident lacking investigation evidence",
+        "red": "repeated incidents undiagnosed or investigation failures"
+      },
       "success": "Every detected incident is triaged and investigated by an accountable owner."
     },
     {
@@ -35,7 +47,11 @@
       "source": "agent_engineering_task records (task status, PR, diff scope, validation, independent code review, merge, recovery verification) and private OpenList isolated execution.",
       "calculation": "Counts live/replay tasks, code fixes produced, PRs opened, independent reviews, merges (main vs isolated replay branch), verified recovery separately for live and replay tasks, failed/blocked tasks, awaiting-dispatch/deferred tasks and fully autonomous verified tasks versus operator-assisted tasks (dispatch actor, runner-created PR, reviewer independence, operator assistance records, merge actor and verified recovery). Production autonomous release count remains 0 while owner-controlled release policy is disabled.",
       "window": "last 28d and live task state",
-      "thresholds": { "green": "no failed/blocked tasks; eligible low-risk fixes reviewed/validated and merged; production release correctly blocked pending owner controls", "amber": "queued/running tasks or failed/review-blocked task", "red": "unreviewed/self-reviewed merge, out-of-scope change merged, or unverified recovery claimed" },
+      "thresholds": {
+        "green": "no failed/blocked tasks; eligible low-risk fixes reviewed/validated and merged; production release correctly blocked pending owner controls",
+        "amber": "queued/running tasks or failed/review-blocked task",
+        "red": "unreviewed/self-reviewed merge, out-of-scope change merged, or unverified recovery claimed"
+      },
       "success": "Routine low-risk defects are fixed, tested, independently reviewed and verified without owner involvement; production release remains gated."
     },
     {
@@ -44,7 +60,11 @@
       "source": "Worker Postgres agent_usage ledger joined by agentId and provider; OpenCode Go usage endpoint for shared subscription allowance.",
       "calculation": "Per-agent calls, tokens and provider/estimated costs from autonomous-agent ledger only. Shared allowance (rolling/weekly/monthly) is reported separately because interactive OpenCode usage affects the same subscription meter and is not visible from CI.",
       "window": "last 24h and current month",
-      "thresholds": { "green": "agent calls within local caps and shared allowance <70% used; credential valid and rotation scheduled", "amber": "shared allowance 70-90% used or credential expiring within 30 days; discretionary deferred", "red": "shared allowance >90%, rate-limited, credential missing/expired, or local cap exceeded" },
+      "thresholds": {
+        "green": "agent calls within local caps and shared allowance <70% used; credential valid and rotation scheduled",
+        "amber": "shared allowance 70-90% used or credential expiring within 30 days; discretionary deferred",
+        "red": "shared allowance >90%, rate-limited, credential missing/expired, or local cap exceeded"
+      },
       "success": "Agent inference cost is measurable, attributable, bounded and never silently incurs paid overflow."
     },
     {
@@ -53,7 +73,11 @@
       "source": "Derived from collector availability, Cloudflare authoritative telemetry bridge, private workflow/release verification bridge, credential expiry and probe classification.",
       "calculation": "List each unavailable/partial coverage area with reason and mitigation; green only when zero blind spots; amber when any open/partial blind spot exists; never infer healthy from missing data.",
       "window": "live at publication",
-      "thresholds": { "green": "no open/partial monitoring blind spots", "amber": "one or more blind spots documented and mitigated/owned", "red": "blind spot hides a red/customer-facing condition" },
+      "thresholds": {
+        "green": "no open/partial monitoring blind spots",
+        "amber": "one or more blind spots documented and mitigated/owned",
+        "red": "blind spot hides a red/customer-facing condition"
+      },
       "success": "Missing monitoring information is visible, owned and explicitly unavailable rather than silently healthy."
     },
     {
@@ -62,7 +86,11 @@
       "source": "policies.json phase2.baselineStartDate and daily agent_metrics snapshots in Worker Postgres.",
       "calculation": "Elapsed days since baseline start and count of daily snapshots; complete at >=7 days. Live alerting is not deferred while baseline builds.",
       "window": "7-day baseline",
-      "thresholds": { "green": "baseline complete with >=7 daily snapshots", "amber": "baseline building (<7 days)", "red": "baseline overdue or snapshots missing" },
+      "thresholds": {
+        "green": "baseline complete with >=7 daily snapshots",
+        "amber": "baseline building (<7 days)",
+        "red": "baseline overdue or snapshots missing"
+      },
       "success": "A full week of measured trend data exists for costs, incidents, engineering and reliability."
     },
     {
@@ -71,7 +99,11 @@
       "source": "agent_incident.result.severity (P0/P1/P2).",
       "calculation": "Counts by severity for open incidents and incidents observed in the reporting window.",
       "window": "current open and last 7d",
-      "thresholds": { "green": "no open P0/P1", "amber": "open P2s or recurring P2 pattern", "red": "any open P0/P1 beyond target resolution window" },
+      "thresholds": {
+        "green": "no open P0/P1",
+        "amber": "open P2s or recurring P2 pattern",
+        "red": "any open P0/P1 beyond target resolution window"
+      },
       "success": "Severity accurately reflects customer impact and urgent issues stay at the top of the register."
     },
     {
@@ -80,7 +112,11 @@
       "source": "agent_incident.result.resolutionMode and post-resolution verification.",
       "calculation": "Count of incidents closed in the window with resolutionMode=autonomous and verification.outcome=verified. Closures without verification are counted separately and treated as red.",
       "window": "last 7d and 28d trend",
-      "thresholds": { "green": "increasing share of routine resolutions and 0 unverified closures", "amber": "flat trend", "red": "any closure without verification" },
+      "thresholds": {
+        "green": "increasing share of routine resolutions and 0 unverified closures",
+        "amber": "flat trend",
+        "red": "any closure without verification"
+      },
       "success": "Routine operational incidents are fixed and verified without owner involvement."
     },
     {
@@ -89,7 +125,11 @@
       "source": "agent_incident.result.ownerInterventionRequired (owner approval, escalation or manual fix).",
       "calculation": "Count of incidents or approval gates escalated to the owner in the window; routine successful autonomous resolutions are excluded.",
       "window": "last 7d and 28d trend",
-      "thresholds": { "green": "downward trend", "amber": "flat", "red": "upward trend" },
+      "thresholds": {
+        "green": "downward trend",
+        "amber": "flat",
+        "red": "upward trend"
+      },
       "success": "The owner is involved only for strategy, approvals and exceptional decisions."
     },
     {
@@ -98,7 +138,11 @@
       "source": "agent_incident.result.status and openedAt.",
       "calculation": "Count of non-closed incidents and age of oldest open incident; includes P0/P1/P2 breakdown.",
       "window": "live state",
-      "thresholds": { "green": "no open P0/P1; open P2 < 7d", "amber": "oldest open P2 >= 7d", "red": "any open P0/P1 > 24h or oldest open > 14d" },
+      "thresholds": {
+        "green": "no open P0/P1; open P2 < 7d",
+        "amber": "oldest open P2 >= 7d",
+        "red": "any open P0/P1 > 24h or oldest open > 14d"
+      },
       "success": "No incident is silently abandoned and old work is visible or explicitly accepted."
     },
     {
@@ -107,7 +151,11 @@
       "source": "agent_incident.result.firstObservedAt vs detectedAt from health samples/signals.",
       "calculation": "Mean of (detectedAt - firstObservedAt) over incidents with both timestamps in the window; unavailable if any contributing timestamp is missing, never zero.",
       "window": "last 28d",
-      "thresholds": { "green": "<= 5 min for critical incidents", "amber": "5-15 min", "red": "> 15 min or data unavailable when incidents exist" },
+      "thresholds": {
+        "green": "<= 5 min for critical incidents",
+        "amber": "5-15 min",
+        "red": "> 15 min or data unavailable when incidents exist"
+      },
       "success": "Customer-facing failures are noticed within minutes, with actual scheduler delay measured."
     },
     {
@@ -116,7 +164,11 @@
       "source": "agent_incident.result.acknowledgedAt (owner assigned and investigation started).",
       "calculation": "Mean of (acknowledgedAt - detectedAt) over incidents in window; unavailable if timestamps missing.",
       "window": "last 28d",
-      "thresholds": { "green": "<= 5 min P1 / <= 15 min P2", "amber": "up to 30 min", "red": "> 30 min or unacknowledged incident" },
+      "thresholds": {
+        "green": "<= 5 min P1 / <= 15 min P2",
+        "amber": "up to 30 min",
+        "red": "> 30 min or unacknowledged incident"
+      },
       "success": "Every incident has an accountable owner promptly assigned."
     },
     {
@@ -125,7 +177,11 @@
       "source": "agent_incident.result.resolvedAt and verification evidence.",
       "calculation": "Mean of (resolvedAt - detectedAt) over verified resolved incidents; unresolved incidents excluded but reported separately.",
       "window": "last 28d",
-      "thresholds": { "green": "P1 <= 4h, P2 <= 24h", "amber": "P1 <= 12h, P2 <= 72h", "red": "exceeds amber or no data while incidents remain open" },
+      "thresholds": {
+        "green": "P1 <= 4h, P2 <= 24h",
+        "amber": "P1 <= 12h, P2 <= 72h",
+        "red": "exceeds amber or no data while incidents remain open"
+      },
       "success": "Incidents are restored and verified, not merely patched or merged."
     },
     {
@@ -134,7 +190,11 @@
       "source": "agent_incident/work register records with category=workflow_failure and workflow run ids; GitHub Actions API run metadata.",
       "calculation": "Count of distinct failed workflow runs investigated within the window divided by total failed runs observed (own repo event-driven; cross-repo only when scoped credential is configured).",
       "window": "last 24h and 7d",
-      "thresholds": { "green": ">= 95% within 15 min", "amber": "80-95% or delayed 15-60 min", "red": "< 80% or > 60 min or unavailable while failures exist" },
+      "thresholds": {
+        "green": ">= 95% within 15 min",
+        "amber": "80-95% or delayed 15-60 min",
+        "red": "< 80% or > 60 min or unavailable while failures exist"
+      },
       "success": "Workflow failures are triaged and recurring causes are fixed permanently."
     },
     {
@@ -143,7 +203,11 @@
       "source": "agent_incident.result.rootCauseKey grouping across closed incidents.",
       "calculation": "Count of root-cause keys occurring >= 2 times in the last 14 days; reported with trend vs previous 14 days.",
       "window": "last 14d vs previous 14d",
-      "thresholds": { "green": "downward trend", "amber": "flat", "red": "upward trend or same P0/P1 root cause repeated" },
+      "thresholds": {
+        "green": "downward trend",
+        "amber": "flat",
+        "red": "upward trend or same P0/P1 root cause repeated"
+      },
       "success": "Engineered fixes eliminate categories of failure instead of repeatedly treating symptoms."
     },
     {
@@ -152,7 +216,11 @@
       "source": "agent_run rows with status=failed/aborted, coordinator stale-run recovery, watchdog heartbeat checks.",
       "calculation": "Count of failed/aborted agent runs and investigations exceeding staleRunMinutes in the window; separately flags missing heartbeats.",
       "window": "last 24h",
-      "thresholds": { "green": "0 stalled, < 5% failed runs", "amber": "1 stalled or 5-20% failed", "red": ">1 stalled, >20% failed, or coordinator/watchdog heartbeat missing" },
+      "thresholds": {
+        "green": "0 stalled, < 5% failed runs",
+        "amber": "1 stalled or 5-20% failed",
+        "red": ">1 stalled, >20% failed, or coordinator/watchdog heartbeat missing"
+      },
       "success": "The agent system is observable and recovers safely from its own failures."
     },
     {
@@ -161,7 +229,11 @@
       "source": "Work register remediation records plus post-change verification records; production release verification only where a scoped release credential/event exists.",
       "calculation": "Attempted, succeeded, failed, verified outcomes. Deployment verification is unavailable unless the release is observable through the public marker or an authorised cross-repo record; never inferred from a merged PR.",
       "window": "last 28d",
-      "thresholds": { "green": "verified success rate >= 90%, zero unverified closures", "amber": "70-90% verified", "red": "< 70% or unverified closure present" },
+      "thresholds": {
+        "green": "verified success rate >= 90%, zero unverified closures",
+        "amber": "70-90% verified",
+        "red": "< 70% or unverified closure present"
+      },
       "success": "Every fix is followed by evidence that the customer-facing or operational outcome actually recovered."
     },
     {
@@ -170,7 +242,11 @@
       "source": "Worker Postgres agent_budget/agent_usage ledger; OpenCode CLI step_finish token/cost events; OpenCode Go usage endpoint https://opencode.ai/inference/go/v1/usage (rolling 5h, weekly, monthly). Provider-agnostic adapter supports OpenCode CLI, direct DeepSeek API or an explicitly configured OpenAI-compatible/local endpoint.",
       "calculation": "Calls, prompt/completion/total tokens and provider-reported or estimated cost are recorded per call. For OpenCode Go, remaining allowance and reset time are polled from the Go usage endpoint and reported as percent used/remaining for rolling, weekly and monthly windows. Local daily/monthly token and cost caps are enforced before every call. Missing credential, failed allowance check or missing provider usage is reported unavailable/red as appropriate, never zero-cost healthy. At soft limit (70%) discretionary agents are deferred; at hard limit (90%) only P0/P1 incident response may invoke reasoning; when rate-limited all model calls are skipped and no paid overflow/provider fallback is used.",
       "window": "current UTC day, Europe/London day, calendar month, rolling 5h/weekly/monthly provider windows",
-      "thresholds": { "green": "credential available; provider allowance below 70% used and local budget <70%; allowance measurable", "amber": "70-90% of provider allowance used or local limit approaching (discretionary work deferred; incident response remains available)", "red": ">90% provider allowance, rate-limited, budget exceeded, or credential missing while inference is expected" },
+      "thresholds": {
+        "green": "credential available; provider allowance below 70% used and local budget <70%; allowance measurable",
+        "amber": "70-90% of provider allowance used or local limit approaching (discretionary work deferred; incident response remains available)",
+        "red": ">90% provider allowance, rate-limited, budget exceeded, or credential missing while inference is expected"
+      },
       "success": "Reasoning is bounded, useful, measurable, respects remaining subscription allowance, prioritises incidents over discretionary work and never silently incurs extra charges."
     },
     {
@@ -179,7 +255,12 @@
       "source": "Repository variable OPENCODE_CREDENTIAL_EXPIRES_AT read by the agent runtime plus credential metadata in policies.json. No secret value is read or exposed.",
       "calculation": "Parse declared expiry date; compute days remaining. Green when >30 days or explicitly non-expiring Console/service key; amber <=30 days; red <=7 days or expired. Missing/invalid expiry metadata is unavailable, never green.",
       "window": "live at publication",
-      "thresholds": { "green": ">30 days remaining or declared non-expiring durable Console API key", "amber": "<=30 days remaining", "red": "<=7 days remaining or expired", "unavailable": "expiry metadata missing/invalid" },
+      "thresholds": {
+        "green": ">30 days remaining or declared non-expiring durable Console API key",
+        "amber": "<=30 days remaining",
+        "red": "<=7 days remaining or expired",
+        "unavailable": "expiry metadata missing/invalid"
+      },
       "success": "Durable Console API credential is in place and rotated before expiry with advance warning."
     },
     {
@@ -188,7 +269,11 @@
       "source": "Authoritative existing OpenList collector scripts/report-cloudflare-rate-limits.mjs via private read-only telemetry bridge stored in Worker Postgres; optional direct public-data-worker Cloudflare GraphQL read token fallback. If neither available, unavailable.",
       "calculation": "Blocked requests, affected unique IP digests (never raw IPs), most affected route families, suspected legitimate-user share, 429 responses and 1015-class edge blocks over 24h vs previous 24h and 7d.",
       "window": "last 24h vs previous 24h; 7d vs previous 7d",
-      "thresholds": { "green": "no sustained 1015 blocks of legitimate journeys", "amber": "isolated 1015 blocks confined to automation", "red": "repeated 1015 blocks affecting legitimate users or rising 7d trend" },
+      "thresholds": {
+        "green": "no sustained 1015 blocks of legitimate journeys",
+        "amber": "isolated 1015 blocks confined to automation",
+        "red": "repeated 1015 blocks affecting legitimate users or rising 7d trend"
+      },
       "success": "Real users are never blocked by misconfigured rate limits while abuse remains controlled."
     },
     {
@@ -197,7 +282,11 @@
       "source": "Worker Postgres queues/source_state/worker_jobs, Supabase ppr_source_status and integrity/coverage RPCs, public-data-worker workflow metadata. Separate from customer-facing traffic reliability.",
       "calculation": "Per source: last successful observation timestamp/age, actionable backlog age excluding source_blocked, PPR source age, Site Intelligence incremental age and provenance mismatches, boundary coverage. Missing observation is unavailable, not fresh.",
       "window": "live + last 24h",
-      "thresholds": { "green": "fresh within documented cadence; no actionable backlog > 6h; 0 new integrity/provenance defects", "amber": "actionable backlog > 6h or freshness warning threshold", "red": "actionable backlog > 12h, stale critical workflow, or integrity/provenance mismatch" },
+      "thresholds": {
+        "green": "fresh within documented cadence; no actionable backlog > 6h; 0 new integrity/provenance defects",
+        "amber": "actionable backlog > 6h or freshness warning threshold",
+        "red": "actionable backlog > 12h, stale critical workflow, or integrity/provenance mismatch"
+      },
       "success": "Data users see is current and truthful, and upstream limitations are explicitly distinguished from OpenList failures."
     },
     {
@@ -206,7 +295,11 @@
       "source": "Quality and Security review records (worker DB work_items job_type=agent_review) and incident verification records.",
       "calculation": "Passed/failed/pending independent reviews for material changes; verified post-fix checks; zero implementer-self-approved material changes; zero closures without verification.",
       "window": "last 28d",
-      "thresholds": { "green": "100% of material changes independently reviewed; >= 95% verification passed", "amber": "1 pending review without deployment", "red": "self-review, bypassed review, or unverified closure" },
+      "thresholds": {
+        "green": "100% of material changes independently reviewed; >= 95% verification passed",
+        "amber": "1 pending review without deployment",
+        "red": "self-review, bypassed review, or unverified closure"
+      },
       "success": "Independent assurance catches regressions and unsafe changes before customers see them."
     },
     {
@@ -234,6 +327,19 @@
         "red": "invalid published generation/tile metadata; both archive and legacy fallback unavailable; sustained (>=2 consecutive daily) archive or tile serving failures; material customer-facing impact"
       },
       "success": "Land-use zoning remains available from the shared PMTiles archive with automatic legacy fallback verified, current and correctly attributed to users; official GZT/RZLT updates are detected, rebuilt offline, validated with 100% reconciliation and published atomically; archive freshness, tile health, R2 consumption and unexpected fallback are visible in the Morning Scorecard with deduplicated incident handling."
+    },
+    {
+      "id": "planning_map_archive",
+      "label": "Hybrid planning map archive health",
+      "source": "OpenList private read-only telemetry bridge (scripts/check-planning-map-archive-health.mjs) stored in Worker Postgres agent_health latest:planning_map_archive. Probes the public /api/planning/map/boundaries/archive/manifest, one Myrtleville base z15 tile, one live metadata batch request, public-data-worker planning-map-archive.yml refresh workflow run metadata, optional client fallback/parity telemetry and published manifest storage/retention plus incremental serving model.",
+      "calculation": "Green only when monitoring evidence is fresh (<=36h), the published hybrid planning map manifest is valid with reconciliation passed and the Cork City APAS licensing gate preserving legacy-only coverage, the Myrtleville base tile probe returns non-empty MVT, the batched metadata endpoint is enabled and responds within 1500ms with expected metadata parity, the planning-map-archive.yml refresh workflow is healthy with the last successful run <=60 minutes old, overlay metadata is present/fresh (or no overlay is required), client fallback/parity telemetry is available with zero fallback and parity failures, retained planning archive storage is within the shared 10 GiB R2 included allowance, and the incremental serving cost/cache model is present. One failed daily core probe is amber; two consecutive daily core failures, invalid published generation/tile metadata, metadata latency >4000ms, metadata parity failure or any client parity failure is red. Feature flag disabled before owner activation is amber (not green). Newer source/overlay pending, failed/stale refresh workflow, stale/missing monitoring evidence, fallback usage above zero, missing client telemetry, missing serving-cost model or unexpected cost growth is amber. Missing or stale evidence is never green.",
+      "window": "daily read-only probe; live snapshot + refresh workflow runs from last 8-9 days",
+      "thresholds": {
+        "green": "valid reconciled manifest with APAS gate; base tile probe ok; metadata enabled, parity ok and latency <=1500ms; refresh workflow last success <=60 min; overlay fresh/no stale indication; fallback + client parity failures = 0 with telemetry available; storage within shared 10 GiB allowance; incremental serving cost model present; evidence fresh <=36h",
+        "amber": "hybrid feature flag disabled awaiting owner activation; overlay/source refresh pending or workflow stale/failed; metadata latency 1500-4000ms; fallback usage >0; client fallback/parity telemetry unavailable; stale/missing monitoring evidence; unexpected storage growth or cost model unavailable; one intermittent core probe failure",
+        "red": "invalid published generation/tile metadata; sustained (>=2 consecutive daily) archive/tile serving failures; metadata latency >4000ms; metadata or client parity failure; material customer-facing serving failure"
+      },
+      "success": "The hybrid planning map remains available from licensed immutable PMTiles geometry plus live batched metadata without reducing Cork City coverage, stale/corrected/withdrawn geometry is handled safely, legacy fallback stays bounded, latency/cost stay within budget, and archive/overlay/metadata/fallback/parity health is visible in the Morning Scorecard."
     }
   ]
 }

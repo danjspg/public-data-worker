@@ -1,0 +1,300 @@
+name: "[PUBLIC] Planning map PMTiles archive refresh"
+
+# Offline immutable base + overlay PMTiles archive for the feature-flagged
+# hybrid planning map. Reads production Supabase/PostGIS through read-only
+# RPCs only; authoritative geometry stays in PostGIS. Direct Cork City APAS
+# geometry is excluded while redistribution permission is unresolved and Cork
+# City views remain on the existing authorised legacy map path.
+# Publish is main-only and gated by vars.PLANNING_MAP_ARCHIVE_PUBLISH_ENABLED
+# plus the protected planning-map-archive-production environment, writing to
+# the existing shared openlist-property-boundaries bucket under planning-boundaries/.
+on:
+  schedule:
+    # Lightweight 15-minute overlay freshness check; builds only when changed.
+    - cron: "*/15 * * * *"
+  workflow_run:
+    workflows: ["[PUBLIC] Planning site boundary ingestion"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Operation mode"
+        type: choice
+        options: [auto, check, build-base, build-overlay]
+        default: auto
+
+permissions:
+  contents: read
+
+concurrency:
+  group: planning-map-archive-refresh
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_run' ||
+      inputs.mode == 'auto' ||
+      inputs.mode == 'check' ||
+      inputs.mode == 'build-base' ||
+      inputs.mode == 'build-overlay'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      kind: ${{ steps.refresh.outputs.kind }}
+      reason: ${{ steps.refresh.outputs.reason }}
+      changed_count: ${{ steps.refresh.outputs.changed_count }}
+      published_generation: ${{ steps.refresh.outputs.published_generation }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve archive refresh plan
+        id: refresh
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_PLANNING_ARCHIVE_READ_KEY: ${{ secrets.SUPABASE_PLANNING_ARCHIVE_READ_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PLANNING_MAP_ARCHIVE_MANIFEST_URL: https://www.openlist.ie/api/planning/map/boundaries/archive/manifest
+          PLANNING_ARCHIVE_REFRESH_REPORT: ${{ runner.temp }}/planning-archive-refresh.json
+          INPUT_MODE: ${{ inputs.mode || 'auto' }}
+          WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion || '' }}
+        run: |
+          set -euo pipefail
+          force_kind=""
+          if [[ "${{ github.event_name }}" == "workflow_run" ]]; then
+            if [[ "$WORKFLOW_RUN_CONCLUSION" != "success" ]]; then
+              echo "kind=none" >> "$GITHUB_OUTPUT"
+              echo "reason=previous-boundary-ingestion-not-successful" >> "$GITHUB_OUTPUT"
+              echo "changed_count=" >> "$GITHUB_OUTPUT"
+              echo "published_generation=" >> "$GITHUB_OUTPUT"
+              echo "Skipping archive build because the triggering boundary workflow did not succeed."
+              exit 0
+            fi
+            force_kind="base"
+          elif [[ "$INPUT_MODE" == "build-base" ]]; then
+            force_kind="base"
+          elif [[ "$INPUT_MODE" == "build-overlay" ]]; then
+            force_kind="overlay"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && "$INPUT_MODE" == "check" ]]; then
+            force_kind=""
+          fi
+          args=()
+          if [[ -n "$force_kind" ]]; then args+=("--force-kind=$force_kind"); fi
+          node src/planning-archive/refresh.mjs "${args[@]}" | tee "$RUNNER_TEMP/planning-archive-refresh-stdout.json"
+      - name: Write refresh summary
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -f "$RUNNER_TEMP/planning-archive-refresh.json" ]]; then
+            node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          const report = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/planning-archive-refresh.json', 'utf8'))
+          const lines = [
+            '## Planning map archive refresh check',
+            '',
+            `- Published generation: ${report.published?.manifest?.generation ?? '(none)'}`,
+            `- Published overlay: ${report.published?.manifest?.overlay?.generation ?? '(none)'}`,
+            `- Base source cutoff: ${report.published?.manifest?.sourceCutoffAt ?? '(none)'}`,
+            `- Action: **${report.kind}** (${report.reason})`,
+            `- Allowed-authority changes since base: ${report.changedCount ?? 'n/a'}`,
+            `- APAS permitted: ${report.policy?.apasPermitted ? 'yes' : 'no (legacy-only routing for excluded authorities)'}`,
+            `- Excluded authorities: ${(report.policy?.excludedAuthorities || []).join(', ') || '(none)'}`,
+          ]
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n')
+          NODE
+          fi
+
+  build:
+    needs: check
+    if: >-
+      always() && !cancelled() &&
+      needs.check.result == 'success' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.mode == 'check') &&
+      (github.event_name == 'workflow_dispatch' || vars.PLANNING_MAP_ARCHIVE_PUBLISH_ENABLED == 'true') &&
+      (needs.check.outputs.kind == 'base' || needs.check.outputs.kind == 'overlay')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      TZ: UTC
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_PLANNING_ARCHIVE_READ_KEY: ${{ secrets.SUPABASE_PLANNING_ARCHIVE_READ_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      # Explicitly empty unless an approved written permission reference exists.
+      PLANNING_ARCHIVE_APAS_PERMITTED: ${{ vars.PLANNING_ARCHIVE_APAS_PERMITTED || 'false' }}
+      PLANNING_ARCHIVE_APAS_PERMISSION_EVIDENCE: ${{ vars.PLANNING_ARCHIVE_APAS_PERMISSION_EVIDENCE || '' }}
+      PLANNING_MAP_ARCHIVE_MANIFEST_URL: https://www.openlist.ie/api/planning/map/boundaries/archive/manifest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Install build tools and pinned tippecanoe 2.79.0
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libsqlite3-dev zlib1g-dev git curl
+          git clone --depth 1 --branch 2.79.0 https://github.com/felt/tippecanoe.git /tmp/tippecanoe
+          make -C /tmp/tippecanoe -j"$(nproc)"
+          sudo make -C /tmp/tippecanoe install
+          tippecanoe --version
+      - name: Download previous published manifest (overlay builds)
+        if: needs.check.outputs.kind == 'overlay'
+        run: |
+          set -euo pipefail
+          curl -fsSL --max-time 30 "$PLANNING_MAP_ARCHIVE_MANIFEST_URL" -o "$RUNNER_TEMP/previous-manifest.json"
+          node -e "const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); if(!m.generation||!m.sourceCutoffAt) process.exit(1)" "$RUNNER_TEMP/previous-manifest.json"
+      - name: Build planning map archive offline
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/pa-work" "$RUNNER_TEMP/pa-out"
+          kind="${{ needs.check.outputs.kind }}"
+          args=(--kind="$kind" --work-dir="$RUNNER_TEMP/pa-work" --output-dir="$RUNNER_TEMP/pa-out")
+          if [[ "$kind" == "overlay" ]]; then
+            args+=(--previous-manifest="$RUNNER_TEMP/previous-manifest.json")
+          fi
+          node src/planning-archive/build.mjs "${args[@]}"
+          ls -lh "$RUNNER_TEMP/pa-out"
+      - name: Upload archive, manifest and reconciliation evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: planning-archive-${{ github.run_id }}
+          path: ${{ runner.temp }}/pa-out/
+          retention-days: 14
+          compression-level: 0
+      - name: Write build summary
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import path from 'node:path'
+          const dir = path.join(process.env.RUNNER_TEMP, 'pa-out')
+          const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
+          const overlay = manifest.overlay
+          const reconciliationFile = path.join(dir, `${overlay?.generation || manifest.generation}.reconciliation.json`)
+          const reconciliation = JSON.parse(fs.readFileSync(reconciliationFile, 'utf8'))
+          const lines = [
+            '## Planning map archive build',
+            '',
+            `- Kind: **${reconciliation.kind}**`,
+            `- Base generation: \`${manifest.generation}\``,
+            `- Overlay generation: ${overlay ? `\`${overlay.generation}\`` : '(none)'}`,
+            `- Built at: ${manifest.builtAt}`,
+            `- Base source cutoff: ${manifest.sourceCutoffAt}`,
+            `- Base archive: ${manifest.archive.bytes.toLocaleString('en-IE')} bytes (SHA-256 \`${manifest.archive.sha256}\`)`,
+            overlay ? `- Overlay archive: ${overlay.archive.bytes.toLocaleString('en-IE')} bytes (SHA-256 \`${overlay.archive.sha256}\`)` : '- Overlay archive: (none)',
+            `- Exported applications: ${reconciliation.exportedCount.toLocaleString('en-IE')}`,
+            `- Excluded authorities: ${(manifest.coverage.excludedAuthorities || []).join(', ') || '(none)'}`,
+            `- Archived sources: ${(manifest.archivedSources || []).join(', ')}`,
+            `- Reconciliation: **${reconciliation.reconciliationPassed ? 'PASS' : 'FAIL'}**`,
+          ]
+          for (const key of ['CORKCOCO', 'DUBLINCITY', 'CORKCITY']) {
+            if (reconciliation.authorityCounts && key in reconciliation.authorityCounts) {
+              lines.push(`- ${key}: ${Number(reconciliation.authorityCounts[key]).toLocaleString('en-IE')} applications`)
+            }
+          }
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n')
+          NODE
+
+  publish:
+    needs: [check, build]
+    if: >-
+      always() && !cancelled() &&
+      github.ref == 'refs/heads/main' &&
+      vars.PLANNING_MAP_ARCHIVE_PUBLISH_ENABLED == 'true' &&
+      needs.build.result == 'success' &&
+      (needs.check.outputs.kind == 'base' || needs.check.outputs.kind == 'overlay')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: planning-map-archive-production
+    env:
+      TZ: UTC
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: "713f19b9c0db00cc05c625964eb239dc"
+      PLANNING_ARCHIVE_BUCKET: openlist-property-boundaries
+      PLANNING_MAP_ARCHIVE_MANIFEST_URL: https://www.openlist.ie/api/planning/map/boundaries/archive/manifest
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Download validated archive artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: planning-archive-${{ github.run_id }}
+          path: ${{ runner.temp }}/pa-out
+      - name: Download previous manifest (if any)
+        run: |
+          set -euo pipefail
+          curl -fsSL --max-time 30 "$PLANNING_MAP_ARCHIVE_MANIFEST_URL" -o "$RUNNER_TEMP/previous-manifest.json" || true
+          if [[ -f "$RUNNER_TEMP/previous-manifest.json" ]]; then
+            if ! node -e "const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); if(!m.generation||!m.archiveKey) process.exit(1)" "$RUNNER_TEMP/previous-manifest.json" 2>/dev/null; then
+              rm -f "$RUNNER_TEMP/previous-manifest.json"
+            fi
+          fi
+      - name: Prepare atomic manifest and bounded generation retention
+        run: |
+          set -euo pipefail
+          args=(--manifest="$RUNNER_TEMP/pa-out/manifest.json" --cleanup-out="$RUNNER_TEMP/cleanup-keys.json")
+          if [[ -f "$RUNNER_TEMP/previous-manifest.json" ]]; then args+=(--previous="$RUNNER_TEMP/previous-manifest.json"); fi
+          node src/planning-archive/prepare-publish.mjs "${args[@]}"
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          import crypto from 'node:crypto'
+          import path from 'node:path'
+          const dir = path.join(process.env.RUNNER_TEMP, 'pa-out')
+          const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
+          const entries = [{ kind: 'base', archive: manifest.archive }, ...(manifest.overlay ? [{ kind: 'overlay', archive: manifest.overlay.archive }] : [])]
+          for (const entry of entries) {
+            const archive = path.join(dir, entry.archive.filename)
+            const bytes = fs.statSync(archive).size
+            const hash = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex')
+            if (bytes !== entry.archive.bytes || hash !== entry.archive.sha256) {
+              throw new Error(`Downloaded ${entry.kind} archive does not match manifest size/SHA-256; refusing to publish.`)
+            }
+            console.log(`Verified ${entry.kind} ${archive}: ${bytes} bytes ${hash}`)
+          }
+          NODE
+      - name: Upload immutable archives to shared R2 archive bucket
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE' > "$RUNNER_TEMP/upload-plan.txt"
+          import fs from 'node:fs'
+          const m = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/pa-out/manifest.json', 'utf8'))
+          console.log(`${m.archiveKey}\t${m.archive.filename}`)
+          if (m.overlay) console.log(`${m.overlay.archiveKey}\t${m.overlay.archive.filename}`)
+          NODE
+          while IFS=$'\t' read -r key file; do
+            [[ -z "$key" ]] && continue
+            case "$key" in planning-boundaries/generations/*) ;; *) echo "Refusing upload outside planning generations: $key" >&2; exit 1;; esac
+            npx --yes wrangler@4.177.0 r2 object put "$PLANNING_ARCHIVE_BUCKET/$key" --file "$RUNNER_TEMP/pa-out/$file" --remote
+          done < "$RUNNER_TEMP/upload-plan.txt"
+      - name: Publish manifest atomically and prune only older planning generations
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4.177.0 r2 object put "$PLANNING_ARCHIVE_BUCKET/planning-boundaries/manifest.json" --file "$RUNNER_TEMP/pa-out/manifest.json" --remote
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs'
+          const keys = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/cleanup-keys.json', 'utf8'))
+          fs.writeFileSync(process.env.RUNNER_TEMP + '/cleanup-keys.txt', keys.join('\n') + (keys.length ? '\n' : ''))
+          NODE
+          while IFS= read -r key; do
+            [[ -z "$key" ]] && continue
+            case "$key" in planning-boundaries/generations/*) ;; *) echo "Refusing cleanup outside planning generations: $key" >&2; exit 1;; esac
+            npx --yes wrangler@4.177.0 r2 object delete "$PLANNING_ARCHIVE_BUCKET/$key" --remote
+          done < "$RUNNER_TEMP/cleanup-keys.txt"
+      - name: Publish summary
+        run: |
+          node -e "const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); console.log('Published base '+m.generation+(m.overlay?' overlay '+m.overlay.generation:'')+' retained: '+m.retainedGenerations.map(x=>x.kind+':'+x.generation).join(', '))" "$RUNNER_TEMP/pa-out/manifest.json"
