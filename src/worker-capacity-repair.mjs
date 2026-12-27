@@ -62,11 +62,16 @@ try {
       after,
       reclaimedBytes: Number(before.database_bytes) - Number(after.database_bytes),
       reclaimedWorkItemsBytes: Number(before.work_items_total_bytes) - Number(after.work_items_total_bytes),
-      rowsPreserved: Number(before.work_items_rows) === Number(after.work_items_rows),
+      // The snapshot is taken just before VACUUM FULL acquires its exclusive
+      // lock. A concurrent worker may insert a row between the snapshot and the
+      // rewrite, so require no row loss (after >= before) rather than exact
+      // equality; report the observed delta explicitly.
+      rowsPreserved: Number(after.work_items_rows) >= Number(before.work_items_rows),
+      rowDelta: Number(after.work_items_rows) - Number(before.work_items_rows),
     };
     console.log(safe(result));
     if (!result.rowsPreserved) {
-      console.error('work_items row count changed unexpectedly');
+      console.error('work_items row count decreased unexpectedly');
       process.exitCode = 1;
     }
   }
