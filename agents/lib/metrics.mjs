@@ -225,7 +225,7 @@ function agentStatusFor({ agent, heartbeat, runs, now }) {
 }
 
 export async function buildScorecard({ store, registry, policies, metricDefinitions, now = new Date(), env = process.env, extras = {} } = {}) {
-  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, budget] = await Promise.all([
+  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, budget] = await Promise.all([
     store.list('agent_incident', { limit: 1000 }),
     store.list('agent_run', { limit: 2000 }),
     store.list('agent_heartbeat', { limit: 100 }),
@@ -233,6 +233,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     store.list('agent_change_proposal', { limit: 500 }),
     store.list('agent_health', { limit: 30 }),
     store.list('agent_usage', { limit: 1000 }),
+    store.get('agent_health', 'latest:opencode_usage'),
     budgetSummary({ store, policies, now, env }),
   ]);
   const incidents = incidentRows.map((row) => ({ row, record: row.result || {} }));
@@ -306,23 +307,86 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   const credential = credentialStatus(env, policies);
   const monthUsageRows = usageRows.filter((row) => ['ok', 'invalid_output', 'error'].includes(row.result?.status) && inWindow(row.createdAt, now.getTime(), 24 * 40));
   const usage24h = monthUsageRows.filter((row) => inWindow(row.createdAt, now.getTime(), 24));
+  const providerReportedCostMonth = Math.round(monthUsageRows.reduce((sum, row) => sum + Number(row.result?.providerReportedCostUsd ?? row.result?.estimatedCostUsd ?? 0), 0) * 1_000_000) / 1_000_000;
+  const estimatedEquivalentCostMonth = Math.round(monthUsageRows.reduce((sum, row) => sum + Number(row.result?.estimatedEquivalentCostUsd ?? row.result?.estimatedCostUsd ?? 0), 0) * 1_000_000) / 1_000_000;
   const deepSeekCostMonth = Number(budget.month.used_cost_usd || 0);
   const deepSeekTokensMonth = Number(budget.month.used_tokens || 0);
   const dailyUseRatio = Number(budget.day.used_tokens || 0) / Math.max(1, budget.dailyTokenLimit);
   const monthlyUseRatio = deepSeekTokensMonth / Math.max(1, budget.monthlyTokenLimit);
   const costRatio = deepSeekCostMonth / Math.max(0.01, budget.monthlyCostLimitUsd);
   const maxRatio = Math.max(dailyUseRatio, monthlyUseRatio, costRatio);
-  const deepseekStatus = !credential.available ? 'red' : maxRatio >= 0.9 ? 'red' : maxRatio >= 0.7 ? 'amber' : 'green';
+  const allowance = allowanceRow?.result || {
+    available: false,
+    provider: credential.provider,
+    reason: credential.available ? 'allowance_not_collected' : credential.reason,
+    checkedAt: null,
+  };
+  const allowanceConfig = policies?.inference?.allowance || {};
+  const softPercent = Number(allowanceConfig.softLimitPercent ?? 70);
+  const hardPercent = Number(allowanceConfig.hardLimitPercent ?? 90);
+  let deepseekStatus;
+  let deepseekReason = null;
+  if (!credential.available) {
+    deepseekStatus = 'red';
+    deepseekReason = `${credential.reason}: unattended inference is not active`;
+  } else if (credential.provider === 'opencode') {
+    if (!allowance.available) {
+      deepseekStatus = 'unavailable';
+      deepseekReason = `inference_allowance_unavailable: ${allowance.reason || 'not collected'}`;
+    } else if (allowance.rateLimited) {
+      deepseekStatus = 'red';
+      deepseekReason = 'inference_allowance_rate_limited: discretionary calls skipped; no paid overflow permitted';
+    } else if (Number.isFinite(Number(allowance.maxPercent)) && Number(allowance.maxPercent) >= hardPercent) {
+      deepseekStatus = 'red';
+      deepseekReason = `inference_allowance_hard_limit: ${allowance.maxPercent}% used; only P0/P1 incident response may invoke reasoning`;
+    } else if (Number.isFinite(Number(allowance.maxPercent)) && Number(allowance.maxPercent) >= softPercent) {
+      deepseekStatus = 'amber';
+      deepseekReason = `inference_allowance_soft_limit: ${allowance.maxPercent}% used (${allowance.highestMeter || 'window'}); discretionary agents deferred`;
+    } else {
+      deepseekStatus = maxRatio >= 0.9 ? 'red' : maxRatio >= 0.7 ? 'amber' : 'green';
+      if (maxRatio >= 0.7) deepseekReason = 'local inference budget approaching limit';
+    }
+  } else {
+    deepseekStatus = maxRatio >= 0.9 ? 'red' : maxRatio >= 0.7 ? 'amber' : 'green';
+    if (maxRatio >= 0.7) deepseekReason = 'local inference budget approaching limit';
+  }
+  const allowanceSummary = allowance.available ? {
+    available: true,
+    source: allowance.source || allowanceConfig.usageUrl || null,
+    checkedAt: allowance.checkedAt || allowanceRow?.updatedAt || null,
+    meters: {
+      rolling: allowance.meters?.rolling || null,
+      weekly: allowance.meters?.weekly || null,
+      monthly: allowance.meters?.monthly || null,
+    },
+    usedPercent: allowance.maxPercent ?? null,
+    remainingPercent: allowance.remainingPercent ?? null,
+    highestMeter: allowance.highestMeter || null,
+    resetsAt: allowance.resetsAt || null,
+    rateLimited: Boolean(allowance.rateLimited),
+  } : {
+    available: false,
+    reason: allowance.reason || 'not_collected',
+    checkedAt: allowance.checkedAt || allowanceRow?.updatedAt || null,
+  };
   const deepseek = {
     credentialAvailable: credential.available,
     provider: credential.provider,
+    billingMode: credential.billingMode || (credential.provider === 'opencode' ? 'subscription_allowance' : 'metered_api'),
+    credentialSource: credential.credentialSource || null,
     model: credential.model,
     reason: credential.reason || null,
     detail: credential.detail || null,
+    allowance: allowanceSummary,
+    usedAllowancePercent: allowanceSummary.usedPercent ?? null,
+    remainingAllowancePercent: allowanceSummary.remainingPercent ?? null,
+    allowanceResetsAt: allowanceSummary.resetsAt ?? null,
     calls24h: usage24h.length,
     callsMonth: monthUsageRows.length,
     tokens24h: usage24h.reduce((sum, row) => sum + Number(row.result?.usage?.totalTokens || 0), 0),
     tokensMonth: deepSeekTokensMonth,
+    providerReportedCostUsdMonth: providerReportedCostMonth,
+    estimatedEquivalentCostUsdMonth: estimatedEquivalentCostMonth,
     estimatedCostUsdMonth: Math.round(deepSeekCostMonth * 1_000_000) / 1_000_000,
     estimatedCostUsd24h: Math.round(usage24h.reduce((sum, row) => sum + Number(row.result?.estimatedCostUsd || 0), 0) * 1_000_000) / 1_000_000,
     dailyTokenLimit: budget.dailyTokenLimit,
@@ -330,19 +394,27 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     monthlyCostLimitUsd: budget.monthlyCostLimitUsd,
     dayUsedTokens: Number(budget.day.used_tokens || 0),
     dayReservedTokens: Number(budget.day.reserved_tokens || 0),
-    usageSource: 'Worker Postgres agent_budget/agent_usage ledger (provider usage tokens returned by DeepSeek API)',
+    usageSource: 'Worker Postgres agent_budget/agent_usage ledger + OpenCode Go usage endpoint (remaining allowance where available)',
     status: deepseekStatus,
-    metric: metric('deepseek_usage_and_cost', 'DeepSeek usage and cost', {
+    metric: metric('deepseek_usage_and_cost', 'Inference usage, allowance and cost (DeepSeek via OpenCode Go / direct API)', {
+      provider: credential.provider,
+      billingMode: credential.billingMode || null,
       credentialAvailable: credential.available,
       reason: credential.reason || null,
+      allowance: allowanceSummary,
+      remainingAllowancePercent: allowanceSummary.remainingPercent ?? null,
+      usedAllowancePercent: allowanceSummary.usedPercent ?? null,
+      resetsAt: allowanceSummary.resetsAt ?? null,
       calls24h: usage24h.length,
       tokens24h: usage24h.reduce((sum, row) => sum + Number(row.result?.usage?.totalTokens || 0), 0),
       tokensMonth: deepSeekTokensMonth,
+      providerReportedCostUsdMonth: providerReportedCostMonth,
+      estimatedEquivalentCostUsdMonth: estimatedEquivalentCostMonth,
       estimatedCostUsdMonth: Math.round(deepSeekCostMonth * 1_000_000) / 1_000_000,
       dailyTokenLimit: budget.dailyTokenLimit,
       monthlyTokenLimit: budget.monthlyTokenLimit,
       monthlyCostLimitUsd: budget.monthlyCostLimitUsd,
-    }, deepseekStatus, !credential.available ? 'deepseek_credential_missing: unattended DeepSeek inference is not active' : null),
+    }, deepseekStatus, deepseekReason),
   };
 
   const cloudflare = extras.cloudflare || { available: false, reason: 'not_collected' };
@@ -544,7 +616,8 @@ export function renderScorecardMarkdown(scorecard) {
     '',
     `- Customer-facing reliability: **${icon(scorecard.customerFacing.status)}** (release marker: ${scorecard.customerFacing.releaseMarkerCommit || 'unavailable'})`,
     `- Background processing health: **${icon(scorecard.backgroundProcessing.status)}**`,
-    `- DeepSeek: **${icon(scorecard.deepseek.status)}**${scorecard.deepseek.reason ? ` (${scorecard.deepseek.reason})` : ''}`,
+    `- Inference (${scorecard.deepseek.provider}${scorecard.deepseek.model ? `, ${scorecard.deepseek.model}` : ''}): **${icon(scorecard.deepseek.status)}**${scorecard.deepseek.reason ? ` (${scorecard.deepseek.reason})` : ''}`,
+    `- Inference allowance: ${scorecard.deepseek.allowance?.available ? `${scorecard.deepseek.usedAllowancePercent}% used / ${scorecard.deepseek.remainingAllowancePercent}% remaining (${scorecard.deepseek.allowance.highestMeter}, resets ${scorecard.deepseek.allowance.resetsAt || 'unknown'})` : `unavailable (${scorecard.deepseek.allowance?.reason || 'not collected'})`}`,
     `- Independent verification: **${icon(scorecard.independentVerification.status)}**`,
     '',
     '## Agents',
@@ -563,7 +636,7 @@ export function renderScorecardMarkdown(scorecard) {
     '',
     '## Cost and limits',
     '',
-    `- DeepSeek calls 24h: ${scorecard.deepseek.calls24h}; tokens today: ${scorecard.deepseek.dayUsedTokens}/${scorecard.deepseek.dailyTokenLimit}; tokens month: ${scorecard.deepseek.tokensMonth}/${scorecard.deepseek.monthlyTokenLimit}; estimated cost month: $${scorecard.deepseek.estimatedCostUsdMonth.toFixed(4)} / $${scorecard.deepseek.monthlyCostLimitUsd}`,
+    `- Inference calls 24h: ${scorecard.deepseek.calls24h}; tokens today: ${scorecard.deepseek.dayUsedTokens}/${scorecard.deepseek.dailyTokenLimit}; tokens month: ${scorecard.deepseek.tokensMonth}/${scorecard.deepseek.monthlyTokenLimit}; provider-reported cost month: $${scorecard.deepseek.providerReportedCostUsdMonth.toFixed(4)}; estimated equivalent month: $${scorecard.deepseek.estimatedEquivalentCostUsdMonth.toFixed(4)}; local budget cap: $${scorecard.deepseek.monthlyCostLimitUsd}`,
     `- GitHub Actions (public-data-worker, 24h): ${scorecard.githubActions.available ? `${scorecard.githubActions.runs24h} runs, ${scorecard.githubActions.runDurationMinutes24h} min elapsed; agent runs ${scorecard.githubActions.agentRuns24h}, ${scorecard.githubActions.agentRunDurationMinutes24h} min` : `unavailable (${scorecard.githubActions.reason})`}`,
     `- Cloudflare rate-limiting/1015: ${scorecard.rateLimiting.available ? JSON.stringify(scorecard.rateLimiting.summary) : `unavailable (${scorecard.rateLimiting.reason})`}`,
     `- Bulk processing control: ${scorecard.controls.bulkProcessing?.state || 'normal'}; kill switch: ${scorecard.controls.killSwitch?.enabled ? 'ENABLED' : 'not enabled'}`,

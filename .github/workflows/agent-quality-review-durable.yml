@@ -27,7 +27,7 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       GITHUB_REPOSITORY: ${{ github.repository }}
       WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
-      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
       AGENT_REVIEW_PR_NUMBER: ${{ inputs.pr_number }}
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +36,7 @@ jobs:
           node-version: 22
       - name: Install runtime database dependency
         run: npm install --no-audit --no-fund
+      - uses: ./.github/actions/setup-opencode
       - name: Independent quality and security review (durable record)
         run: node agents/review.mjs --out artifacts/agent-review-durable.json
       - name: Upload redacted durable review record

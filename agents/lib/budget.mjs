@@ -1,5 +1,5 @@
 import { londonDateKey, monthKey, envFlag } from './config.mjs';
-import { estimateCostUsd } from './llm.mjs';
+import { estimateCostUsd, checkInferenceAllowance, evaluateAllowanceGate } from './llm.mjs';
 import { parseModelJson } from './untrusted.mjs';
 import { redactString } from './redact.mjs';
 
@@ -92,6 +92,7 @@ export async function invokeBoundedModel({
   now = new Date(),
   fetchImpl = globalThis.fetch,
   credentialOverride = null,
+  allowanceOverride = null,
 }) {
   const startedAt = now.toISOString();
   const dayKey = londonDateKey(now, policies?.timezone || 'Europe/London');
@@ -102,6 +103,32 @@ export async function invokeBoundedModel({
   const credential = credentialOverride || llmClient?.status || { available: false, reason: 'missing_llm_client' };
   if (!credential.available) {
     return { ok: false, status: 'skipped', reason: credential.reason || 'credential_missing', content: null, value: null, usage: null, costUsd: 0 };
+  }
+  const provider = credential.provider || llmClient?.provider || policies?.llm?.provider || 'opencode';
+  let allowance = null;
+  if (provider === 'opencode') {
+    allowance = allowanceOverride || await checkInferenceAllowance({ env, policies, fetchImpl, now });
+    try {
+      await store.put('agent_health', 'latest:opencode_usage', {
+        input: { key: 'latest:opencode_usage' },
+        result: { ...allowance, snapshotAt: allowance.checkedAt || startedAt },
+        status: 'completed',
+        completedAt: startedAt,
+      });
+    } catch { /* allowance snapshot is best effort; the gate below still applies */ }
+    const gate = evaluateAllowanceGate({ allowance, policies, provider, agentId, severity });
+    if (!gate.allowed) {
+      return {
+        ok: false,
+        status: 'skipped',
+        reason: gate.reason,
+        allowance: { available: allowance.available, remainingPercent: allowance.remainingPercent ?? null, usedPercent: allowance.maxPercent ?? null, highestMeter: allowance.highestMeter ?? null, resetsAt: allowance.resetsAt ?? null },
+        content: null,
+        value: null,
+        usage: null,
+        costUsd: 0,
+      };
+    }
   }
   const cooldown = await checkFingerprintCooldown({ store, policies, fingerprint: effectiveFingerprint, agentId, severity, now, dayKey });
   if (!cooldown.allowed) {
@@ -154,7 +181,7 @@ export async function invokeBoundedModel({
       model: model || undefined,
       maxTokens: Math.min(Number(maxTokens || llm.maxOutputTokens || 1200), Number(llm.maxOutputTokens || 1600)),
       responseFormat: 'json_object',
-      timeoutMs: Number(llm.timeoutMs || 45000),
+      timeoutMs: Number(llm.opencode?.timeoutMs || llm.timeoutMs || 60000),
     });
     const usage = {
       promptTokens: Number(response.usage?.promptTokens || 0),
@@ -163,7 +190,9 @@ export async function invokeBoundedModel({
     };
     if (!usage.totalTokens) usage.totalTokens = usage.promptTokens + usage.completionTokens;
     actualTokens = usage.totalTokens || estimateTokens;
-    actualCost = estimateCostUsd(usage, pricing);
+    const estimatedEquivalentCost = estimateCostUsd(usage, pricing);
+    const providerReportedCost = response.providerCostUsd !== undefined ? Number(response.providerCostUsd) : response.costUsd !== undefined ? Number(response.costUsd) : null;
+    actualCost = providerReportedCost !== null && Number.isFinite(providerReportedCost) ? providerReportedCost : estimatedEquivalentCost;
     await store.settleBudget({ dayKey, monthKey: month, reservedTokens: estimateTokens, actualTokens, actualCostUsd: actualCost });
     const parsed = schema ? parseModelJson(response.content, schema) : { ok: true, value: { text: redactString(response.content).slice(0, 8000) }, errors: [] };
     const fingerprintRow = await store.get('agent_fingerprint_state', `${effectiveFingerprint}:${dayKey}`);
@@ -174,13 +203,24 @@ export async function invokeBoundedModel({
       status: 'completed',
       completedAt: startedAt,
     });
+    const allowanceSummary = allowance?.available ? {
+      maxPercent: allowance.maxPercent,
+      remainingPercent: allowance.remainingPercent,
+      highestMeter: allowance.highestMeter,
+      resetsAt: allowance.resetsAt,
+      meters: allowance.meters,
+    } : allowance ? { available: false, reason: allowance.reason || null } : null;
     await store.put('agent_usage', `${agentId}:${startedAt}:${Math.random().toString(36).slice(2, 8)}`, {
       input: { agentId, purpose, dayKey, month, severity, fingerprint: effectiveFingerprint },
       result: {
+        provider,
         model: response.model,
         status: parsed.ok ? 'ok' : 'invalid_output',
         usage,
         estimatedCostUsd: actualCost,
+        providerReportedCostUsd: providerReportedCost,
+        estimatedEquivalentCostUsd: estimatedEquivalentCost,
+        allowance: allowanceSummary,
         durationMs: Date.now() - Date.parse(startedAt),
         errors: parsed.errors || [],
       },
@@ -188,16 +228,16 @@ export async function invokeBoundedModel({
       completedAt: startedAt,
     });
     if (!parsed.ok) {
-      return { ok: false, status: 'invalid_output', reason: 'model_schema_validation_failed', errors: parsed.errors, content: null, value: null, usage, costUsd: actualCost, model: response.model };
+      return { ok: false, status: 'invalid_output', reason: 'model_schema_validation_failed', errors: parsed.errors, content: null, value: null, usage, costUsd: actualCost, model: response.model, allowance: allowanceSummary };
     }
-    return { ok: true, status: 'ok', reason: null, value: parsed.value, rawText: response.content, usage, costUsd: actualCost, model: response.model, usageRecorded: true };
+    return { ok: true, status: 'ok', reason: null, value: parsed.value, rawText: response.content, usage, costUsd: actualCost, estimatedEquivalentCostUsd: estimatedEquivalentCost, model: response.model, provider, allowance: allowanceSummary, usageRecorded: true };
   } catch (error) {
     await store.releaseBudget({ dayKey, monthKey: month, reservedTokens: estimateTokens }).catch(() => {});
     const message = redactString(error?.message || String(error)).slice(0, 300);
     try {
       await store.put('agent_usage', `${agentId}:${startedAt}:error`, {
         input: { agentId, purpose, dayKey, month, severity, fingerprint: effectiveFingerprint },
-        result: { model: model || llm.defaultModel, status: 'error', error: message, httpStatus: error?.status ?? null, durationMs: Date.now() - Date.parse(startedAt) },
+        result: { provider, model: model || llm.defaultModel, status: 'error', error: message, httpStatus: error?.status ?? null, allowance: allowance?.available ? { maxPercent: allowance.maxPercent, remainingPercent: allowance.remainingPercent, highestMeter: allowance.highestMeter } : null, durationMs: Date.now() - Date.parse(startedAt) },
         status: 'failed',
         lastError: message,
         completedAt: startedAt,

@@ -3,6 +3,7 @@ import { buildScorecard, renderScorecardMarkdown } from './metrics.mjs';
 import { readKillSwitch, readBulkControl, setControl } from './budget.mjs';
 import { processIncidentQueue } from './incident-response.mjs';
 import { minutesSince, loadScorecardMetrics } from './config.mjs';
+import { credentialStatus, checkInferenceAllowance } from './llm.mjs';
 import { redactString } from './redact.mjs';
 
 const SEVERITY_RANK = { P0: 3, P1: 2, P2: 1 };
@@ -265,6 +266,22 @@ export async function runCoordinatorCycle({
       store.list('agent_workflow_run', { limit: 500 }),
     ]);
     const freshBulk = await readBulkControl(store);
+    const credential = credentialStatus(env, policies);
+    if (credential.available && credential.provider === 'opencode') {
+      const storedAllowance = await store.get('agent_health', 'latest:opencode_usage').catch(() => null);
+      const checkedAt = storedAllowance?.result?.checkedAt;
+      const ageMinutes = checkedAt ? minutesSince(checkedAt, now) : null;
+      const refreshMinutes = Number(policies?.inference?.allowance?.refreshMinutes || 15);
+      if (!storedAllowance?.result?.available || ageMinutes === null || ageMinutes >= refreshMinutes) {
+        const allowance = await checkInferenceAllowance({ env, policies, fetchImpl, now }).catch((error) => ({ available: false, provider: 'opencode', reason: 'allowance_unavailable', error: redactString(error.message).slice(0, 200), checkedAt: now.toISOString() }));
+        await store.put('agent_health', 'latest:opencode_usage', {
+          input: { key: 'latest:opencode_usage' },
+          result: { ...allowance, snapshotAt: now.toISOString() },
+          status: 'completed',
+          completedAt: now.toISOString(),
+        }).catch(() => {});
+      }
+    }
     const scorecard = await buildScorecard({
       store,
       registry,

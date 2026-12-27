@@ -121,12 +121,12 @@
     },
     {
       "id": "deepseek_usage_and_cost",
-      "label": "DeepSeek usage and cost",
-      "source": "agent_budget/agent_usage ledger in Worker Postgres; provider usage tokens returned by DeepSeek API.",
-      "calculation": "Calls, prompt/completion/total tokens and estimated USD using configured per-million prices; budget limits enforced before every call. If credential is unavailable or provider usage is not returned, status is unavailable/not_configured, never zero-cost healthy.",
-      "window": "current UTC day, Europe/London day and calendar month",
-      "thresholds": { "green": "credential available, usage within 70% of limits, cost measurable", "amber": "70-90% of daily/monthly limit", "red": "> 90%, budget exceeded, or credential missing while DeepSeek reasoning is required" },
-      "success": "Reasoning is bounded, useful and measurably cheap enough to run indefinitely."
+      "label": "Inference usage, allowance and cost (DeepSeek via OpenCode Go / direct API)",
+      "source": "Worker Postgres agent_budget/agent_usage ledger; OpenCode CLI step_finish token/cost events; OpenCode Go usage endpoint https://opencode.ai/inference/go/v1/usage (rolling 5h, weekly, monthly). Provider-agnostic adapter supports OpenCode CLI, direct DeepSeek API or an explicitly configured OpenAI-compatible/local endpoint.",
+      "calculation": "Calls, prompt/completion/total tokens and provider-reported or estimated cost are recorded per call. For OpenCode Go, remaining allowance and reset time are polled from the Go usage endpoint and reported as percent used/remaining for rolling, weekly and monthly windows. Local daily/monthly token and cost caps are enforced before every call. Missing credential, failed allowance check or missing provider usage is reported unavailable/red as appropriate, never zero-cost healthy. At soft limit (70%) discretionary agents are deferred; at hard limit (90%) only P0/P1 incident response may invoke reasoning; when rate-limited all model calls are skipped and no paid overflow/provider fallback is used.",
+      "window": "current UTC day, Europe/London day, calendar month, rolling 5h/weekly/monthly provider windows",
+      "thresholds": { "green": "credential available; provider allowance below 70% used and local budget <70%; allowance measurable", "amber": "70-90% of provider allowance used or local limit approaching (discretionary work deferred; incident response remains available)", "red": ">90% provider allowance, rate-limited, budget exceeded, or credential missing while inference is expected" },
+      "success": "Reasoning is bounded, useful, measurable, respects remaining subscription allowance, prioritises incidents over discretionary work and never silently incurs extra charges."
     },
     {
       "id": "rate_limiting_including_1015",

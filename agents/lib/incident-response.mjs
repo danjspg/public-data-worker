@@ -232,7 +232,7 @@ export async function processIncidentQueue({
           fetchImpl,
         });
       } else {
-        modelResult = { ok: false, status: 'skipped', reason: llmClient?.available?.() ? 'kill_switch' : 'deepseek_credential_missing' };
+        modelResult = { ok: false, status: 'skipped', reason: llmClient?.available?.() ? 'kill_switch' : (llmClient?.status?.reason || 'inference_credential_missing') };
       }
 
       if (modelResult.ok) {
@@ -273,7 +273,7 @@ export async function processIncidentQueue({
         const elapsedMinutes = (now.getTime() - Date.parse(incident.detectedAt || incident.createdAt || now)) / 60_000;
         if (incident.severity === 'P0' || (incident.severity === 'P1' && elapsedMinutes >= 15)) {
           incident.ownerInterventionRequired = true;
-          incident.escalation = { ...(incident.escalation || {}), ownerNotificationRequired: true, reason: modelResult.reason === 'deepseek_credential_missing' ? 'deepseek_credential_missing_and_unresolved_red_incident' : 'unresolved_red_incident', requestedAt: now.toISOString() };
+          incident.escalation = { ...(incident.escalation || {}), ownerNotificationRequired: true, reason: String(modelResult.reason || '').includes('credential_missing') ? 'inference_credential_missing_and_unresolved_red_incident' : 'unresolved_red_incident', requestedAt: now.toISOString() };
         }
       }
       incident.timeline = [...(incident.timeline || []), { at: now.toISOString(), event: 'incident_triaged', agent: 'incident-response', detail: `model=${modelResult.ok ? 'used' : modelResult.reason || modelResult.status}` }].slice(-50);

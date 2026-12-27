@@ -13,7 +13,7 @@ import { processIncidentQueue } from './lib/incident-response.mjs';
 import { runPerformanceCostReview } from './lib/perf-cost.mjs';
 import { runQualitySecurityReview } from './lib/quality-security.mjs';
 import { runProductGrowthReview, renderProductReportMarkdown } from './lib/product-growth.mjs';
-import { createDeepSeekClient } from './lib/llm.mjs';
+import { createInferenceClient } from './lib/llm.mjs';
 import { publishScorecardIssue, publishOwnerAlerts, publishProductReportIssue, publishAgentFailureIssue } from './lib/publish.mjs';
 import { renderScorecardMarkdown } from './lib/metrics.mjs';
 import { assertPublicSafe, redactString } from './lib/redact.mjs';
@@ -138,7 +138,7 @@ async function main() {
       return;
     }
 
-    const llmClient = createDeepSeekClient({ env, policies });
+    const llmClient = createInferenceClient({ env, policies });
     const instructionsText = loadInstructions(registry, args.agent);
     const ctx = await beginAgentRun({ store, registry, agentId: args.agent, trigger: args.trigger, mode: args.mode, now, env });
     if (ctx.skipped) {

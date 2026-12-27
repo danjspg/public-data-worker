@@ -26,7 +26,7 @@ jobs:
       WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
       CLOUDFLARE_OPS_READ_TOKEN: ${{ secrets.CLOUDFLARE_OPS_READ_TOKEN }}
       AGENT_RUN_NPM_AUDIT: "true"
     steps:
@@ -36,6 +36,7 @@ jobs:
           node-version: 22
       - name: Install runtime database dependency
         run: npm install --no-audit --no-fund
+      - uses: ./.github/actions/setup-opencode
       - name: Performance and cost review
         id: perf
         continue-on-error: true
