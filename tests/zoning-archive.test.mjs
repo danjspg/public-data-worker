@@ -219,3 +219,11 @@ test("zoning archive workflow is scheduled/manual, publish-gated and pressure-is
   assert.doesNotMatch(publishJob, /SUPABASE_SERVICE_ROLE_KEY|WORKER_DATABASE_URL|NEXT_PUBLIC_SUPABASE/)
   assert.match(publishJob, /zoning\/generations\/\*/)
 })
+
+test("zoning archive sample validation resolves MVT decoder imports inside the tile helper", () => {
+  const source = readFileSync(new URL("../src/zoning-archive/build.mjs", import.meta.url), "utf8")
+  const helper = source.slice(source.indexOf("async function findSampleFeatureInTile("), source.indexOf("async function validateArchive("))
+  assert.match(helper, /await import\("@mapbox\/vector-tile"\)/)
+  assert.match(helper, /await import\("pbf"\)/)
+  assert.match(helper, /new VectorTile\(new Pbf\(/)
+})

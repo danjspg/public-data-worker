@@ -355,6 +355,8 @@ function latToTileY(lat, z) {
 }
 
 async function findSampleFeatureInTile(pmtiles, z, samples) {
+  const { VectorTile } = await import("@mapbox/vector-tile")
+  const { default: Pbf } = await import("pbf")
   const tried = []
   for (const sample of samples.slice(0, 8)) {
     const cx = lonToTileX(sample.lon, z)
@@ -384,8 +386,6 @@ async function findSampleFeatureInTile(pmtiles, z, samples) {
 
 async function validateArchive({ archivePath, layerResults }) {
   const { PMTiles } = await import("pmtiles")
-  const { VectorTile } = await import("@mapbox/vector-tile")
-  const { default: Pbf } = await import("pbf")
   const pmtiles = new PMTiles(createNodeFileSource(archivePath))
   const header = await pmtiles.getHeader()
   let metadata = null
