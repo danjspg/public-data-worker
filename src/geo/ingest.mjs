@@ -1,4 +1,5 @@
 import { normaliseArcgisFeature, normaliseGeoJsonFeature, shortHash } from './geometry.mjs';
+import { applyFullSourceKeyPolicy } from './source-keys.mjs';
 import { createSource } from './sources.mjs';
 import { assertEphemeralWorkspace } from './ephemeral-guard.mjs';
 import { assertNoCanonicalPlanningGeometryDuplication } from '../planning-site-geometry-contract.mjs';
@@ -346,7 +347,8 @@ export async function runIngest({
     await syncDatasetRegistry(db, datasets);
   }
   try {
-    for (const dataset of datasets) {
+    for (const sourceDataset of datasets) {
+      const dataset = applyFullSourceKeyPolicy(sourceDataset);
       if (!dataset.enabled) {
         log(`skip ${dataset.id}: ${dataset.licenceStatus || 'disabled'} (${dataset.acceptanceReason || 'not enabled'})`);
         results.push({ dataset_id: dataset.id, status: 'skipped', reason: dataset.acceptanceReason || 'disabled' });

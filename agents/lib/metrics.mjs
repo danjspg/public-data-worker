@@ -187,6 +187,150 @@ export function evaluatePropertyBoundariesHealth(snapshot, { now = new Date(), e
   return make(warnings.length ? 'amber' : 'green', warnings.join('; ') || null);
 }
 
+export function evaluateZoningArchiveHealth(snapshot, { now = new Date(), evidenceMaxAgeHours = 36 } = {}) {
+  const checkedMs = parseDate(snapshot?.checkedAt);
+  const evidenceAgeHours = checkedMs === null ? null : Math.max(0, (now.getTime() - checkedMs) / 3600000);
+  const evidenceFresh = checkedMs !== null && evidenceAgeHours <= evidenceMaxAgeHours;
+  const overviewTile = snapshot?.tiles?.overview || {};
+  const detailTile = snapshot?.tiles?.detail || {};
+  const probeSummary = (probe) => ({
+    ok: probe.ok === true,
+    invalid: probe.invalid === true,
+    status: probe.status ?? null,
+    bytes: probe.bytes ?? null,
+    latencyMs: probe.latencyMs ?? null,
+    error: probe.error || null,
+  });
+  const base = {
+    available: snapshot?.available !== false,
+    checkedAt: snapshot?.checkedAt || null,
+    evidenceAgeHours: evidenceAgeHours === null ? null : Math.round(evidenceAgeHours * 10) / 10,
+    fresh: evidenceFresh,
+    generation: snapshot?.manifest?.generation || null,
+    sourceModifiedAt: snapshot?.manifest?.sourceModifiedAt || snapshot?.source?.sourceModifiedAt || null,
+    archiveSha256: snapshot?.manifest?.archiveSha256 || null,
+    archiveBytes: snapshot?.manifest?.archiveBytes ?? null,
+    consecutiveCoreFailures: Number(snapshot?.consecutiveCoreFailures || 0),
+    probes: {
+      manifest: {
+        ok: snapshot?.manifest?.ok === true,
+        valid: snapshot?.manifest?.valid === true,
+        invalid: snapshot?.manifest?.invalid === true,
+        status: snapshot?.manifest?.status ?? null,
+        latencyMs: snapshot?.manifest?.latencyMs ?? null,
+        error: snapshot?.manifest?.error || null,
+      },
+      tiles: {
+        overview: probeSummary(overviewTile),
+        detail: probeSummary(detailTile),
+      },
+    },
+    source: {
+      available: snapshot?.source?.available === true,
+      valid: snapshot?.source?.valid === true,
+      licenceOk: snapshot?.source?.licenceOk ?? null,
+      sourceModifiedAt: snapshot?.source?.sourceModifiedAt || null,
+      sourceAgeDays: snapshot?.source?.sourceAgeDays ?? null,
+      totalFeatures: snapshot?.source?.totalFeatures ?? null,
+      matchesManifest: snapshot?.source?.matchesManifest ?? null,
+      newerUnpublishedSource: snapshot?.source?.newerUnpublishedSource ?? null,
+      processingState: snapshot?.source?.processingState || snapshot?.currency?.processingState || null,
+      error: snapshot?.source?.error || null,
+    },
+    refreshWorkflow: {
+      available: snapshot?.refreshWorkflow?.available === true,
+      latestConclusion: snapshot?.refreshWorkflow?.latestRun?.conclusion ?? null,
+      active: snapshot?.refreshWorkflow?.active === true,
+      latestFailed: snapshot?.refreshWorkflow?.latestFailed === true,
+      stale: snapshot?.refreshWorkflow?.stale === true,
+      lastSuccessAt: snapshot?.refreshWorkflow?.lastSuccessAt || null,
+      lastSuccessAgeHours: snapshot?.refreshWorkflow?.lastSuccessAgeHours ?? null,
+    },
+    cost: {
+      storageBytesUpperBound: snapshot?.cost?.storageBytesUpperBound ?? null,
+      storageGiB: snapshot?.cost?.storageGiB ?? null,
+      freeTierGiB: snapshot?.cost?.freeTierGiB ?? 10,
+      withinExpectedAllowance: snapshot?.cost?.withinExpectedAllowance === true,
+      sharedBucket: snapshot?.cost?.sharedBucket || 'openlist-property-boundaries',
+      archivePrefix: snapshot?.cost?.archivePrefix || 'zoning/',
+      sharedWith: snapshot?.cost?.sharedWith || ['property-boundaries'],
+      incrementalServing: snapshot?.cost?.incrementalServing || null,
+      reason: snapshot?.cost?.reason || null,
+    },
+  };
+  const make = (status, reason, value = base) => ({
+    ...base,
+    status,
+    reason: reason || null,
+    metric: metric('zoning_archive', 'Land-use zoning archive health', {
+      generation: base.generation,
+      sourceModifiedAt: base.sourceModifiedAt,
+      archiveSha256: base.archiveSha256,
+      archiveBytes: base.archiveBytes,
+      manifestOk: base.probes.manifest.ok,
+      manifestValid: base.probes.manifest.valid,
+      overviewTileOk: base.probes.tiles.overview.ok,
+      overviewTileBytes: base.probes.tiles.overview.bytes,
+      detailTileOk: base.probes.tiles.detail.ok,
+      detailTileBytes: base.probes.tiles.detail.bytes,
+      sourceAvailable: base.source.available,
+      sourceFingerprintMatches: base.source.matchesManifest,
+      newerUnpublishedSource: base.source.newerUnpublishedSource,
+      sourceAgeDays: base.source.sourceAgeDays,
+      processingState: base.source.processingState,
+      refreshWorkflowAvailable: base.refreshWorkflow.available,
+      refreshWorkflowFailed: base.refreshWorkflow.latestFailed,
+      refreshWorkflowStale: base.refreshWorkflow.stale,
+      storageGiB: base.cost.storageGiB,
+      costsWithinExpectedAllowance: base.cost.withinExpectedAllowance,
+      sharedBucket: base.cost.sharedBucket,
+      incrementalServingCostsMonitored: Boolean(base.cost.incrementalServing),
+      evidenceAgeHours: base.evidenceAgeHours,
+      consecutiveCoreFailures: base.consecutiveCoreFailures,
+    }, status, reason),
+  });
+  if (!snapshot) return make('amber', 'zoning_archive_monitoring_evidence_unavailable');
+  if (snapshot.available === false) return make('amber', snapshot.reason || 'zoning_archive_health_probe_unavailable');
+  if (!evidenceFresh) return make('amber', 'stale_zoning_archive_monitoring_evidence');
+  const manifest = snapshot.manifest || {};
+  const source = snapshot.source || {};
+  const refresh = snapshot.refreshWorkflow || {};
+  const cost = snapshot.cost || {};
+  const coreOk = manifest.ok === true && manifest.valid === true && manifest.invalid !== true
+    && overviewTile.ok === true && overviewTile.invalid !== true
+    && detailTile.ok === true && detailTile.invalid !== true;
+  const invalidGeneration = manifest.invalid === true || overviewTile.invalid === true || detailTile.invalid === true || snapshot.invalidGeneration === true;
+  if (invalidGeneration) return make('red', 'invalid_published_zoning_archive_generation');
+  if (!coreOk && base.consecutiveCoreFailures >= 2) return make('red', 'sustained_zoning_archive_or_tile_serving_failure');
+  const warnings = [];
+  if (!manifest.ok) warnings.push(manifest.error ? `manifest_unavailable:${manifest.error}` : 'manifest_unavailable');
+  else if (!manifest.valid) warnings.push('manifest_invalid');
+  if (!overviewTile.ok) warnings.push(overviewTile.error ? `overview_tile_probe_failed:${overviewTile.error}` : 'overview_tile_probe_failed');
+  if (!detailTile.ok) warnings.push(detailTile.error ? `detail_tile_probe_failed:${detailTile.error}` : 'detail_tile_probe_failed');
+  if (source.available !== true) warnings.push(source.error ? `source_check_unavailable:${source.error}` : 'source_check_unavailable');
+  else {
+    if (source.valid === false) warnings.push('source_metadata_invalid');
+    if (source.newerUnpublishedSource === true) {
+      warnings.push((source.processingState || snapshot.currency?.processingState) === 'pending_beyond_window'
+        ? 'source_update_pending_beyond_expected_processing_window'
+        : 'source_update_pending');
+    } else if (source.newerUnpublishedSource === null || source.newerUnpublishedSource === undefined) {
+      warnings.push('source_fingerprint_unavailable');
+    }
+    if (snapshot.currency?.sourceStale === true || source.sourceStale === true) warnings.push('source_older_than_expected');
+  }
+  if (refresh.available !== true) warnings.push('refresh_workflow_status_unavailable');
+  else {
+    if (refresh.latestFailed === true) warnings.push('refresh_workflow_failed');
+    if (refresh.stale === true) warnings.push('refresh_check_stale');
+    if (refresh.active === true && source.newerUnpublishedSource === true) warnings.push('source_update_processing');
+  }
+  if (cost.available === false) warnings.push('cost_allowance_unavailable');
+  else if (cost.withinExpectedAllowance !== true) warnings.push(cost.reason || 'unexpected_zoning_archive_cost_growth');
+  if (cost.incrementalServing === null || cost.incrementalServing === undefined) warnings.push('incremental_serving_cost_model_unavailable');
+  return make(warnings.length ? 'amber' : 'green', warnings.join('; ') || null);
+}
+
 function computeIncidentMetrics(incidents, now, { monitoringHealthy }) {
   const nowMs = now.getTime();
   const all = incidents.map(({ record }) => record).filter(Boolean);
@@ -394,7 +538,7 @@ function piecesPrivateReview(review, policies) {
 }
 
 export async function buildScorecard({ store, registry, policies, metricDefinitions, now = new Date(), env = process.env, extras = {} } = {}) {
-  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, engineeringRows, cloudflareAuthoritativeRow, cloudflareHealthRow, releaseVerificationRow, privateWorkflowsRow, propertyBoundariesRow, dailyMetricsRows, budget] = await Promise.all([
+  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, engineeringRows, cloudflareAuthoritativeRow, cloudflareHealthRow, releaseVerificationRow, privateWorkflowsRow, propertyBoundariesRow, zoningArchiveRow, dailyMetricsRows, budget] = await Promise.all([
     store.list('agent_incident', { limit: 1000 }),
     store.list('agent_run', { limit: 2000 }),
     store.list('agent_heartbeat', { limit: 100 }),
@@ -409,6 +553,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     store.get('agent_health', 'latest:release_verification'),
     store.get('agent_health', 'latest:private_workflows'),
     store.get('agent_health', 'latest:property_boundaries'),
+    store.get('agent_health', 'latest:zoning_archive'),
     store.list('agent_metrics', { limit: 30 }),
     budgetSummary({ store, policies, now, env }),
   ]);
@@ -689,6 +834,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   };
 
   const propertyBoundaries = evaluatePropertyBoundariesHealth(propertyBoundariesRow?.result || null, { now });
+  const zoningArchive = evaluateZoningArchiveHealth(zoningArchiveRow?.result || null, { now });
 
   const freshnessStatus = !dataHealth ? 'unavailable' : dataFindings.some((finding) => finding.severity === 'critical') ? 'red' : dataFindings.some((finding) => finding.severity === 'warning') ? 'amber' : 'green';
   const dataFreshness = {
@@ -942,6 +1088,12 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     reason: propertyBoundaries.reason || 'stale monitoring evidence',
     mitigation: 'Restore the daily read-only OpenList property-boundaries health probe into the private telemetry bridge',
   });
+  if (!zoningArchive.available || !zoningArchive.fresh) monitoringBlindSpots.push({
+    id: 'zoning_archive_health',
+    status: 'partial',
+    reason: zoningArchive.reason || 'stale monitoring evidence',
+    mitigation: 'Restore the daily read-only OpenList zoning-archive health probe into the private telemetry bridge',
+  });
   const monitoringBlindSpotStatus = monitoringBlindSpots.length ? 'amber' : 'green';
 
   const githubUsage = extras.githubUsage || { available: false, reason: 'not_collected' };
@@ -995,6 +1147,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
       recommendedKind: credentialExpiry.recommendedKind || null,
     }, credentialExpiryStatusValue === 'unknown' ? 'unavailable' : credentialExpiryStatusValue, credentialExpiry.status === 'green' ? null : (credentialExpiry.reason || 'expiry metadata unavailable')),
     rate_limiting_including_1015: rateLimiting.metric,
+    zoning_archive: zoningArchive.metric,
     data_freshness_and_coverage: dataFreshness.metric,
     independent_verification: independentVerification.metric,
   };
@@ -1019,6 +1172,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     verificationStatus,
     engineeringStatus,
     propertyBoundaries.status,
+    zoningArchive.status,
   ];
   const coverageGaps = Object.values(metrics).filter((entry) => entry.status === 'unavailable').map((entry) => ({ id: entry.id, reason: entry.reason || 'unavailable' }));
   let overallStatus = worst(coreStatuses);
@@ -1047,6 +1201,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     observationBaseline,
     rateLimiting,
     propertyBoundaries,
+    zoningArchive,
     dataFreshness,
     independentVerification,
     remediation,
@@ -1101,6 +1256,7 @@ export function renderScorecardMarkdown(scorecard) {
     `- Inference credential expiry: ${scorecard.deepseek.credentialExpiry?.expiresAt ? `${scorecard.deepseek.credentialExpiry.expiresAt} (${scorecard.deepseek.credentialExpiry.daysRemaining} days remaining, ${scorecard.deepseek.credentialExpiry.status})` : (scorecard.deepseek.credentialExpiry?.neverExpires ? 'non-expiring declared' : `unknown (${scorecard.deepseek.credentialExpiry?.reason || 'not declared'})`)}`,
     `- Independent verification: **${icon(scorecard.independentVerification.status)}**`,
     `- Property Boundaries health: **${icon(scorecard.propertyBoundaries?.status || 'amber')}**${scorecard.propertyBoundaries?.generation ? ` (generation ${scorecard.propertyBoundaries.generation}, source ${scorecard.propertyBoundaries.sourceModifiedAt || 'unknown'})` : ''}${scorecard.propertyBoundaries?.reason ? ` - ${scorecard.propertyBoundaries.reason}` : ''}`,
+    `- Land-use zoning archive health: **${icon(scorecard.zoningArchive?.status || 'amber')}**${scorecard.zoningArchive?.generation ? ` (generation ${scorecard.zoningArchive.generation}, source ${scorecard.zoningArchive.sourceModifiedAt || 'unknown'})` : ''}${scorecard.zoningArchive?.reason ? ` - ${scorecard.zoningArchive.reason}` : ''}`,
     `- Release verification: ${scorecard.releaseVerification?.available ? `${scorecard.releaseVerification.matches ? 'main SHA matches live release marker' : 'MISMATCH'} (main ${String(scorecard.releaseVerification.mainSha || '').slice(0, 12)}, marker ${String(scorecard.releaseVerification.markerCommit || '').slice(0, 12)})` : `unavailable (${scorecard.releaseVerification?.reason || 'not collected'})`}`,
     `- Observation baseline: ${scorecard.observationBaseline?.elapsedDays ?? 0}/${scorecard.observationBaseline?.targetDays ?? 7} days (${scorecard.observationBaseline?.complete ? 'complete' : 'building'})`,
     '',
@@ -1132,6 +1288,14 @@ export function renderScorecardMarkdown(scorecard) {
     `- Probes: manifest ${scorecard.propertyBoundaries?.probes?.manifest?.ok ? 'OK' : 'FAIL'} (valid=${scorecard.propertyBoundaries?.probes?.manifest?.valid}); Myrtleville tile ${scorecard.propertyBoundaries?.probes?.tile?.ok ? `OK (${scorecard.propertyBoundaries.probes.tile.bytes ?? 'n/a'} bytes)` : 'FAIL'}; consecutive core failures ${scorecard.propertyBoundaries?.consecutiveCoreFailures ?? 0}`,
     `- Source refresh: source check ${scorecard.propertyBoundaries?.source?.available ? (scorecard.propertyBoundaries.source.matchesManifest ? 'current' : 'newer source pending') : 'unavailable'}; source age ${scorecard.propertyBoundaries?.source?.sourceAgeDays ?? 'n/a'} day(s); refresh workflow ${scorecard.propertyBoundaries?.refreshWorkflow?.available ? `${scorecard.propertyBoundaries.refreshWorkflow.latestFailed ? 'latest failed' : 'available'} (last success ${scorecard.propertyBoundaries.refreshWorkflow.lastSuccessAt || 'never'}, stale=${scorecard.propertyBoundaries.refreshWorkflow.stale})` : 'unavailable'}`,
     `- Cost: estimated retained storage ${scorecard.propertyBoundaries?.cost?.storageGiB ?? 'n/a'} GiB within expected allowance=${scorecard.propertyBoundaries?.cost?.withinExpectedAllowance}`,
+    '',
+    '## Land-use zoning archive',
+    '',
+    `- Status: **${icon(scorecard.zoningArchive?.status || 'amber')}**; checked ${scorecard.zoningArchive?.checkedAt || 'never'} (${scorecard.zoningArchive?.evidenceAgeHours ?? 'n/a'}h old)${scorecard.zoningArchive?.reason ? `; reason: ${scorecard.zoningArchive.reason}` : ''}`,
+    `- Generation: ${scorecard.zoningArchive?.generation || 'unavailable'}; source date: ${scorecard.zoningArchive?.sourceModifiedAt || 'unavailable'}; archive: ${scorecard.zoningArchive?.archiveBytes ?? 'n/a'} bytes (${String(scorecard.zoningArchive?.archiveSha256 || 'n/a').slice(0, 16)}...)`,
+    `- Probes: manifest ${scorecard.zoningArchive?.probes?.manifest?.ok ? 'OK' : 'FAIL'} (valid=${scorecard.zoningArchive?.probes?.manifest?.valid}); overview tile ${scorecard.zoningArchive?.probes?.tiles?.overview?.ok ? `OK (${scorecard.zoningArchive.probes.tiles.overview.bytes ?? 'n/a'} bytes)` : 'FAIL'}; detail tile ${scorecard.zoningArchive?.probes?.tiles?.detail?.ok ? `OK (${scorecard.zoningArchive.probes.tiles.detail.bytes ?? 'n/a'} bytes)` : 'FAIL'}; consecutive core failures ${scorecard.zoningArchive?.consecutiveCoreFailures ?? 0}`,
+    `- Source refresh: source check ${scorecard.zoningArchive?.source?.available ? (scorecard.zoningArchive.source.matchesManifest ? 'current' : 'newer source pending') : 'unavailable'}; source age ${scorecard.zoningArchive?.source?.sourceAgeDays ?? 'n/a'} day(s); refresh workflow ${scorecard.zoningArchive?.refreshWorkflow?.available ? `${scorecard.zoningArchive.refreshWorkflow.latestFailed ? 'latest failed' : 'available'} (last success ${scorecard.zoningArchive.refreshWorkflow.lastSuccessAt || 'never'}, stale=${scorecard.zoningArchive.refreshWorkflow.stale})` : 'unavailable'}`,
+    `- Cost: estimated retained storage ${scorecard.zoningArchive?.cost?.storageGiB ?? 'n/a'} GiB in shared bucket ${scorecard.zoningArchive?.cost?.sharedBucket || 'openlist-property-boundaries'} (prefix ${scorecard.zoningArchive?.cost?.archivePrefix || 'zoning/'}, shared with ${(scorecard.zoningArchive?.cost?.sharedWith || ['property-boundaries']).join(', ')}); within expected allowance=${scorecard.zoningArchive?.cost?.withinExpectedAllowance}; incremental serving monitored=${Boolean(scorecard.zoningArchive?.cost?.incrementalServing)}`,
     '',
     '## Monitoring blind spots',
     '',
