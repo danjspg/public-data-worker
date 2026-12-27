@@ -208,6 +208,19 @@
       "window": "last 28d",
       "thresholds": { "green": "100% of material changes independently reviewed; >= 95% verification passed", "amber": "1 pending review without deployment", "red": "self-review, bypassed review, or unverified closure" },
       "success": "Independent assurance catches regressions and unsafe changes before customers see them."
+    },
+    {
+      "id": "property_boundaries",
+      "label": "Property Boundaries archive health",
+      "source": "OpenList private read-only telemetry bridge (scripts/check-property-boundaries-health.mjs) stored in Worker Postgres agent_health latest:property_boundaries. Probes the public property-boundaries manifest and one Myrtleville z16 tile, reads current Tailte Éireann source metadata/counts, public-data-worker refresh workflow run metadata, and published manifest storage/retention.",
+      "calculation": "Green only when monitoring evidence is fresh (<=36h), the published national manifest is valid, the Myrtleville z16 tile probe succeeds, the current Tailte Éireann source metadata/count fingerprint matches the published source fingerprint (no newer unpublished source), the latest property-boundaries refresh workflow run is healthy with the last successful run <=8 days old, and estimated retained storage is within the 10 GiB R2 included allowance. One failed daily core probe is amber; two consecutive daily core failures, invalid published generation/tile metadata or material customer-facing serving failure is red. A newer unpublished source update (within or beyond the expected 24h processing window), failed/stale refresh workflow, unavailable source check, source older than 400 days, stale/missing monitoring evidence or unexpected cost growth is amber. Missing or stale evidence is never green.",
+      "window": "daily read-only probe; live snapshot + workflow runs from last 8-9 days",
+      "thresholds": {
+        "green": "manifest+tile probe ok; source fingerprint matches; refresh workflow current with last success <=8 days; no newer unpublished source; costs within expected allowances; evidence fresh <=36h",
+        "amber": "newer source update pending (including beyond expected processing window); failed/stale refresh workflow; source check unavailable or source stale; stale/missing monitoring evidence; unexpected cost growth or cost check unavailable",
+        "red": "invalid published generation; sustained (>=2 consecutive daily) archive or tile serving failures; material customer-facing impact"
+      },
+      "success": "Property Boundaries remains available, current and correctly attributed to users; source updates are detected, rebuilt, validated and published automatically; health and costs are visible in the Morning Scorecard."
     }
   ]
 }
