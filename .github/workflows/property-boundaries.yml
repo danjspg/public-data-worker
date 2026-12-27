@@ -172,6 +172,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: "713f19b9c0db00cc05c625964eb239dc"
       PROPERTY_BOUNDARIES_BUCKET: openlist-property-boundaries
+      WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v4
         with:
