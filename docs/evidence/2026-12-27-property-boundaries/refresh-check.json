@@ -1,0 +1,221 @@
+{
+  "schemaVersion": 1,
+  "mode": "refresh-check",
+  "source": {
+    "schemaVersion": 1,
+    "checkedAt": "2026-12-27T13:50:33.042Z",
+    "sourceFingerprint": "eecf94270d1ee4414d8a0eba0c9f3b5f1b0d17119b21d9230d4664ec7e9a229c",
+    "sourceModifiedAt": "2026-07-01T11:17:38.000Z",
+    "totalFeatures": 3217764,
+    "datasets": {
+      "freehold": {
+        "key": "freehold",
+        "title": "High Value Dataset - Cadastral Parcels Freehold",
+        "itemId": "4ed4c7d8775a4c80a3d4d5c73c9a1185",
+        "layerId": 12,
+        "itemUrl": "https://www.arcgis.com/sharing/rest/content/items/4ed4c7d8775a4c80a3d4d5c73c9a1185",
+        "serviceUrl": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Cadastral_Parcels_Freehold/FeatureServer",
+        "downloadUrl": "https://data-osi.opendata.arcgis.com/api/download/v1/items/4ed4c7d8775a4c80a3d4d5c73c9a1185/geoPackage?layers=12",
+        "dataGovieUrl": "https://data.gov.ie/dataset/high-value-dataset-cadastral-parcels-freehold1",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "license": "CC BY 4.0",
+        "attribution": "© Tailte Éireann",
+        "itemModifiedUtc": "2026-07-01T11:17:38.000Z",
+        "layerLastEditUtc": "2026-06-30T08:55:13.011Z",
+        "layerDataLastEditUtc": "2026-06-30T08:50:28.102Z",
+        "featureCount": 3086691,
+        "fields": [
+          {
+            "name": "OBJECTID",
+            "type": "esriFieldTypeOID"
+          },
+          {
+            "name": "SP_ID",
+            "type": "esriFieldTypeBigInteger"
+          },
+          {
+            "name": "COUNTY_NAM",
+            "type": "esriFieldTypeString"
+          },
+          {
+            "name": "Shape__Area",
+            "type": "esriFieldTypeDouble"
+          },
+          {
+            "name": "Shape__Length",
+            "type": "esriFieldTypeDouble"
+          }
+        ],
+        "geometryType": "esriGeometryPolygon",
+        "minScale": 10001,
+        "sourceFingerprint": "9753cfa416d179b8e9b45ee19227831611ee759b5601021fe5f76dad3c008217"
+      },
+      "leasehold": {
+        "key": "leasehold",
+        "title": "High Value Dataset - Cadastral Parcels Leasehold",
+        "itemId": "9811f102cba04a01b0873d7e3bc98e70",
+        "layerId": 13,
+        "itemUrl": "https://www.arcgis.com/sharing/rest/content/items/9811f102cba04a01b0873d7e3bc98e70",
+        "serviceUrl": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Cadastral_Parcels_Leasehold/FeatureServer",
+        "downloadUrl": "https://data-osi.opendata.arcgis.com/api/download/v1/items/9811f102cba04a01b0873d7e3bc98e70/geoPackage?layers=13",
+        "dataGovieUrl": "https://data.gov.ie/dataset/high-value-dataset-cadastral-parcels-leasehold1",
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+        "license": "CC BY 4.0",
+        "attribution": "© Tailte Éireann",
+        "itemModifiedUtc": "2026-07-01T11:16:43.000Z",
+        "layerLastEditUtc": "2026-06-30T08:55:13.011Z",
+        "layerDataLastEditUtc": "2026-06-30T08:55:13.011Z",
+        "featureCount": 131073,
+        "fields": [
+          {
+            "name": "OBJECTID",
+            "type": "esriFieldTypeOID"
+          },
+          {
+            "name": "SP_ID",
+            "type": "esriFieldTypeBigInteger"
+          },
+          {
+            "name": "COUNTY_NAM",
+            "type": "esriFieldTypeString"
+          },
+          {
+            "name": "Shape__Area",
+            "type": "esriFieldTypeDouble"
+          },
+          {
+            "name": "Shape__Length",
+            "type": "esriFieldTypeDouble"
+          }
+        ],
+        "geometryType": "esriGeometryPolygon",
+        "minScale": 10001,
+        "sourceFingerprint": "23502a047c45f819b3719167f544d92a49dd2bb0a0b5a5aad00a2de25c5dcad0"
+      }
+    },
+    "myrtleville": {
+      "application": "Cork County Council 25/4466",
+      "applicationPoint": {
+        "lat": 51.7856549,
+        "lng": -8.2949283
+      },
+      "baselineSourceModified": "2026-07-01T11:17:38.000Z",
+      "baselineContainingSpIds": [
+        6129859
+      ],
+      "baselineIntersectingFreeholdSpIds": [
+        2201608,
+        2201690,
+        2286817,
+        6129859,
+        5937519,
+        6129844,
+        6129840
+      ],
+      "baselineIntersectingLeaseholdSpIds": [],
+      "containingFreeholdSpIds": [
+        6129859
+      ],
+      "containingLeaseholdSpIds": [],
+      "intersectingFreeholdSpIds": [
+        2201608,
+        2201690,
+        2286817,
+        5937519,
+        6129840,
+        6129844,
+        6129859
+      ],
+      "intersectingLeaseholdSpIds": [],
+      "hits": {
+        "freehold": [
+          {
+            "objectId": 1522600,
+            "spId": 6129859,
+            "county": "Cork"
+          }
+        ],
+        "leasehold": []
+      },
+      "intersections": {
+        "freehold": [
+          {
+            "objectId": 2493042,
+            "spId": 6129844,
+            "county": null
+          },
+          {
+            "objectId": 1522600,
+            "spId": 6129859,
+            "county": "Cork"
+          },
+          {
+            "objectId": 1018551,
+            "spId": 2201690,
+            "county": "Cork"
+          },
+          {
+            "objectId": 3086149,
+            "spId": 6129840,
+            "county": null
+          },
+          {
+            "objectId": 1018116,
+            "spId": 2201608,
+            "county": "Cork"
+          },
+          {
+            "objectId": 2304766,
+            "spId": 5937519,
+            "county": "Cork"
+          },
+          {
+            "objectId": 1073528,
+            "spId": 2286817,
+            "county": "Cork"
+          }
+        ],
+        "leasehold": []
+      },
+      "matchesContainingBaseline": true,
+      "matchesIntersectionBaseline": true,
+      "matchesBaseline": true,
+      "note": "Point-in-polygon and planning-boundary intersection checks against the official Tailte Éireann source. Used to verify Myrtleville 25/4466 representation and whether a new source generation introduces a subdivided/new parcel at the site; baseline recorded from the 2026-07-01 source publication."
+    }
+  },
+  "published": {
+    "manifestUrl": "http://localhost:3010/api/property-boundaries/manifest",
+    "available": true,
+    "generation": "pb-20260701-eecf94270d1e",
+    "sourceFingerprint": "eecf94270d1ee4414d8a0eba0c9f3b5f1b0d17119b21d9230d4664ec7e9a229c",
+    "sourceModifiedAt": "2026-07-01T11:17:38.000Z",
+    "builtAt": "2026-12-27T13:36:18.951Z",
+    "error": null
+  },
+  "currency": {
+    "sourceModifiedAt": "2026-07-01T11:17:38.000Z",
+    "sourceAgeDays": 179,
+    "publishedBuiltAt": "2026-12-27T13:36:18.951Z",
+    "publishedAgeDays": 0,
+    "stale": false
+  },
+  "myrtleville": {
+    "baselineSourceModified": "2026-07-01T11:17:38.000Z",
+    "matchesBaseline": true,
+    "containingFreeholdSpIds": [
+      6129859
+    ],
+    "intersectingFreeholdSpIds": [
+      2201608,
+      2201690,
+      2286817,
+      5937519,
+      6129840,
+      6129844,
+      6129859
+    ]
+  },
+  "unchanged": true,
+  "changed": false,
+  "reason": "source-unchanged"
+}

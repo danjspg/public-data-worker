@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "scope": "national",
+  "generatedAt": "2026-12-27T13:36:18.951Z",
+  "generation": "pb-20260701-eecf94270d1e",
+  "sourceFingerprint": "eecf94270d1ee4414d8a0eba0c9f3b5f1b0d17119b21d9230d4664ec7e9a229c",
+  "sourceModifiedAt": "2026-07-01T11:17:38.000Z",
+  "sourceCheckedAt": "2026-12-27T13:18:41.297Z",
+  "sourceCount": 3217764,
+  "processedCount": 3217764,
+  "exportedCount": 3217764,
+  "excludedCount": 0,
+  "repairedCount": 0,
+  "quarantinedCount": 0,
+  "totals": {
+    "sourceCount": 3217764,
+    "processedCount": 3217764,
+    "excludedCount": 0,
+    "repairedCount": 0,
+    "quarantinedCount": 0,
+    "exportedCount": 3217764
+  },
+  "datasets": {
+    "freehold": {
+      "key": "freehold",
+      "title": "High Value Dataset - Cadastral Parcels Freehold",
+      "itemId": "4ed4c7d8775a4c80a3d4d5c73c9a1185",
+      "layer": "Cadastral_Parcels_Freehold",
+      "geometryColumn": "SHAPE",
+      "sourceCount": 3086691,
+      "processedCount": 3086691,
+      "excludedCount": 0,
+      "repairedCount": 0,
+      "quarantinedCount": 0,
+      "exportedCount": 3086691,
+      "rawExportBytes": 3197906075,
+      "normalisedBytes": 2819104729,
+      "normalisedSha256": "0afc110ac5ff2531ae677db998790dd2fd0fb805fab379895929612dac59bc71",
+      "filters": "1 = 1",
+      "state": "complete",
+      "emptyOrNullExamples": [],
+      "invalidRepairExamples": []
+    },
+    "leasehold": {
+      "key": "leasehold",
+      "title": "High Value Dataset - Cadastral Parcels Leasehold",
+      "itemId": "9811f102cba04a01b0873d7e3bc98e70",
+      "layer": "Cadastral_Parcels_Leasehold",
+      "geometryColumn": "SHAPE",
+      "sourceCount": 131073,
+      "processedCount": 131073,
+      "excludedCount": 0,
+      "repairedCount": 0,
+      "quarantinedCount": 0,
+      "exportedCount": 131073,
+      "rawExportBytes": 76973934,
+      "normalisedBytes": 69514057,
+      "normalisedSha256": "59f2184499cbf4311b293903a866bbe4a1c81e1c13138fa76fece3f323d5c77e",
+      "filters": "1 = 1",
+      "state": "complete",
+      "emptyOrNullExamples": [],
+      "invalidRepairExamples": []
+    }
+  },
+  "archive": {
+    "filename": "property-boundaries-ireland.pmtiles",
+    "bytes": 1348144028,
+    "sha256": "ad64b2f2fbe0dc2fdf586e4421b68022c24fd2d83eebb0e02f9b1f9170b9f5a8",
+    "specVersion": 3,
+    "tileType": 1,
+    "minZoom": 0,
+    "maxZoom": 16
+  },
+  "myrtleville": {
+    "application": "Cork County Council 25/4466",
+    "applicationPoint": {
+      "lat": 51.7856549,
+      "lng": -8.2949283
+    },
+    "baselineSourceModified": "2026-07-01T11:17:38.000Z",
+    "baselineContainingSpIds": [
+      6129859
+    ],
+    "containingFreeholdSpIds": [
+      6129859
+    ],
+    "containingLeaseholdSpIds": [],
+    "hits": {
+      "freehold": [
+        {
+          "objectId": 1522600,
+          "spId": 6129859,
+          "county": "Cork"
+        }
+      ],
+      "leasehold": []
+    },
+    "matchesBaseline": true,
+    "note": "Point-in-polygon check at the OpenList application point; used to verify whether a published source generation represents the Myrtleville area and whether the containing cadastral parcel identifiers changed."
+  },
+  "notes": [
+    "Source rows were counted directly from the official GeoPackage query with the same scope filter.",
+    "Null/empty geometries are excluded and documented as exclusions.",
+    "Invalid geometries are repaired with OGR -makevalid during conversion; counts are taken before repair.",
+    "Any source rows not exported beyond null/empty exclusions are recorded as quarantined; the build refuses to publish if reconciliation fails.",
+    "Public tile attributes contain only sp_id, county and tenure; parcel measurements are intentionally not exported or displayed."
+  ]
+}
