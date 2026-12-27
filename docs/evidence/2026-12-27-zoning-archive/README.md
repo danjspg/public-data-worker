@@ -1,46 +1,20 @@
-# National land-use zoning PMTiles archive - isolated preview evidence (27 December 2026)
+# National land-use zoning PMTiles archive - validation evidence (27 December 2026)
 
-This directory records an isolated preview build of the national zoning PMTiles archive. No production R2 object, production database, Worker deployment or manifest was modified. The preview workflow run is `52142330966` on branch `feat/zoning-pmtiles-archive-20261227`.
+## Defect found and fixed during pre-release validation
 
-## Source and archive
+The initial isolated preview build (`52142330966`) reported `382,979` source features but only `382,527` accepted/exported (`452` duplicate feature-key exclusions in RZLT). Pre-release investigation of the official RZLT source established that the 452 exclusions were **not** duplicate geometries:
 
-Sources (official public ArcGIS items, CC BY 4.0):
+- 84 duplicate `PARCEL_ID` groups cover 536 source rows across 11 local authorities (58 groups of 2, 14 of 3, plus larger Carlow groups up to 72 rows).
+- Geometry comparison for all 536 rows found **536 distinct geometries** (distinct coordinate sets, bounding boxes and `SITE_AREA` values), including separate Carlow parcels sharing a common published `PARCEL_ID` label.
+- The previous archive build inherited the default production ingest key policy (`keyFields: ["PARCEL_ID"]`) and the unique `(snapshot_id, feature_key)` constraint silently dropped 452 legitimate polygons.
 
-- **GZT** ΓÇö `gzt_current_zoning`, item `5c2608ebedd84013aaeff8bf669e8596`, layer 0, `MasterGZTFeatureClass @ 2026-10-22T14:27:29.010Z`; 86,686 features.
-- **RZLT** ΓÇö `rzlt_final_map`, item `c2cf4ff0b9ce459dbd91c7b110688441`, layer 0, `Residential Zoned Land Tax - Final Map for 2026 - Publication date: 2026-01-31 @ 2026-02-06T16:40:22.633Z`; 296,293 source features.
+**Fix:** the archive workflow now sets `ZONING_ARCHIVE_INCLUDE_ALL_SOURCE_ROWS=1`; `src/geo/ingest.mjs` uses `src/geo/source-keys.mjs` to key RZLT archive rows by `PARCEL_ID:OBJECTID` in the throwaway archive workspace only. `PARCEL_ID` remains the displayed parcel identifier. The default production/Site Intelligence ingest and the existing legacy `planning_zoning_*` tables are unchanged. The corrected archive must reconcile `382,979 source = 382,979 accepted/exported` (0 duplicate exclusions; 86,686 GZT + 296,293 RZLT) and `260` overview features whose feature-count sum equals `382,979`.
 
-| Field | Value |
-|---|---|
-| Generation | `zn-20261022-dd1622e15759` |
-| Source fingerprint | `dd1622e15759917a09e43606dfbeef27abfdfc3b23260f55aae1df422fcc07fe` |
-| Source modified | `2026-10-22T14:27:29.010Z` |
-| Built at | `2026-12-27T17:39:25.817Z` |
-| Archive | `zoning-ireland.pmtiles`, **125,180,040 bytes** (119.38 MiB) |
-| Archive SHA-256 | `8b3b91cc0b87d1021a2ff9e80bbbea79108706249f920ca5cff38d3b1b797b42` |
-| PMTiles header | spec v3, MVT tile type, clustered, zoom 0ΓÇô16, vector layers `gzt` and `rzlt` |
-| Build duration | 351,313 ms (5m51s; archive extraction/export, tippecanoe, validation) |
-| Workflow run duration | 33m24s including throwaway source ingest, existing compact publication preview, pinned tippecanoe 2.79.0 install/build and artifact upload |
+## Source freshness review
 
-## Reconciliation (100% source accounting)
+- **GZT**: official `GZT Current Plan` item `5c2608ebedd84013aaeff8bf669e8596`; item metadata modified `2026-12-09T12:25:53Z`; layer schema last edit `2026-12-01T15:44:42.730Z`; **data last edit `2026-10-22T14:27:29.010Z`** (86,686 features). ArcGIS owner search confirms only `GZT Current Plan` and `GZT Expired Plan` are maintained; there is no newer official national current-plan layer. The `20261022` portion of the generation identifier therefore reflects the latest available authoritative GZT data edit, not a stale locally cached file.
+- **RZLT**: official `Residential Zoned Land Tax - Final Map for 2026` item `c2cf4ff0b9ce459dbd91c7b110688441`, publication date `2026-01-31`, **data last edit `2026-02-06T16:40:22.633Z`** (296,293 source features). The `Annual Draft Map for 2027` exists (publication date `2026-02-01`, 300,156 features) but is a draft map, not the statutory final map; the 2027 final map is not yet published as of 27 December 2026. The 2026 Final Map is therefore the latest available authoritative final map and remains published as the active layer.
 
-| Layer | Source | Accepted / exported | Overview | Excluded | Repaired | Authorities |
-|---|---:|---:|---:|---:|---:|---:|
-| GZT | 86,686 | 86,686 | 229 | 0 | 305 | 30 |
-| RZLT | 296,293 | 295,841 | 31 | 452 | 89 | 31 |
-| **Total** | **382,979** | **382,527** | **260** | **452** | **394** | |
+## Corrected production build evidence
 
-- Source = accepted + rejected + duplicate (`382,979 = 382,527 + 0 + 452`); accepted/exported/database counts all equal `382,527`; overview feature-count sums equal `86,686` and `295,841`, total `260` overview features.
-- Justified exclusions: all 452 excluded rows are duplicate source keys for RZLT (`PARCEL_ID` duplicates). The established ingest pipeline accepts their geometry and skips the duplicate key via the `(snapshot_id, feature_key)` unique constraint, so they do not create `geo.quarantine` rows. Zero features were rejected for invalid geometry. The build records `duplicate_feature_key: 452` explicitly in the reconciliation output for future builds; this preview reconciliation file (generated before that metadata-only fix) records the same count as `duplicateCount: 452` / `excludedCount: 452` and zero rejected. Repaired geometries (`305` GZT + `89` RZLT) are included in the accepted/exported counts after existing repair handling.
-- Full machine details: `manifest.json` and `reconciliation.json`.
-
-## Validation highlights
-
-- Build fails closed unless source-minus-exclusions = exported = database = overview sum and the live source fingerprint/count still matches the ingested snapshot.
-- PMTiles validation samples found both overview (`z7`, tile `61/41`) and detail (`z16`) features for GZT and RZLT. The `z7` overview tile carries both vector layers in one 506,483-byte MVT response.
-- Public preview rendering and measurements are recorded in the companion OpenList evidence directory (`docs/evidence/zoning-archive-2026-12-27/`), including overview/detail tile probes, zero extra requests for classification/layer toggles, selection details, automatic legacy fallback, R2-equivalent reads and the production comparison.
-
-## Refresh and publish readiness
-
-- Scheduled/manual workflow `.github/workflows/zoning-archive.yml` is implemented with weekly read-only source/manifest checks (Monday 05:23 UTC), offline throwaway PostGIS build, main-only gated publish (`vars.ZONING_ARCHIVE_PUBLISH_ENABLED=true`, protected environment `zoning-archive-production`) into shared bucket `openlist-property-boundaries` under `zoning/`, retaining current + previous generation only.
-- No production publish was performed: `ZONING_ARCHIVE_PUBLISH_ENABLED` is not set, no protected environment was exercised and the workflow was not merged to `main`. The branch preview run used the existing manual `planning-zoning-publish.yml` preview path (`publish=false`) with a temporary upload step to retrieve the validated archive artifact.
-- The preview workflow artifact is retained for 7 days on the branch run; no binary archive is committed to Git. The production archive will be generated by the permanent workflow from `main` when published.
+The corrected archive is built by the permanent `.github/workflows/zoning-archive.yml` workflow from `main` with `ZONING_ARCHIVE_INCLUDE_ALL_SOURCE_ROWS=1`, using the throwaway PostGIS service container and pinned tippecanoe 2.79.0. Its manifest, archive checksum, reconciliation counts and production validation results are recorded in the production activation report and the companion OpenList evidence directory. No production R2/DB changes occur during the build job; publication is gated by the protected `zoning-archive-production` environment.

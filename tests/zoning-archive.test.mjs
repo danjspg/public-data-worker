@@ -13,6 +13,7 @@ import {
   toTippecanoeFeature,
 } from "../src/zoning-archive/schema.mjs"
 import { readPmtilesHeaderBuffer, assertMvtPmtilesHeader } from "../src/pmtiles-archive/archive-utils.mjs"
+import { applyFullSourceKeyPolicy } from "../src/geo/source-keys.mjs"
 
 const workflow = readFileSync(new URL("../.github/workflows/zoning-archive.yml", import.meta.url), "utf8")
 
@@ -167,6 +168,15 @@ test("zoning reconciliation requires source-minus-exclusions to equal exported a
   assert.equal(reconciled.quarantineReasons.duplicate_feature_key, 1, "duplicate feature keys are explicitly documented as an exclusion reason")
   assert.throws(() => reconcileLayer({ layer: "gzt", snapshot, sourceLayer: { layerFingerprint: "f".repeat(64), featureCount: 100, sourceModifiedAt: "2026-10-22T14:27:29.010Z" }, detail: { ...detail, exported: 95 }, overview, quarantineReasons: {} }), /exported detail count/)
   assert.throws(() => reconcileLayer({ layer: "gzt", snapshot, sourceLayer: { layerFingerprint: "e".repeat(64), featureCount: 100, sourceModifiedAt: "2026-10-22T14:27:29.010Z" }, detail, overview, quarantineReasons: {} }), /fingerprint/)
+})
+
+test("archive full-source key policy preserves duplicate RZLT PARCEL_ID geometries without changing default ingest", () => {
+  const rzlt = { id: "rzlt_final_map", keyFields: ["PARCEL_ID"] }
+  const gzt = { id: "gzt_current_zoning", keyFields: ["OBJECTID"] }
+  assert.deepEqual(applyFullSourceKeyPolicy(rzlt, {}), rzlt)
+  assert.deepEqual(applyFullSourceKeyPolicy(rzlt, { ZONING_ARCHIVE_INCLUDE_ALL_SOURCE_ROWS: "1" }).keyFields, ["PARCEL_ID", "OBJECTID"])
+  assert.deepEqual(applyFullSourceKeyPolicy(gzt, { ZONING_ARCHIVE_INCLUDE_ALL_SOURCE_ROWS: "1" }), gzt)
+  assert.equal(applyFullSourceKeyPolicy(rzlt, { ZONING_ARCHIVE_INCLUDE_ALL_SOURCE_ROWS: "0" }), rzlt)
 })
 
 test("PMTiles header validation requires spec v3 MVT and zoom range", () => {

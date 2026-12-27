@@ -108,6 +108,10 @@ jobs:
       GEO_GEOMETRY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
       WORKER_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/geo
       GEO_EPHEMERAL_WORKSPACE: "1"
+      # RZLT reuses PARCEL_ID across distinct source polygons (for example
+      # Carlow); archive ingest keys by PARCEL_ID + OBJECTID so all geometries
+      # are preserved. Legacy publication/Site Intelligence ingest is unchanged.
+      ZONING_ARCHIVE_INCLUDE_ALL_SOURCE_ROWS: "1"
       WORKER_STORAGE_LIMIT_MB: "12288"
     steps:
       - uses: actions/checkout@v4

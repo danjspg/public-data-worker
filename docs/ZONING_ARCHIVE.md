@@ -40,7 +40,7 @@ The build uses the established throwaway PostGIS ingest (`src/geo/operator.mjs`)
 - live official source fingerprint/count still matches the ingested snapshot;
 - PMTiles archive header is spec v3, MVT, zoom 0ΓÇô16 and sampled features are found in overview and detail tiles.
 
-Excluded features are the existing pipeline's quarantined invalid/duplicate geometries; per-layer quarantine reasons are written into `<generation>.reconciliation.json` and the workflow step summary. Duplicate source rows sharing an existing feature key (for RZLT, `PARCEL_ID`) are accepted geometrically then skipped by the unique key constraint; the build records these explicitly as `duplicate_feature_key` so source-minus-exclusions remains fully documented. Actual counts for the current build are recorded in `docs/evidence/2026-12-27-zoning-archive/`.
+The RZLT source reuses `PARCEL_ID` across distinct polygons (84 duplicate-key groups covering 536 source rows and 11 authorities, including Carlow where many separate parcels share a label). The default production/Site Intelligence ingest policy is unchanged, but the zoning archive workflow sets `ZONING_ARCHIVE_INCLUDE_ALL_SOURCE_ROWS=1`; the ephemeral archive ingest keys RZLT by `PARCEL_ID:OBJECTID` so **all 296,293 RZLT source geometries are preserved** rather than dropping 452 rows at the unique-key constraint. `PARCEL_ID` remains the displayed parcel identifier; only the internal keys are disambiguated. Per-layer quarantine/rejection reasons, if any, are written into `<generation>.reconciliation.json` and the workflow step summary. Actual counts for the current build are recorded in `docs/evidence/2026-12-27-zoning-archive/`.
 
 ## Offline and production isolation
 
