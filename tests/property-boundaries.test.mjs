@@ -117,6 +117,8 @@ test("property boundaries workflow is manual/scheduled, source-only for builds a
   assert.match(workflow, /Myrtleville subdivision\/baseline change visible/)
   assert.match(workflow, /Subdivision\/baseline change visible/)
   assert.match(workflow, /artifact_run_id/)
+  assert.match(workflow, /run-id: \$\{\{ inputs\.artifact_run_id \|\| github\.run_id \}\}/)
+  assert.match(workflow, /github-token: \$\{\{ github\.token \}\}/)
   assert.match(workflow, /upload-r2\.mjs/)
   assert.match(workflow, /needs\.build\.result == 'skipped'/)
   assert.doesNotMatch(workflow, /r2 object put "\$PROPERTY_BOUNDARIES_BUCKET\/\$ARCHIVE_KEY"/)
