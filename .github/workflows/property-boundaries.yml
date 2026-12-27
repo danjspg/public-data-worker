@@ -19,6 +19,11 @@ on:
         type: choice
         options: [national, cork]
         default: national
+      artifact_run_id:
+        description: "Optional existing successful build run ID to publish without rebuilding (mode=publish only)"
+        required: false
+        type: string
+        default: ""
   schedule:
     # Weekly lightweight source/manifest fingerprint check; a build only runs if
     # Tailte Éireann's item metadata, layer edit date, count or licence changes.
@@ -85,7 +90,8 @@ jobs:
     if: >-
       ${{
         always() &&
-        (inputs.mode == 'build' || inputs.mode == 'publish' ||
+        (inputs.mode == 'build' ||
+         (inputs.mode == 'publish' && inputs.artifact_run_id == '') ||
          (needs.check.result == 'success' && needs.check.outputs.changed == 'true'))
       }}
     runs-on: ubuntu-24.04
@@ -170,7 +176,8 @@ jobs:
         !cancelled() &&
         github.ref == 'refs/heads/main' &&
         vars.PROPERTY_BOUNDARIES_PUBLISH_ENABLED == 'true' &&
-        needs.build.result == 'success' &&
+        (needs.build.result == 'success' ||
+         (inputs.mode == 'publish' && inputs.artifact_run_id != '' && needs.build.result == 'skipped')) &&
         (inputs.mode == 'publish' ||
          ((github.event_name == 'schedule' || inputs.mode == 'auto') &&
           needs.check.result == 'success' &&
@@ -192,10 +199,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate optional existing artifact run ID
+        if: ${{ inputs.artifact_run_id != '' }}
+        env:
+          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$ARTIFACT_RUN_ID" =~ ^[0-9]{1,20}$ ]]; then
+            echo "artifact_run_id must be a numeric workflow run ID" >&2
+            exit 1
+          fi
       - name: Download validated archive artifact
         uses: actions/download-artifact@v4
         with:
-          name: property-boundaries-${{ inputs.scope || 'national' }}-${{ github.run_id }}
+          name: property-boundaries-${{ inputs.scope || 'national' }}-${{ inputs.artifact_run_id || github.run_id }}
           path: ${{ runner.temp }}/pb-out
       - name: Download previous manifest (if any)
         run: |
@@ -227,15 +245,13 @@ jobs:
       - name: Upload immutable archive to dedicated R2 bucket
         run: |
           set -euo pipefail
-          node --input-type=module <<'NODE'
-          import fs from 'node:fs'
-          import path from 'node:path'
-          const manifest = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'pb-out', 'manifest.json'), 'utf8'))
-          if (!manifest.archiveKey || !manifest.archive?.filename) throw new Error('Manifest archive metadata is missing.')
-          NODE
           ARCHIVE_KEY=$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).archiveKey)" "$RUNNER_TEMP/pb-out/manifest.json")
           ARCHIVE_FILE=$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).archive.filename)" "$RUNNER_TEMP/pb-out/manifest.json")
-          npx --yes wrangler@4.177.0 r2 object put "$PROPERTY_BOUNDARIES_BUCKET/$ARCHIVE_KEY" --file "$RUNNER_TEMP/pb-out/$ARCHIVE_FILE" --remote
+          ARCHIVE_BYTES=$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).archive.bytes)" "$RUNNER_TEMP/pb-out/manifest.json")
+          node src/property-boundaries/upload-r2.mjs \
+            --file "$RUNNER_TEMP/pb-out/$ARCHIVE_FILE" \
+            --key "$ARCHIVE_KEY" \
+            --bytes "$ARCHIVE_BYTES"
       - name: Publish manifest atomically and prune only older retired generations
         run: |
           set -euo pipefail

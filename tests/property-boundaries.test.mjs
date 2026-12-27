@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs"
 import { checkPropertyBoundariesSource, verifyPropertyBoundariesLicence } from "../src/property-boundaries/source.mjs"
 import { preparePropertyBoundariesPublish } from "../src/property-boundaries/prepare-publish.mjs"
 import { PROPERTY_BOUNDARIES, propertyBoundariesGeneration } from "../src/property-boundaries/config.mjs"
+import { ARCHIVE_KEY_PATTERN, parseUploadArgs, planArchiveChunks } from "../src/property-boundaries/upload-r2.mjs"
 
 const workflow = readFileSync(new URL("../.github/workflows/property-boundaries.yml", import.meta.url), "utf8")
 
@@ -115,4 +116,31 @@ test("property boundaries workflow is manual/scheduled, source-only for builds a
   assert.match(workflow, /Myrtleville intersecting freehold SP_IDs/)
   assert.match(workflow, /Myrtleville subdivision\/baseline change visible/)
   assert.match(workflow, /Subdivision\/baseline change visible/)
+  assert.match(workflow, /artifact_run_id/)
+  assert.match(workflow, /upload-r2\.mjs/)
+  assert.match(workflow, /needs\.build\.result == 'skipped'/)
+  assert.doesNotMatch(workflow, /r2 object put "\$PROPERTY_BOUNDARIES_BUCKET\/\$ARCHIVE_KEY"/)
+})
+
+test("large archive uploader plans safe multipart parts and guards the dedicated archive key", () => {
+  const chunks = planArchiveChunks(1348144028)
+  assert.equal(chunks.length, 21)
+  assert.equal(chunks.reduce((sum, chunk) => sum + chunk.length, 0), 1348144028)
+  assert.equal(chunks[0].offset, 0)
+  assert.equal(chunks[0].length, 64 * 1024 * 1024)
+  assert.equal(chunks.at(-1).offset, 20 * 64 * 1024 * 1024)
+  assert.equal(chunks.at(-1).length, 5966748)
+  assert.equal(ARCHIVE_KEY_PATTERN.test("property-boundaries/generations/pb-20260701-eecf94270d1e/property-boundaries-ireland.pmtiles"), true)
+  assert.equal(ARCHIVE_KEY_PATTERN.test("runtime-cache/generations/pb-20260701-eecf94270d1e/property-boundaries-ireland.pmtiles"), false)
+  assert.equal(ARCHIVE_KEY_PATTERN.test("property-boundaries/generations/../escape.pmtiles"), false)
+  assert.deepEqual(parseUploadArgs(["--file", "archive.pmtiles", "--key=property-boundaries/generations/pb-20260701-eecf94270d1e/property-boundaries-ireland.pmtiles", "--bytes", "1348144028"]), {
+    file: "archive.pmtiles",
+    key: "property-boundaries/generations/pb-20260701-eecf94270d1e/property-boundaries-ireland.pmtiles",
+    bytes: "1348144028",
+  })
+  const workerSource = readFileSync(new URL("../src/property-boundaries/uploader-worker.mjs", import.meta.url), "utf8")
+  assert.match(workerSource, /createMultipartUpload/)
+  assert.match(workerSource, /uploadPart/)
+  assert.match(workerSource, /authorized\(request\)/)
+  assert.match(workerSource, /UPLOAD_TOKEN/)
 })
