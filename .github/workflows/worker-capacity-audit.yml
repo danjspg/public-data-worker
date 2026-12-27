@@ -1,0 +1,31 @@
+name: "[PUBLIC] Worker Neon capacity audit"
+
+# Read-only capacity audit of the shared worker Neon database. Emits aggregate
+# sizes, counts and growth buckets only; never writes and never prints payloads,
+# table contents, credentials or connection strings.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-capacity-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Run read-only capacity audit
+        env:
+          WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
+        run: node src/worker-capacity-audit.mjs
