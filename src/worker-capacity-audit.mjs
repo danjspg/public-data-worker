@@ -235,18 +235,19 @@ try {
   `);
 
   report.sourceSyncState = await q(`
-    select split_part(source_key, ':', 1) as prefix,
+    select coalesce(job_family, '(null)') as job_family,
            count(*)::int as rows,
-           coalesce(sum(pg_column_size(fingerprint) + pg_column_size(state)), 0)::bigint as payload_bytes,
-           max(pg_column_size(state))::int as max_state_bytes,
+           coalesce(sum(pg_column_size(job_family) + pg_column_size(application_key) + coalesce(pg_column_size(metadata), 0)), 0)::bigint as payload_bytes,
+           max(coalesce(pg_column_size(metadata), 0))::int as max_metadata_bytes,
            min(updated_at) as oldest_updated, max(updated_at) as newest_updated,
            count(*) filter (where updated_at < now() - interval '30 days')::int as older_30d
     from source_sync_state group by 1 order by payload_bytes desc
   `);
   report.sourceSyncStateTotals = await q(`
     select count(*)::int as rows,
-           coalesce(sum(pg_column_size(fingerprint) + pg_column_size(state)), 0)::bigint as payload_bytes,
-           min(updated_at) as oldest_updated, max(updated_at) as newest_updated
+           coalesce(sum(pg_column_size(job_family) + pg_column_size(application_key) + coalesce(pg_column_size(metadata), 0)), 0)::bigint as payload_bytes,
+           min(updated_at) as oldest_updated, max(updated_at) as newest_updated,
+           count(*) filter (where updated_at < now() - interval '30 days')::int as older_30d
     from source_sync_state
   `);
 
