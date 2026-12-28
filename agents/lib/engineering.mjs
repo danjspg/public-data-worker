@@ -364,7 +364,11 @@ export async function dispatchEngineeringTask({
       signal: AbortSignal.timeout(15000),
     });
     if (!response || response.ok !== true) {
-      const error = new Error(`dispatch HTTP ${response?.status || 'unknown'}`);
+      let responseText = '';
+      try { responseText = typeof response?.text === 'function' ? await response.text() : ''; } catch { responseText = ''; }
+      const acceptedPermissions = response?.headers?.get?.('x-accepted-github-permissions') || null;
+      const diagnostic = redactString(String(responseText || '').replace(/\s+/g, ' ')).slice(0, 220);
+      const error = new Error(`dispatch HTTP ${response?.status || 'unknown'}${diagnostic ? `: ${diagnostic}` : ''}${acceptedPermissions ? ` [accepted-permissions=${acceptedPermissions}]` : ''}`);
       error.httpStatus = response?.status || null;
       throw error;
     }
