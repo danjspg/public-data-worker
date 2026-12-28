@@ -100,13 +100,13 @@ snapshot as Worker Postgres `agent_health` `latest:planning_map_archive`; the
 Worker scorecard evaluates it as metric `planning_map_archive`. Criteria:
 green only with valid reconciled manifest + APAS gate, Myrtleville base tile,
 metadata enabled/parity ok/latency <=1500ms, refresh workflow successful within
-60 minutes with zero recent publication/refresh failures, fallback and client
+60 minutes with zero unresolved consecutive publication/refresh failures, fallback and client
 parity failures = 0 with client telemetry available, shared-bucket storage
 within the 10 GiB allowance and incremental serving model present. The metric
 also reports generation age, boundary coverage/reconciliation, legacy fallback
 rate and measurable Supabase load reduction (hybrid-loaded views and legacy
 boundary geometry requests avoided in the last 24h from aggregate client
-telemetry). Amber covers disabled feature flag, pending/stale refresh, recent
+telemetry). Recent resolved failures remain visible for 24h; amber covers disabled feature flag, pending/stale refresh, unresolved
 refresh failures, latency 1500–4000ms, fallback usage >0, missing telemetry or
 cost model; red covers invalid generation, sustained core failure, latency
 >4000ms or metadata/client parity failure. Client analytics emits
