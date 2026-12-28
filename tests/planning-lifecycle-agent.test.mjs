@@ -5,7 +5,7 @@ import { evaluateReliability } from '../agents/lib/reliability.mjs';
 import { listIncidents } from '../agents/lib/incidents.mjs';
 import { createMemoryStore } from '../agents/lib/store.mjs';
 import { loadPolicies, loadRegistry, loadScorecardMetrics } from '../agents/lib/config.mjs';
-import { buildScorecard, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
+import { buildScorecard, buildPublishedScorecard, renderScorecardMarkdown } from '../agents/lib/metrics.mjs';
 
 const now = new Date('2026-12-28T07:00:00.000Z');
 
@@ -156,4 +156,8 @@ test('scorecard exposes planning lifecycle status, accessible metrics and machin
   assert.match(markdown, /Planning lifecycle freshness: \*\*RED\*\*/);
   assert.match(markdown, /ePlan accessible due 267\/267/);
   assert.match(markdown, /gross 267\/812/);
+  const published = buildPublishedScorecard(scorecard);
+  assert.equal(Object.hasOwn(published.planningLifecycle, 'metric'), false, 'published projection must not duplicate the metric object');
+  assert.equal(published.planningLifecycle.eplan.accessibleCoverage, 1);
+  assert.equal(published.metrics.planning_lifecycle_freshness.value.popularAccessibleOverdue, 18);
 });
