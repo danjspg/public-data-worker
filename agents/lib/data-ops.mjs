@@ -258,10 +258,14 @@ export async function evaluateDataOps({
   const allowedWorkflows = new Set(policies?.remediation?.allowedWorkflows || []);
   const maxAttempts = Number(policies?.remediation?.maxAttemptsPerIncident || 2);
   let investigated = 0;
+  let duplicateWorkflowRunsPrevented = 0;
   for (const run of failures.runs || []) {
     const runKey = String(run.id);
     const existingRun = await store.get('agent_workflow_run', runKey);
-    if (existingRun?.result?.investigatedAt) continue;
+    if (existingRun?.result?.investigatedAt) {
+      if (eventFailedRun && String(run.id) === String(eventFailedRun.id)) duplicateWorkflowRunsPrevented += 1;
+      continue;
+    }
     const workflowFile = String(run.workflowPath || '').split('/').pop() || run.name;
     const key = `workflow_failure:${workflowFile}`;
     const previousState = await store.get('agent_signal_state', key);
@@ -418,6 +422,7 @@ export async function evaluateDataOps({
       collectorReason: failures.reason || null,
       observedThisRun: (failures.runs || []).length,
       investigatedThisRun: investigated,
+      duplicateEventsPrevented: duplicateWorkflowRunsPrevented,
       observed24h: recentWorkflowRows.length,
       investigated24h: investigatedRows.length,
       openIncidents: openWorkflowIncidents.length,

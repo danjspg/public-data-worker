@@ -13,6 +13,7 @@ import { buildEngineeringPrompt, evaluateChangeScope, auditWorkflowDiff, evaluat
 import { getIncident, appendIncidentEvent, closeIncidentWithVerification, saveIncident } from './lib/incidents.mjs';
 import { redactString } from './lib/redact.mjs';
 import { wrapUntrusted, parseModelJson, sanitizeEvidence } from './lib/untrusted.mjs';
+import { checkWeeklyProxyBudget } from './lib/operating-model.mjs';
 
 const REVIEW_SCHEMA = {
   type: 'object',
@@ -208,6 +209,19 @@ async function reserveEngineeringTokens({ store, policies, env, task, now }) {
   const estimate = Math.min(Number(task.maxTaskTokens || policies.engineering?.estimatedTokensPerTask || 32000), Number(policies.engineering?.maxTaskTokens || 80000));
   const estimateCost = Math.round((estimate * Number(pricing.output || 1.1) / 1_000_000) * 1_000_000) / 1_000_000;
   const dayKey = londonDateKey(now, policies.timezone || 'Europe/London');
+  const proxyBudget = await checkWeeklyProxyBudget({
+    store,
+    policies,
+    agentId: task.implementerAgent || 'incident-response',
+    purpose: 'engineering_task',
+    taskId: task.taskId || null,
+    severity: task.severity || 'P2',
+    estimateTokens: estimate,
+    now,
+  });
+  if (!proxyBudget.allowed) {
+    return { reservation: { ok: false, reason: proxyBudget.reason, proxy: proxyBudget }, dayKey, monthKey: monthKey(dayKey), estimate, pricing };
+  }
   const reservation = await store.reserveBudget({
     dayKey,
     monthKey: monthKey(dayKey),

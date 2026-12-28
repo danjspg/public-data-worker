@@ -2,6 +2,7 @@ import { londonDateKey, monthKey, envFlag } from './config.mjs';
 import { estimateCostUsd, checkInferenceAllowance, evaluateAllowanceGate } from './llm.mjs';
 import { parseModelJson } from './untrusted.mjs';
 import { redactString } from './redact.mjs';
+import { checkWeeklyProxyBudget, selectModelForCall, applyModelEscalationLimit } from './operating-model.mjs';
 
 const BASE_SYSTEM_GUARD = [
   'You are an OpenList autonomous operations agent.',
@@ -131,13 +132,26 @@ export async function invokeBoundedModel({
       };
     }
   }
+  const llm = policies?.llm || {};
+  const estimateTokens = Math.max(500, Math.min(Number(estimatedTokens || llm.estimatedTokensPerCall || 3500), Number(llm.dailyTokenLimit || 150000)));
+  const proxyBudget = await checkWeeklyProxyBudget({ store, policies, agentId, purpose, severity, estimateTokens, now });
+  if (!proxyBudget.allowed) {
+    return {
+      ok: false,
+      status: 'skipped',
+      reason: proxyBudget.reason,
+      budgetProxy: proxyBudget,
+      content: null,
+      value: null,
+      usage: null,
+      costUsd: 0,
+    };
+  }
   const cooldown = await checkFingerprintCooldown({ store, policies, fingerprint: effectiveFingerprint, agentId, severity, now, dayKey });
   if (!cooldown.allowed) {
     return { ok: false, status: 'skipped', reason: cooldown.reason, nextAllowedAt: cooldown.nextAllowedAt || null, content: null, value: null, usage: null, costUsd: 0 };
   }
-  const llm = policies?.llm || {};
   const pricing = llm.pricingUsdPerMillionTokens || { input: 0.27, output: 1.1 };
-  const estimateTokens = Math.max(500, Math.min(Number(estimatedTokens || llm.estimatedTokensPerCall || 3500), Number(llm.dailyTokenLimit || 150000)));
   const estimateCost = Math.round((estimateTokens * Number(pricing.output || 1.1) / 1_000_000) * 1_000_000) / 1_000_000;
   const reservation = await store.reserveBudget({
     dayKey,
@@ -170,16 +184,19 @@ export async function invokeBoundedModel({
     return { ok: false, status: 'skipped', reason: 'concurrency_limit', content: null, value: null, usage: null, costUsd: 0 };
   }
   const messages = [
-    { role: 'system', content: `${BASE_SYSTEM_GUARD}\n\n${String(systemPrompt || '').slice(0, Number(llm.maxPromptChars || 16000))}` },
+    { role: 'system', content: `${BASE_SYSTEM_GUARD}\n\n${String(systemPrompt || '').slice(0, Number(llm.maxSystemPromptChars || 6000))}` },
     { role: 'user', content: String(userPrompt || '').slice(0, Number(llm.maxPromptChars || 16000)) },
   ];
+  let modelChoice = selectModelForCall({ llmClient, policies, agentId, purpose, severity });
+  modelChoice = await applyModelEscalationLimit({ store, modelChoice, policies, now });
+  const effectiveModel = model || modelChoice.model || undefined;
   let actualTokens = 0;
   let actualCost = 0;
   let response = null;
   try {
     response = await llmClient.chat({
       messages,
-      model: model || undefined,
+      model: effectiveModel,
       maxTokens: Math.min(Number(maxTokens || llm.maxOutputTokens || 1200), Number(llm.maxOutputTokens || 1600)),
       responseFormat: 'json_object',
       timeoutMs: Number(llm.opencode?.timeoutMs || llm.timeoutMs || 60000),
@@ -216,6 +233,9 @@ export async function invokeBoundedModel({
       result: {
         provider,
         model: response.model,
+        modelTier: modelChoice.tier,
+        modelSelectionReason: modelChoice.reason,
+        category: proxyBudget.category,
         status: parsed.ok ? 'ok' : 'invalid_output',
         usage,
         estimatedCostUsd: actualCost,
@@ -231,7 +251,7 @@ export async function invokeBoundedModel({
     if (!parsed.ok) {
       return { ok: false, status: 'invalid_output', reason: 'model_schema_validation_failed', errors: parsed.errors, content: null, value: null, usage, costUsd: actualCost, model: response.model, allowance: allowanceSummary };
     }
-    return { ok: true, status: 'ok', reason: null, value: parsed.value, rawText: response.content, usage, costUsd: actualCost, estimatedEquivalentCostUsd: estimatedEquivalentCost, model: response.model, provider, allowance: allowanceSummary, usageRecorded: true };
+    return { ok: true, status: 'ok', reason: null, value: parsed.value, rawText: response.content, usage, costUsd: actualCost, estimatedEquivalentCostUsd: estimatedEquivalentCost, model: response.model, modelTier: modelChoice.tier, modelSelectionReason: modelChoice.reason, provider, allowance: allowanceSummary, usageRecorded: true };
   } catch (error) {
     await store.releaseBudget({ dayKey, monthKey: month, reservedTokens: estimateTokens }).catch(() => {});
     const message = redactString(error?.message || String(error)).slice(0, 300);

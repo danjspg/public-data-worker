@@ -101,12 +101,13 @@ test("zoning archive refresh compares live source fingerprint with published man
     builtAt: "2026-12-27T00:00:00.000Z",
     sourceModifiedAt: source.sourceModifiedAt,
   }
-  const unchanged = await checkZoningArchiveRefresh({ fetchImpl: mockFetch({ manifestResponse: response(manifest) }) })
+  const now = Date.parse("2026-12-28T10:00:00.000Z")
+  const unchanged = await checkZoningArchiveRefresh({ fetchImpl: mockFetch({ manifestResponse: response(manifest) }), now })
   assert.equal(unchanged.changed, false)
   assert.equal(unchanged.reason, "source-unchanged")
   assert.equal(unchanged.currency.sourceAgeDays, 66)
 
-  const noManifest = await checkZoningArchiveRefresh({ fetchImpl: mockFetch() })
+  const noManifest = await checkZoningArchiveRefresh({ fetchImpl: mockFetch(), now })
   assert.equal(noManifest.changed, true)
   assert.equal(noManifest.reason, "no-published-manifest")
 })

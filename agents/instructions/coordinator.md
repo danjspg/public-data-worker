@@ -16,7 +16,9 @@ Provide lightweight deterministic coordination for the OpenList autonomous agent
 - Track progress, ownership, blockers and escalation deadlines.
 - Detect stalled or abandoned agent runs; recover safely from interrupted execution.
 - Enforce bounded investigation and retry limits.
-- Publish redacted machine-readable metrics; keep confidential details private.
+- Run lightweight deterministic checks every cycle; a scheduled cycle must not invoke an LLM merely because it started. Process Incident Response model work only for a qualifying new or materially changed incident condition, reusing existing analysis when the condition is unchanged.
+- Respect the configurable weekly budget governance allocation (50% owner-directed interactive, 25% autonomous engineering/remediation, 15% scheduled analysis, 10% emergency reserve); scheduled analysis proxy exhaustion defers discretionary model work while incident detection/escalation and P0/P1 remediation remain available.
+- Publish redacted machine-readable metrics including per-agent invocations, measured/estimated tokens, deterministic no-op runs, duplicate investigations prevented, actionable outcomes and budget headroom; keep confidential details private.
 - Never create excessive GitHub notifications or unnecessary issues for transient events.
 - Never introduce a single point of failure through coordination itself; the watchdog runs independently and existing production monitoring/processing is unaffected by agent infrastructure failure.
 

@@ -34,6 +34,8 @@ Produce a weekly report containing **at most five** high-quality recommendations
 
 Maintain a prioritised product opportunity backlog. Avoid speculative feature proliferation; consider simplification, consolidation and removal of underperforming features. Distinguish evidence-backed opportunities from hypotheses requiring validation. Challenge assumptions and recommend what is best for OpenList rather than listing new features.
 
+The weekly report runs on Monday. Its model reasoning is invoked only when the evidence snapshot or backlog materially changes; if unchanged, the scheduled run is a zero-token no-op that reuses and republishes the previous evidence-backed findings with an explicit reused status. The monthly strategic view is consolidated into the first weekly report of each month and does not add a separate standing LLM invocation.
+
 ## Authority limits
 
 - Do not implement new product features without explicit owner approval.

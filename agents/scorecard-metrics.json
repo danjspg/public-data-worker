@@ -68,6 +68,19 @@
       "success": "Agent inference cost is measurable, attributable, bounded and never silently incurs paid overflow."
     },
     {
+      "id": "agent_operating_efficiency",
+      "label": "Agent operating efficiency and reasoning gating",
+      "source": "Worker Postgres agent_usage ledger, agent_run.result.runtime metadata, agent_model_gate state, policies.json operatingModel/budgetGovernance and OpenCode Go weekly allowance meter.",
+      "calculation": "Compact 24h/7d totals for LLM invocations by agent, measured provider tokens plus explicitly labelled estimates for unmeasured calls, deterministic no-op runs (no LLM invocation and no actionable outcome), duplicate/unchanged investigations prevented (unchanged condition analysis reused or model gate skipped), actionable outcomes delivered, and budget utilisation/headroom: scheduled-analysis and autonomous-engineering shares of configurable local weekly proxies (50% owner-directed interactive, 25% autonomous engineering/remediation, 15% scheduled analysis, 10% emergency reserve) plus shared provider weekly percent and local monthly cap. Interactive/owner-directed usage is not visible to CI and is reported unavailable, never fabricated.",
+      "window": "last 24h and 7d (budget proxy 7d; provider weekly meter current window)",
+      "thresholds": {
+        "green": "scheduled analysis within 80% of its configurable weekly proxy budget; shared provider weekly usage below 70%; no credential/allowance failure",
+        "amber": "scheduled analysis proxy >=80% or provider weekly usage 70-90% (discretionary model reviews defer)",
+        "red": "scheduled analysis proxy exceeded, provider weekly >=90%/rate-limited/credential missing"
+      },
+      "success": "Scheduled workflows invoke reasoning only for actionable or materially changed conditions, unchanged investigations are suppressed, and autonomous token consumption plus remaining headroom are compactly measurable without adding another monitoring agent."
+    },
+    {
       "id": "monitoring_blind_spots",
       "label": "Monitoring blind spots",
       "source": "Derived from collector availability, Cloudflare authoritative telemetry bridge, private workflow/release verification bridge, credential expiry and probe classification.",
@@ -84,7 +97,7 @@
       "id": "observation_baseline",
       "label": "Seven-day observation baseline",
       "source": "policies.json phase2.baselineStartDate and daily agent_metrics snapshots in Worker Postgres.",
-      "calculation": "Elapsed days since baseline start and count of daily snapshots; complete at >=7 days. Live alerting is not deferred while baseline builds.",
+      "calculation": "Elapsed days since baseline start, count of daily snapshots and the operating-model observation window (start/end/elapsed/target days and metrics list) from policies.json; complete at >=7 days. Live alerting is not deferred while baseline builds and no further optimisation is made during the operating-model observation period unless a material defect is identified.",
       "window": "7-day baseline",
       "thresholds": {
         "green": "baseline complete with >=7 daily snapshots",

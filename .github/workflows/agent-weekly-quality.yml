@@ -35,5 +35,5 @@ jobs:
       - name: Install runtime database dependency
         run: npm install --no-audit --no-fund
       - uses: ./.github/actions/setup-opencode
-      - name: Weekly independent assurance review
+      - name: Weekly independent assurance review (state-change gated; unchanged reuses prior findings)
         run: node agents/run.mjs --agent quality-security --trigger schedule --weekly --out artifacts/quality-security-weekly.json

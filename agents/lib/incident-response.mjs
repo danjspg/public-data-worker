@@ -3,6 +3,38 @@ import { invokeBoundedModel, readKillSwitch, setControl } from './budget.mjs';
 import { redactString } from './redact.mjs';
 import { wrapUntrusted, sanitizeEvidence } from './untrusted.mjs';
 import { createEngineeringTask } from './engineering.mjs';
+import { canonicalJson, fingerprintValue } from './operating-model.mjs';
+
+export function incidentConditionFingerprint(incident = {}) {
+  const evidence = Array.isArray(incident.evidence) ? incident.evidence : [];
+  const uniqueEvidence = [...new Set(evidence.map((item) => canonicalJson({
+    agent: item?.agent || null,
+    summary: item?.summary || null,
+    evidence: item?.evidence || null,
+  })))].sort();
+  const remediation = incident.remediation ? {
+    action: incident.remediation.action || 'none',
+    attempts: Number(incident.remediation.attempts || 0),
+    verified: incident.remediation.result?.verified ?? null,
+    ok: incident.remediation.result?.ok ?? null,
+    status: incident.remediation.result?.status ?? null,
+    reason: incident.remediation.result?.reason ?? null,
+  } : null;
+  return fingerprintValue({
+    incidentId: incident.incidentId || null,
+    severity: incident.severity || null,
+    category: incident.category || null,
+    service: incident.service || null,
+    title: incident.title || null,
+    summary: incident.summary || null,
+    workflowPath: incident.workflowPath || null,
+    workflowRunId: incident.workflowRunId || null,
+    evidenceSummary: incident.evidenceSummary || null,
+    uniqueEvidence,
+    remediation,
+    verification: incident.verification || null,
+  }, 16);
+}
 
 const ACTION_ENUM = ['none', 'retry_workflow', 'pause_bulk_processing', 'resume_bulk_processing', 'open_fix_pr', 'record_findings', 'request_owner_decision'];
 
@@ -173,10 +205,12 @@ export async function processIncidentQueue({
       if (!isOpenIncident(incident)) continue;
       incident = await acknowledgeIncident(store, incident.incidentId, { agent: 'incident-response', now });
 
+      const conditionFingerprint = incidentConditionFingerprint(incident);
       const deterministic = {
         assessedAt: now.toISOString(),
         category: incident.category,
         severity: incident.severity,
+        conditionFingerprint,
         evidenceCount: Array.isArray(incident.evidence) ? incident.evidence.length : 0,
         summary: redactString(incident.summary || incident.title).slice(0, 400),
         classification: incident.category === 'workflow_failure' ? 'workflow_failure_triage' : 'production_incident_triage',
@@ -186,8 +220,33 @@ export async function processIncidentQueue({
 
       if (incident.status === 'acknowledged') incident.status = 'investigating';
 
+      const previousModel = incident.investigation?.model || null;
+      const previousCondition = incident.investigation?.modelConditionFingerprint
+        || incident.investigation?.conditionFingerprint
+        || previousModel?.conditionFingerprint
+        || null;
+      const deterministicSufficient = (policies?.operatingModel?.incidentInvestigation?.deterministicSufficientCategories || []).includes(incident.category);
+      const unchangedCondition = Boolean(
+        policies?.operatingModel?.incidentInvestigation?.reuseExistingModelFindingsWhenUnchanged !== false
+        && previousModel
+        && previousCondition
+        && previousCondition === conditionFingerprint,
+      );
       let modelResult = null;
-      if (llmClient?.available?.() && !killSwitch.enabled) {
+      let duplicatePrevented = false;
+      if (unchangedCondition) {
+        duplicatePrevented = true;
+        modelResult = {
+          ok: false,
+          status: 'skipped',
+          reason: 'unchanged_condition_reused_analysis',
+          duplicatePrevented: true,
+          reused: true,
+          previousAnalyzedAt: previousModel.analyzedAt || null,
+        };
+      } else if (deterministicSufficient) {
+        modelResult = { ok: false, status: 'skipped', reason: 'deterministic_evidence_sufficient' };
+      } else if (llmClient?.available?.() && !killSwitch.enabled) {
         const systemPrompt = [
           instructionsText,
           'Return only JSON for the required schema.',
@@ -212,7 +271,7 @@ export async function processIncidentQueue({
             evidence: incident.evidence,
             existingDeterministicTriage: deterministic,
             remediation: incident.remediation,
-          }, { maxChars: 7000 }),
+          }, { maxChars: 5000 }),
           'Produce JSON: {analysis:{rootCause,impactAssessment,severityRecommendation,containment,prevention[]},proposedAction:{action,workflowFile?,reason},confidence(number 0-1),evidenceUsed[],needsOwnerApproval(boolean)}.',
         ].join('\n\n');
         modelResult = await invokeBoundedModel({
@@ -223,11 +282,11 @@ export async function processIncidentQueue({
           agentId: 'incident-response',
           purpose: 'incident_investigation',
           severity: incident.severity,
-          fingerprint: `incident:${incident.incidentId}:${incident.severity}`,
+          fingerprint: `incident:${incident.incidentId}:${incident.severity}:${conditionFingerprint.slice(0, 12)}`,
           systemPrompt,
           userPrompt,
           schema: INCIDENT_ANALYSIS_SCHEMA,
-          estimatedTokens: 3500,
+          estimatedTokens: 3000,
           maxTokens: Number(policies?.llm?.maxOutputTokens || 1400),
           now,
           fetchImpl,
@@ -235,12 +294,15 @@ export async function processIncidentQueue({
       } else {
         modelResult = { ok: false, status: 'skipped', reason: llmClient?.available?.() ? 'kill_switch' : (llmClient?.status?.reason || 'inference_credential_missing') };
       }
+      const modelInvoked = Boolean(modelResult && modelResult.status !== 'skipped');
 
       if (modelResult.ok) {
         const value = modelResult.value;
         incident.investigation.model = {
           analyzedAt: now.toISOString(),
           model: modelResult.model,
+          modelTier: modelResult.modelTier || null,
+          conditionFingerprint,
           rootCause: value.analysis.rootCause,
           impactAssessment: value.analysis.impactAssessment,
           severityRecommendation: value.analysis.severityRecommendation,
@@ -252,6 +314,7 @@ export async function processIncidentQueue({
           usage: modelResult.usage,
           costUsd: modelResult.costUsd,
         };
+        incident.investigation.modelConditionFingerprint = conditionFingerprint;
         incident.rootCause = incident.rootCause || value.analysis.rootCause;
         incident.rootCauseKey = incident.rootCauseKey || `model:${incident.category}:${incident.service}`;
         if (Array.isArray(value.analysis.prevention)) {
@@ -270,7 +333,17 @@ export async function processIncidentQueue({
           incident.timeline = [...(incident.timeline || []), { at: now.toISOString(), event: 'unsafe_remediation_refused', agent: 'incident-response', detail: redactString(decision.reason).slice(0, 200) }].slice(-50);
         }
       } else {
-        incident.investigation.modelSkipped = { status: modelResult.status, reason: modelResult.reason || null, at: now.toISOString() };
+        if (duplicatePrevented) {
+          incident.investigation.modelReused = {
+            reusedAt: now.toISOString(),
+            conditionFingerprint,
+            reason: 'unchanged_condition_reused_analysis',
+            previousAnalyzedAt: previousModel?.analyzedAt || null,
+            previousModel: previousModel?.model || null,
+          };
+        } else {
+          incident.investigation.modelSkipped = { status: modelResult.status, reason: modelResult.reason || null, at: now.toISOString(), conditionFingerprint };
+        }
         const elapsedMinutes = (now.getTime() - Date.parse(incident.detectedAt || incident.createdAt || now)) / 60_000;
         if (incident.severity === 'P0' || (incident.severity === 'P1' && elapsedMinutes >= 15)) {
           incident.ownerInterventionRequired = true;
@@ -310,9 +383,21 @@ export async function processIncidentQueue({
         incident.investigation.engineeringDispatch = assignment;
         incident.timeline = [...(incident.timeline || []), { at: now.toISOString(), event: outcome.created ? 'engineering_task_created' : 'engineering_task_existing', agent: 'incident-response', detail: `task=${outcome.task.taskId} repo=${targetRepo} assigned_to=coordinator` }].slice(-50);
       }
-      incident.timeline = [...(incident.timeline || []), { at: now.toISOString(), event: 'incident_triaged', agent: 'incident-response', detail: `model=${modelResult.ok ? 'used' : modelResult.reason || modelResult.status}` }].slice(-50);
+      if (!duplicatePrevented) {
+        incident.timeline = [...(incident.timeline || []), { at: now.toISOString(), event: 'incident_triaged', agent: 'incident-response', detail: `model=${modelResult.ok ? 'used' : modelResult.reason || modelResult.status}` }].slice(-50);
+      }
       await saveIncident(store, incident, now);
-      results.push({ incidentId: incident.incidentId, investigated: true, model: modelResult.ok ? modelResult.model : null, modelStatus: modelResult.status, remediation: incident.investigation?.remediationDecision?.execution || null });
+      results.push({
+        incidentId: incident.incidentId,
+        investigated: !duplicatePrevented,
+        model: modelResult.ok ? modelResult.model : null,
+        modelStatus: modelResult.status,
+        modelReason: modelResult.reason || null,
+        modelInvoked,
+        duplicatePrevented,
+        actionable: Boolean(modelResult.ok || incident.investigation?.remediationDecision?.execution?.executed || incident.investigation?.engineeringTaskId),
+        remediation: incident.investigation?.remediationDecision?.execution || null,
+      });
     } finally {
       await store.releaseLock(lockName, owner).catch(() => {});
     }
