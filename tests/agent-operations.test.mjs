@@ -686,6 +686,31 @@ test('private engineering dispatch uses only the allowlisted workflow token, end
   const invalid = await dispatchEngineeringTask({ store, task: { ...rowBeforeRetry, taskId: '../bad task' }, env, fetchImpl });
   assert.equal(invalid.dispatched, false);
   assert.equal(invalid.reason, 'invalid_task_id');
+
+  // Authorization failure from the provider is recorded safely with explicit owner action and deferral state.
+  const authStore = createMemoryStore({ now: () => new Date('2026-12-28T01:00:00.000Z') });
+  await createReplayTask({ store: authStore, policies, replayCase: 'site-intelligence-point-basis', taskId: 'test-auth-dispatch', actor: 'operator-control', now: new Date('2026-12-28T01:00:00.000Z') });
+  const denied = await dispatchPendingEngineeringTasks({
+    store: authStore, policies, env, now: new Date('2026-12-28T01:00:00.000Z'), allowance,
+    fetchImpl: async () => ({
+      ok: false, status: 403,
+      headers: { get: (name) => (String(name).toLowerCase() === 'x-accepted-github-permissions' ? 'actions=write' : null) },
+      text: async () => JSON.stringify({ message: 'Resource not accessible by personal access token' }),
+    }),
+  });
+  assert.equal(denied.dispatched.length, 0);
+  assert.equal(denied.deferred.length, 1);
+  const authTask = (await authStore.get('agent_engineering_task', 'test-auth-dispatch')).result;
+  assert.equal(authTask.status, 'awaiting_dispatch');
+  assert.equal(authTask.dispatch.lastResult, 'dispatch_failed');
+  assert.equal(authTask.dispatch.ownerActionRequired, true);
+  assert.match(authTask.dispatch.detail, /HTTP 403/);
+  assert.match(authTask.dispatch.detail, /accepted-permissions=actions=write/);
+  assert.match(authTask.dispatch.detail, /Resource not accessible by personal access token/);
+  assert.equal(authTask.deferral.reason, 'dispatch_authorization_failed');
+  assert.equal(authTask.deferral.httpStatus, 403);
+  assert.equal(authTask.deferral.ownerActionRequired, true);
+  assert.ok(!JSON.stringify(authTask).includes('ops-secret-value-not-for-agent'));
 });
 
 test('coordinator gates engineering dispatch on allowance and budget and defers without model or API calls', async () => {

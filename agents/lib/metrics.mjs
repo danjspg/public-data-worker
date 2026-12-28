@@ -1275,6 +1275,8 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   const operatorAssistedTasks = tasks.filter((task) => task.lifecycle?.operatorAssisted === true || (!task.lifecycle && ['merged', 'verified'].includes(task.status))).length;
   const awaitingDispatchTasks = tasks.filter((task) => task.status === 'awaiting_dispatch').length;
   const deferredEngineeringTasks = tasks.filter((task) => task.deferral?.reason && ['queued', 'awaiting_dispatch', 'needs_dispatch'].includes(task.status)).length;
+  const dispatchBlockedTasks = tasks.filter((task) => ['queued', 'awaiting_dispatch', 'needs_dispatch'].includes(task.status)
+    && (task.dispatch?.lastResult === 'dispatch_failed' || task.dispatch?.lastResult === 'token_missing' || String(task.deferral?.reason || '').startsWith('dispatch_'))).length;
   const engineeringStatus = failedEngineeringTasks > 0 ? 'amber' : suspendedOrBlocked > 0 ? 'amber' : 'green';
   const engineering = {
     status: engineeringStatus,
@@ -1284,6 +1286,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     queuedOrRunning: liveTasks.filter((task) => ['queued', 'running', 'awaiting_dispatch'].includes(task.status)).length,
     awaitingDispatchTasks,
     deferredEngineeringTasks,
+    dispatchBlockedTasks,
     codeFixesProduced,
     prsOpened,
     fixesIndependentlyReviewed: fixesReviewed,
@@ -1346,6 +1349,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
       operatorAssistedTasks,
       awaitingDispatchTasks,
       deferredEngineeringTasks,
+      dispatchBlockedTasks,
       verifiedRecovery: recoveredVerified,
       verifiedRecoveryLive: recoveredVerifiedLive,
       verifiedRecoveryReplay: recoveredVerifiedReplay,
@@ -1587,7 +1591,7 @@ export function renderScorecardMarkdown(scorecard) {
     '',
     '## Autonomous engineering',
     '',
-    `- Tasks: ${scorecard.engineering?.totalTasks ?? 0} (live ${scorecard.engineering?.liveTasks ?? 0}, replay ${scorecard.engineering?.replayTasks ?? 0}); code fixes ${scorecard.engineering?.codeFixesProduced ?? 0}; PRs ${scorecard.engineering?.prsOpened ?? 0}; independently reviewed ${scorecard.engineering?.fixesIndependentlyReviewed ?? 0}; merged ${scorecard.engineering?.fixesMerged ?? 0} (main ${scorecard.engineering?.fixesMergedToMain ?? 0}); replay merged ${scorecard.engineering?.fixesReplayedMerged ?? 0}; verified recovery live ${scorecard.engineering?.verifiedRecoveryLive ?? 0} / replay ${scorecard.engineering?.verifiedRecoveryReplay ?? 0}; fully autonomous verified ${scorecard.engineering?.fullyAutonomousVerifiedTasks ?? 0}; operator-assisted ${scorecard.engineering?.operatorAssistedTasks ?? 0}; awaiting dispatch ${scorecard.engineering?.awaitingDispatchTasks ?? 0}; deferred ${scorecard.engineering?.deferredEngineeringTasks ?? 0}`,
+    `- Tasks: ${scorecard.engineering?.totalTasks ?? 0} (live ${scorecard.engineering?.liveTasks ?? 0}, replay ${scorecard.engineering?.replayTasks ?? 0}); code fixes ${scorecard.engineering?.codeFixesProduced ?? 0}; PRs ${scorecard.engineering?.prsOpened ?? 0}; independently reviewed ${scorecard.engineering?.fixesIndependentlyReviewed ?? 0}; merged ${scorecard.engineering?.fixesMerged ?? 0} (main ${scorecard.engineering?.fixesMergedToMain ?? 0}); replay merged ${scorecard.engineering?.fixesReplayedMerged ?? 0}; verified recovery live ${scorecard.engineering?.verifiedRecoveryLive ?? 0} / replay ${scorecard.engineering?.verifiedRecoveryReplay ?? 0}; fully autonomous verified ${scorecard.engineering?.fullyAutonomousVerifiedTasks ?? 0}; operator-assisted ${scorecard.engineering?.operatorAssistedTasks ?? 0}; awaiting dispatch ${scorecard.engineering?.awaitingDispatchTasks ?? 0}; deferred ${scorecard.engineering?.deferredEngineeringTasks ?? 0}; dispatch blocked ${scorecard.engineering?.dispatchBlockedTasks ?? 0}`,
     `- Production autonomous release: ${scorecard.engineering?.productionReleasePolicy?.autonomousEnabled ? 'enabled' : 'disabled (owner-controlled exact-SHA release)'}`,
     ...(scorecard.engineering?.recentTasks?.length ? scorecard.engineering.recentTasks.map((task) => `  - ${task.taskId} [${task.repo}] ${task.source}${task.isolatedReplay ? ' (replay)' : ''}: ${task.status}${task.prNumber ? ` PR #${task.prNumber}` : ''}${task.reviewDecision ? ` review=${task.reviewDecision}` : ''}${task.merged ? ` merged=${task.mergedToMain ? 'main' : 'replay-branch'}` : ''}${task.recoveryVerified ? ' recovery=verified' : ''}`) : []),
     '',
