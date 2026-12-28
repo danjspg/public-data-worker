@@ -1593,16 +1593,46 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   return assertPublicSafe(redactObject(scorecard, { maxString: 1200, maxArray: 40, maxDepth: 9 }));
 }
 
+// The public rolling issue is capped at 64,000 characters by upsertRollingIssue.
+// Keep the issue machine-readable and complete by publishing a compact scorecard
+// projection: static metric definitions stay in agents/scorecard-metrics.json and
+// metric values are retained only for metrics the Morning Scorecard reads via `.value`
+// (all other metric data is present in the top-level sections).
+const KEEP_METRIC_VALUES = new Set([
+  'agent_availability',
+  'agent_failures_and_stalled',
+  'data_freshness_and_coverage',
+]);
+
+export function buildPublishedScorecard(scorecard) {
+  const metrics = {};
+  for (const [key, entry] of Object.entries(scorecard.metrics || {})) {
+    const compact = {
+      id: entry.id,
+      label: entry.label,
+      status: entry.status,
+      reason: entry.reason,
+    };
+    if (KEEP_METRIC_VALUES.has(key) && entry.value !== undefined) compact.value = entry.value;
+    metrics[key] = compact;
+  }
+  return {
+    ...scorecard,
+    metricDefinitionsRef: 'agents/scorecard-metrics.json',
+    metrics,
+  };
+}
+
 export function renderScorecardMarkdown(scorecard) {
   const icon = (status) => status === 'green' ? 'GREEN' : status === 'amber' ? 'AMBER' : status === 'red' ? 'RED' : 'UNAVAILABLE';
+  const published = buildPublishedScorecard(scorecard);
   const lines = [
     `# OpenList agent effectiveness metrics`,
     '',
     `Generated: ${scorecard.generatedAt}`,
     `Overall: **${icon(scorecard.overallStatus)}**`,
     ...(scorecard.coverageGaps?.length ? [`Coverage gaps (reported unavailable, never zero/healthy): ${scorecard.coverageGaps.map((gap) => `${gap.id} (${gap.reason})`).join('; ')}`] : []),
-    '',
-    'Read-only reporting contract. This report never triggers investigations, recovery, changes or production traffic.',
+    `Read-only reporting contract; never triggers investigations, recovery, changes or production traffic.`,
     '',
     `- Customer-facing reliability: **${icon(scorecard.customerFacing.status)}** (release marker: ${scorecard.customerFacing.releaseMarkerCommit || 'unavailable'})`,
     `- Background processing health: **${icon(scorecard.backgroundProcessing.status)}**`,
@@ -1610,84 +1640,61 @@ export function renderScorecardMarkdown(scorecard) {
     `- Inference allowance: ${scorecard.deepseek.allowance?.available ? `${scorecard.deepseek.usedAllowancePercent}% used / ${scorecard.deepseek.remainingAllowancePercent}% remaining (${scorecard.deepseek.allowance.highestMeter}, resets ${scorecard.deepseek.allowance.resetsAt || 'unknown'})` : `unavailable (${scorecard.deepseek.allowance?.reason || 'not collected'})`}`,
     `- Inference credential expiry: ${scorecard.deepseek.credentialExpiry?.expiresAt ? `${scorecard.deepseek.credentialExpiry.expiresAt} (${scorecard.deepseek.credentialExpiry.daysRemaining} days remaining, ${scorecard.deepseek.credentialExpiry.status})` : (scorecard.deepseek.credentialExpiry?.neverExpires ? 'non-expiring declared' : `unknown (${scorecard.deepseek.credentialExpiry?.reason || 'not declared'})`)}`,
     `- Independent verification: **${icon(scorecard.independentVerification.status)}**`,
-    `- Property Boundaries health: **${icon(scorecard.propertyBoundaries?.status || 'amber')}**${scorecard.propertyBoundaries?.generation ? ` (generation ${scorecard.propertyBoundaries.generation}, source ${scorecard.propertyBoundaries.sourceModifiedAt || 'unknown'})` : ''}${scorecard.propertyBoundaries?.reason ? ` - ${scorecard.propertyBoundaries.reason}` : ''}`,
-    `- Land-use zoning archive health: **${icon(scorecard.zoningArchive?.status || 'amber')}**${scorecard.zoningArchive?.generation ? ` (generation ${scorecard.zoningArchive.generation}, source ${scorecard.zoningArchive.sourceModifiedAt || 'unknown'})` : ''}${scorecard.zoningArchive?.reason ? ` - ${scorecard.zoningArchive.reason}` : ''}`,
-    `- Hybrid planning map archive health: **${icon(scorecard.planningMapArchive?.status || 'amber')}**${scorecard.planningMapArchive?.generation ? ` (base ${scorecard.planningMapArchive.generation}${scorecard.planningMapArchive.overlayGeneration ? `, overlay ${scorecard.planningMapArchive.overlayGeneration}` : ''})` : ''}${scorecard.planningMapArchive?.reason ? ` - ${scorecard.planningMapArchive.reason}` : ''}`,
+    `- Property Boundaries: **${icon(scorecard.propertyBoundaries?.status || 'amber')}**${scorecard.propertyBoundaries?.generation ? ` (${scorecard.propertyBoundaries.generation})` : ''}${scorecard.propertyBoundaries?.reason ? ` - ${scorecard.propertyBoundaries.reason}` : ''}`,
+    `- Land-use zoning archive: **${icon(scorecard.zoningArchive?.status || 'amber')}**${scorecard.zoningArchive?.generation ? ` (${scorecard.zoningArchive.generation})` : ''}${scorecard.zoningArchive?.reason ? ` - ${scorecard.zoningArchive.reason}` : ''}`,
+    `- Hybrid planning map archive: **${icon(scorecard.planningMapArchive?.status || 'amber')}**${scorecard.planningMapArchive?.generation ? ` (${scorecard.planningMapArchive.generation}${scorecard.planningMapArchive.overlayGeneration ? `, overlay ${scorecard.planningMapArchive.overlayGeneration}` : ''})` : ''}${scorecard.planningMapArchive?.reason ? ` - ${scorecard.planningMapArchive.reason}` : ''}`,
     `- Release verification: ${scorecard.releaseVerification?.available ? `${scorecard.releaseVerification.matches ? 'main SHA matches live release marker' : 'MISMATCH'} (main ${String(scorecard.releaseVerification.mainSha || '').slice(0, 12)}, marker ${String(scorecard.releaseVerification.markerCommit || '').slice(0, 12)})` : `unavailable (${scorecard.releaseVerification?.reason || 'not collected'})`}`,
     `- Observation baseline: ${scorecard.observationBaseline?.elapsedDays ?? 0}/${scorecard.observationBaseline?.targetDays ?? 7} days (${scorecard.observationBaseline?.complete ? 'complete' : 'building'})`,
     '',
     '## Agents',
     '',
-    '| Agent | Status | Last success | Age (min) | Expected every (min) |',
-    '|---|---|---|---:|---:|',
-    ...scorecard.agents.map((agent) => `| ${agent.id} | ${agent.status} | ${agent.lastSuccessAt || 'never'} | ${agent.ageMinutes ?? 'n/a'} | ${agent.expectedEveryMinutes} |`),
+    `- ${scorecard.agents.filter((agent) => agent.status === 'green').length}/${scorecard.agents.length} green${scorecard.agents.some((agent) => agent.status !== 'green') ? `; attention: ${scorecard.agents.filter((agent) => agent.status !== 'green').map((agent) => `${agent.id}=${agent.status} (age ${agent.ageMinutes ?? 'n/a'}m, expected ${agent.expectedEveryMinutes}m)`).join('; ')}` : ` (${scorecard.agents.map((agent) => `${agent.id} age ${agent.ageMinutes ?? 'n/a'}m`).join(', ')})`}`,
     '',
     '## Incidents',
     '',
     `- Detected: 24h **${scorecard.incidents.detected24h}**, 7d **${scorecard.incidents.detected7d}**; by severity 7d P0 ${scorecard.incidents.bySeverity7d.P0} / P1 ${scorecard.incidents.bySeverity7d.P1} / P2 ${scorecard.incidents.bySeverity7d.P2}`,
     `- Open: **${scorecard.incidents.openCount}** (P0 ${scorecard.incidents.bySeverityOpen.P0} / P1 ${scorecard.incidents.bySeverityOpen.P1} / P2 ${scorecard.incidents.bySeverityOpen.P2}); oldest: ${scorecard.incidents.oldestOpen ? `${scorecard.incidents.oldestOpen.incidentId} ${scorecard.incidents.oldestOpen.severity} ${scorecard.incidents.oldestOpen.ageHours}h` : 'none'}`,
     `- Autonomously resolved (7d verified): **${scorecard.incidents.autonomousResolved7d}**; owner interventions 7d: **${scorecard.incidents.ownerInterventions7d}**; closures without verification: **${scorecard.incidents.unverifiedClosures}**`,
-    `- MTTD ${scorecard.incidents.mttd.valueMinutes ?? 'n/a'} min / MTTA ${scorecard.incidents.mtta.valueMinutes ?? 'n/a'} min / MTTR ${scorecard.incidents.mttr.valueMinutes ?? 'n/a'} min (an unavailable value is never reported as zero)`,
-    `- Recurring root causes: 14d ${scorecard.incidents.recurring.current14d} vs previous 14d ${scorecard.incidents.recurring.previous14d}`,
-    `- Investigated: 24h **${scorecard.incidents.investigated24h}**; replay incidents (excluded from live counts): **${scorecard.incidents.replayIncidents ?? 0}**`,
+    `- MTTD ${scorecard.incidents.mttd.valueMinutes ?? 'n/a'} min / MTTA ${scorecard.incidents.mtta.valueMinutes ?? 'n/a'} min / MTTR ${scorecard.incidents.mttr.valueMinutes ?? 'n/a'} min; recurring 14d ${scorecard.incidents.recurring.current14d} vs prior ${scorecard.incidents.recurring.previous14d}`,
+    `- Investigated 24h: **${scorecard.incidents.investigated24h}**; replay incidents (excluded from live counts): **${scorecard.incidents.replayIncidents ?? 0}**`,
     '',
     '## Autonomous engineering',
     '',
-    `- Tasks: ${scorecard.engineering?.totalTasks ?? 0} (live ${scorecard.engineering?.liveTasks ?? 0}, replay ${scorecard.engineering?.replayTasks ?? 0}); code fixes ${scorecard.engineering?.codeFixesProduced ?? 0}; PRs ${scorecard.engineering?.prsOpened ?? 0}; independently reviewed ${scorecard.engineering?.fixesIndependentlyReviewed ?? 0}; merged ${scorecard.engineering?.fixesMerged ?? 0} (main ${scorecard.engineering?.fixesMergedToMain ?? 0}); replay merged ${scorecard.engineering?.fixesReplayedMerged ?? 0}; verified recovery live ${scorecard.engineering?.verifiedRecoveryLive ?? 0} / replay ${scorecard.engineering?.verifiedRecoveryReplay ?? 0}; fully autonomous verified ${scorecard.engineering?.fullyAutonomousVerifiedTasks ?? 0}; operator-assisted ${scorecard.engineering?.operatorAssistedTasks ?? 0}; awaiting dispatch ${scorecard.engineering?.awaitingDispatchTasks ?? 0}; deferred ${scorecard.engineering?.deferredEngineeringTasks ?? 0}; dispatch blocked ${scorecard.engineering?.dispatchBlockedTasks ?? 0}`,
+    `- Tasks: ${scorecard.engineering?.totalTasks ?? 0} (live ${scorecard.engineering?.liveTasks ?? 0}, replay ${scorecard.engineering?.replayTasks ?? 0}); fixes ${scorecard.engineering?.codeFixesProduced ?? 0}; PRs ${scorecard.engineering?.prsOpened ?? 0}; reviewed ${scorecard.engineering?.fixesIndependentlyReviewed ?? 0}; merged ${scorecard.engineering?.fixesMerged ?? 0} (main ${scorecard.engineering?.fixesMergedToMain ?? 0}); replay merged ${scorecard.engineering?.fixesReplayedMerged ?? 0}; verified recovery live ${scorecard.engineering?.verifiedRecoveryLive ?? 0} / replay ${scorecard.engineering?.verifiedRecoveryReplay ?? 0}; fully autonomous verified ${scorecard.engineering?.fullyAutonomousVerifiedTasks ?? 0}; operator-assisted ${scorecard.engineering?.operatorAssistedTasks ?? 0}; awaiting dispatch ${scorecard.engineering?.awaitingDispatchTasks ?? 0}; deferred ${scorecard.engineering?.deferredEngineeringTasks ?? 0}; dispatch blocked ${scorecard.engineering?.dispatchBlockedTasks ?? 0}`,
     `- Production autonomous release: ${scorecard.engineering?.productionReleasePolicy?.autonomousEnabled ? 'enabled' : 'disabled (owner-controlled exact-SHA release)'}`,
     ...(scorecard.engineering?.recentTasks?.length ? scorecard.engineering.recentTasks.map((task) => `  - ${task.taskId} [${task.repo}] ${task.source}${task.isolatedReplay ? ' (replay)' : ''}: ${task.status}${task.prNumber ? ` PR #${task.prNumber}` : ''}${task.reviewDecision ? ` review=${task.reviewDecision}` : ''}${task.merged ? ` merged=${task.mergedToMain ? 'main' : 'replay-branch'}` : ''}${task.recoveryVerified ? ' recovery=verified' : ''}`) : []),
     '',
-    '## Property Boundaries',
+    '## Archive and data health',
     '',
-    `- Status: **${icon(scorecard.propertyBoundaries?.status || 'amber')}**; checked ${scorecard.propertyBoundaries?.checkedAt || 'never'} (${scorecard.propertyBoundaries?.evidenceAgeHours ?? 'n/a'}h old)${scorecard.propertyBoundaries?.reason ? `; reason: ${scorecard.propertyBoundaries.reason}` : ''}`,
-    `- Generation: ${scorecard.propertyBoundaries?.generation || 'unavailable'}; source date: ${scorecard.propertyBoundaries?.sourceModifiedAt || 'unavailable'}; archive: ${scorecard.propertyBoundaries?.archiveBytes ?? 'n/a'} bytes (${String(scorecard.propertyBoundaries?.archiveSha256 || 'n/a').slice(0, 16)}...)`,
-    `- Probes: manifest ${scorecard.propertyBoundaries?.probes?.manifest?.ok ? 'OK' : 'FAIL'} (valid=${scorecard.propertyBoundaries?.probes?.manifest?.valid}); Myrtleville tile ${scorecard.propertyBoundaries?.probes?.tile?.ok ? `OK (${scorecard.propertyBoundaries.probes.tile.bytes ?? 'n/a'} bytes)` : 'FAIL'}; consecutive core failures ${scorecard.propertyBoundaries?.consecutiveCoreFailures ?? 0}`,
-    `- Source refresh: source check ${scorecard.propertyBoundaries?.source?.available ? (scorecard.propertyBoundaries.source.matchesManifest ? 'current' : 'newer source pending') : 'unavailable'}; source age ${scorecard.propertyBoundaries?.source?.sourceAgeDays ?? 'n/a'} day(s); refresh workflow ${scorecard.propertyBoundaries?.refreshWorkflow?.available ? `${scorecard.propertyBoundaries.refreshWorkflow.latestFailed ? 'latest failed' : 'available'} (last success ${scorecard.propertyBoundaries.refreshWorkflow.lastSuccessAt || 'never'}, stale=${scorecard.propertyBoundaries.refreshWorkflow.stale})` : 'unavailable'}`,
-    `- Cost: estimated retained storage ${scorecard.propertyBoundaries?.cost?.storageGiB ?? 'n/a'} GiB within expected allowance=${scorecard.propertyBoundaries?.cost?.withinExpectedAllowance}`,
-    '',
-    '## Land-use zoning archive',
-    '',
-    `- Status: **${icon(scorecard.zoningArchive?.status || 'amber')}**; checked ${scorecard.zoningArchive?.checkedAt || 'never'} (${scorecard.zoningArchive?.evidenceAgeHours ?? 'n/a'}h old)${scorecard.zoningArchive?.reason ? `; reason: ${scorecard.zoningArchive.reason}` : ''}`,
-    `- Generation: ${scorecard.zoningArchive?.generation || 'unavailable'}; source date: ${scorecard.zoningArchive?.sourceModifiedAt || 'unavailable'}; archive: ${scorecard.zoningArchive?.archiveBytes ?? 'n/a'} bytes (${String(scorecard.zoningArchive?.archiveSha256 || 'n/a').slice(0, 16)}...)`,
-    `- Probes: manifest ${scorecard.zoningArchive?.probes?.manifest?.ok ? 'OK' : 'FAIL'} (valid=${scorecard.zoningArchive?.probes?.manifest?.valid}); overview tile ${scorecard.zoningArchive?.probes?.tiles?.overview?.ok ? `OK (${scorecard.zoningArchive.probes.tiles.overview.bytes ?? 'n/a'} bytes)` : 'FAIL'}; detail tile ${scorecard.zoningArchive?.probes?.tiles?.detail?.ok ? `OK (${scorecard.zoningArchive.probes.tiles.detail.bytes ?? 'n/a'} bytes)` : 'FAIL'}; legacy fallback ${scorecard.zoningArchive?.probes?.legacy?.ok ? `OK (status ${scorecard.zoningArchive.probes.legacy.status ?? 'n/a'})` : `FAIL (${scorecard.zoningArchive?.probes?.legacy?.error || 'unavailable'})`}; consecutive core failures ${scorecard.zoningArchive?.consecutiveCoreFailures ?? 0}`,
-    `- Source refresh: source check ${scorecard.zoningArchive?.source?.available ? (scorecard.zoningArchive.source.matchesManifest ? 'current' : 'newer source pending') : 'unavailable'}; source age ${scorecard.zoningArchive?.source?.sourceAgeDays ?? 'n/a'} day(s); refresh workflow ${scorecard.zoningArchive?.refreshWorkflow?.available ? `${scorecard.zoningArchive.refreshWorkflow.latestFailed ? 'latest failed' : 'available'} (last success ${scorecard.zoningArchive.refreshWorkflow.lastSuccessAt || 'never'}, stale=${scorecard.zoningArchive.refreshWorkflow.stale})` : 'unavailable'}`,
-    `- Cost: estimated retained storage ${scorecard.zoningArchive?.cost?.storageGiB ?? 'n/a'} GiB in shared bucket ${scorecard.zoningArchive?.cost?.sharedBucket || 'openlist-property-boundaries'} (prefix ${scorecard.zoningArchive?.cost?.archivePrefix || 'zoning/'}, shared with ${(scorecard.zoningArchive?.cost?.sharedWith || ['property-boundaries']).join(', ')}); within expected allowance=${scorecard.zoningArchive?.cost?.withinExpectedAllowance}; incremental serving monitored=${Boolean(scorecard.zoningArchive?.cost?.incrementalServing)}`,
-    `- Cloudflare R2 actual (24h): available=${Boolean(scorecard.zoningArchive?.cloudflare?.available)}; Class A ${scorecard.zoningArchive?.cloudflare?.r2?.classA24h ?? 'n/a'}, Class B ${scorecard.zoningArchive?.cloudflare?.r2?.classB24h ?? 'n/a'}, storage ${scorecard.zoningArchive?.cloudflare?.r2?.storageGiB ?? 'n/a'} GiB (${scorecard.zoningArchive?.cloudflare?.r2?.objectCount ?? 'n/a'} objects); within expected allowance=${scorecard.zoningArchive?.cloudflare?.r2?.withinExpectedAllowance}${scorecard.zoningArchive?.cloudflare?.r2?.reason ? `; reason: ${scorecard.zoningArchive.cloudflare.r2.reason}` : ''}`,
-    `- Legacy fallback detection (24h): archive healthy=${scorecard.zoningArchive?.cloudflare?.fallback?.archiveHealthy}; customer fallback events ${scorecard.zoningArchive?.cloudflare?.fallback?.fallbackEvents24h ?? 'n/a'} (Analytics Engine available=${Boolean(scorecard.zoningArchive?.cloudflare?.fallback?.analyticsEngineAvailable)}), /api/zoning/map requests ${scorecard.zoningArchive?.cloudflare?.fallback?.legacyMapRequests24h ?? 'n/a'}, manifest requests ${scorecard.zoningArchive?.cloudflare?.fallback?.manifestRequests24h ?? 'n/a'}, tile requests ${scorecard.zoningArchive?.cloudflare?.fallback?.tileRequests24h ?? 'n/a'} (allowance ${scorecard.zoningArchive?.cloudflare?.fallback?.allowance24h ?? 'n/a'}); unexpected fallback=${scorecard.zoningArchive?.cloudflare?.fallback?.unexpected ?? 'unavailable'}`,
-    `- Cause / customer impact / owner action: ${scorecard.zoningArchive?.cause || 'n/a'} / ${scorecard.zoningArchive?.customerImpact || 'n/a'} / ${scorecard.zoningArchive?.ownerAction || 'n/a'}`,
-    '',
-    '## Hybrid planning map archive',
-    '',
-    `- Status: **${icon(scorecard.planningMapArchive?.status || 'amber')}**; checked ${scorecard.planningMapArchive?.checkedAt || 'never'} (${scorecard.planningMapArchive?.evidenceAgeHours ?? 'n/a'}h old); generation age ${scorecard.planningMapArchive?.generationAgeHours ?? 'n/a'}h${scorecard.planningMapArchive?.reason ? `; reason: ${scorecard.planningMapArchive.reason}` : ''}`,
-    `- Generations: base ${scorecard.planningMapArchive?.generation || 'unavailable'}, overlay ${scorecard.planningMapArchive?.overlayGeneration || '(none)'}; built ${scorecard.planningMapArchive?.builtAt || 'unavailable'}; source cutoff ${scorecard.planningMapArchive?.sourceCutoffAt || 'unavailable'}`,
-    `- Boundary coverage/reconciliation: exported ${scorecard.planningMapArchive?.coverage?.exportedApplicationCount ?? 'n/a'} of ${scorecard.planningMapArchive?.coverage?.activeApplicationCount ?? 'n/a'} active applications; excluded authorities ${(scorecard.planningMapArchive?.coverage?.excludedAuthorities || []).join(', ') || '(none)'}; reconciliation passed=${scorecard.planningMapArchive?.coverage?.reconciliationPassed}${scorecard.planningMapArchive?.parity?.apasGated !== undefined ? `; APAS gated=${scorecard.planningMapArchive.parity.apasGated}` : ''}`,
-    `- Probes: manifest ${scorecard.planningMapArchive?.probes?.manifest?.ok ? 'OK' : 'FAIL'} (valid=${scorecard.planningMapArchive?.probes?.manifest?.valid}); base tile ${scorecard.planningMapArchive?.probes?.baseTile?.ok ? `OK (${scorecard.planningMapArchive.probes.baseTile.bytes ?? 'n/a'} bytes)` : 'FAIL'}; metadata ${scorecard.planningMapArchive?.probes?.metadata?.available ? `OK (${scorecard.planningMapArchive.probes.metadata.latencyMs ?? 'n/a'} ms, parity=${scorecard.planningMapArchive.probes.metadata.parityOk})` : (scorecard.planningMapArchive?.probes?.metadata?.disabled ? 'disabled by feature flag' : 'FAIL')}; consecutive core failures ${scorecard.planningMapArchive?.consecutiveCoreFailures ?? 0}`,
-    `- Freshness/fallback: overlay ${scorecard.planningMapArchive?.overlay?.present ? `${scorecard.planningMapArchive.overlay.ageMinutes ?? 'n/a'} min old` : 'none'} (stale=${scorecard.planningMapArchive?.overlay?.stale}); refresh workflow ${scorecard.planningMapArchive?.refreshWorkflow?.available ? `${scorecard.planningMapArchive.refreshWorkflow.latestFailed ? 'latest failed' : 'available'} (last success ${scorecard.planningMapArchive.refreshWorkflow.lastSuccessAt || 'never'}, stale=${scorecard.planningMapArchive.refreshWorkflow.stale}, failures 24h=${scorecard.planningMapArchive.refreshWorkflow.recentFailureCount ?? 'n/a'}, unresolved consecutive=${scorecard.planningMapArchive.refreshWorkflow.consecutiveFailureCount ?? 'n/a'})` : 'unavailable'}; fallback usage ${scorecard.planningMapArchive?.fallbackUsage?.available ? `${scorecard.planningMapArchive.fallbackUsage.fallbackCount ?? 'n/a'} fallback(s) across ${(scorecard.planningMapArchive.fallbackUsage.loadedCount ?? 0) + (scorecard.planningMapArchive.fallbackUsage.fallbackCount ?? 0)} outcome(s) (rate ${scorecard.planningMapArchive.fallbackUsage.fallbackRatePct ?? 'n/a'}%), ${scorecard.planningMapArchive.parity?.clientParityFailureCount ?? 'n/a'} parity failure(s)` : `unavailable (${scorecard.planningMapArchive?.fallbackUsage?.error || 'not configured'})`}`,
-    `- Supabase load reduction (24h): ${scorecard.planningMapArchive?.loadReduction?.available ? `${scorecard.planningMapArchive.loadReduction.hybridLoadedViews ?? 'n/a'} hybrid-loaded views -> ${scorecard.planningMapArchive.loadReduction.legacyBoundaryGeometryRequestsAvoided ?? 'n/a'} legacy boundary geometry request(s) avoided; ${scorecard.planningMapArchive.loadReduction.legacyFallbackRequests ?? 'n/a'} fallback(s); fallback rate ${scorecard.planningMapArchive.loadReduction.fallbackRatePct ?? 'n/a'}%` : `unavailable (${scorecard.planningMapArchive?.loadReduction?.error || 'not configured'})`}`,
-    `- Cost: estimated retained storage ${scorecard.planningMapArchive?.cost?.storageGiB ?? 'n/a'} GiB in shared bucket ${scorecard.planningMapArchive?.cost?.sharedBucket || 'openlist-property-boundaries'} (prefix ${scorecard.planningMapArchive?.cost?.archivePrefix || 'planning-boundaries/'}, shared with ${(scorecard.planningMapArchive?.cost?.sharedWith || ['property-boundaries', 'zoning']).join(', ')}); within expected allowance=${scorecard.planningMapArchive?.cost?.withinExpectedAllowance}; incremental serving monitored=${Boolean(scorecard.planningMapArchive?.cost?.incrementalServing)}`,
+    `- Property Boundaries: manifest ${scorecard.propertyBoundaries?.probes?.manifest?.ok ? 'OK' : 'FAIL'}, tile ${scorecard.propertyBoundaries?.probes?.tile?.ok ? 'OK' : 'FAIL'}, source ${scorecard.propertyBoundaries?.source?.available ? (scorecard.propertyBoundaries.source.matchesManifest ? 'current' : 'newer source pending') : 'unavailable'}, storage ${scorecard.propertyBoundaries?.cost?.storageGiB ?? 'n/a'} GiB, within expected allowance=${scorecard.propertyBoundaries?.cost?.withinExpectedAllowance}`,
+    `- Zoning archive: manifest ${scorecard.zoningArchive?.probes?.manifest?.ok ? 'OK' : 'FAIL'}, overview/detail/legacy probes ${[scorecard.zoningArchive?.probes?.tiles?.overview?.ok, scorecard.zoningArchive?.probes?.tiles?.detail?.ok, scorecard.zoningArchive?.probes?.legacy?.ok].map((ok) => ok ? 'OK' : 'FAIL').join('/')}, unexpected fallback=${scorecard.zoningArchive?.cloudflare?.fallback?.unexpected ?? 'unavailable'}, R2 available=${Boolean(scorecard.zoningArchive?.cloudflare?.available)}, storage ${scorecard.zoningArchive?.cost?.storageGiB ?? 'n/a'} GiB`,
+    `- Planning map archive: base tile ${scorecard.planningMapArchive?.probes?.baseTile?.ok ? 'OK' : 'FAIL'}, metadata ${scorecard.planningMapArchive?.probes?.metadata?.available ? 'OK' : (scorecard.planningMapArchive?.probes?.metadata?.disabled ? 'disabled' : 'FAIL')}, reconciliation=${scorecard.planningMapArchive?.coverage?.reconciliationPassed}, refresh stale=${scorecard.planningMapArchive?.refreshWorkflow?.stale}, fallback usage available=${Boolean(scorecard.planningMapArchive?.fallbackUsage?.available)}, storage ${scorecard.planningMapArchive?.cost?.storageGiB ?? 'n/a'} GiB`,
+    `- Data freshness: ${scorecard.dataFreshness?.status || 'unavailable'}; queues/backlog summary in JSON`,
     '',
     '## Monitoring blind spots',
     '',
-    ...(scorecard.monitoringBlindSpots?.spots?.length ? scorecard.monitoringBlindSpots.spots.map((spot) => `- ${spot.id} (${spot.status}): ${spot.reason} — ${spot.mitigation}`) : ['- None reported']),
+    ...(scorecard.monitoringBlindSpots?.spots?.length ? scorecard.monitoringBlindSpots.spots.map((spot) => `- ${spot.id} (${spot.status}): ${spot.reason} - ${spot.mitigation}`) : ['- None reported']),
     '',
     '## Cost and limits',
     '',
     `- Inference calls 24h: ${scorecard.deepseek.calls24h}; tokens today: ${scorecard.deepseek.dayUsedTokens}/${scorecard.deepseek.dailyTokenLimit}; tokens month: ${scorecard.deepseek.tokensMonth}/${scorecard.deepseek.monthlyTokenLimit}; provider-reported cost month: $${scorecard.deepseek.providerReportedCostUsdMonth.toFixed(4)}; estimated equivalent month: $${scorecard.deepseek.estimatedEquivalentCostUsdMonth.toFixed(4)}; local budget cap: $${scorecard.deepseek.monthlyCostLimitUsd}`,
-    `- Agent-specific consumption (autonomous ledger; shared allowance excludes interactive attribution): ${Object.entries(scorecard.modelConsumption?.byAgent || {}).map(([agent, value]) => `${agent}: ${value.calls} calls/24h, ${value.tokensMonth} tokens/month`).join('; ') || 'no agent calls recorded'}`,
+    `- Agent-specific consumption: ${Object.entries(scorecard.modelConsumption?.byAgent || {}).map(([agent, value]) => `${agent}: ${value.calls} calls/24h, ${value.tokensMonth} tokens/month`).join('; ') || 'no agent calls recorded'}`,
     `- GitHub Actions (public-data-worker, 24h): ${scorecard.githubActions.available ? `${scorecard.githubActions.runs24h} runs, ${scorecard.githubActions.runDurationMinutes24h} min elapsed; agent runs ${scorecard.githubActions.agentRuns24h}, ${scorecard.githubActions.agentRunDurationMinutes24h} min` : `unavailable (${scorecard.githubActions.reason})`}`,
-    `- Cloudflare rate-limiting/1015: ${scorecard.rateLimiting.available ? JSON.stringify(scorecard.rateLimiting.summary) : `unavailable (${scorecard.rateLimiting.reason})`}`,
+    `- Cloudflare rate-limiting/1015: ${scorecard.rateLimiting.available ? `observed ${scorecard.rateLimiting.summary?.observedEvents ?? 'n/a'} events / ${scorecard.rateLimiting.summary?.weightedBlockedRequests ?? 'n/a'} weighted blocked requests; unique affected IP digests ${scorecard.rateLimiting.summary?.uniqueAffectedIpDigests ?? 'n/a'}; suspected legitimate impact ${scorecard.rateLimiting.summary?.suspectedLegitimateUserImpact?.requests ?? 'n/a'}; 7d ${scorecard.rateLimiting.summary?.sevenDayWeightedBlockedRequests ?? 'n/a'} vs prior 7d ${scorecard.rateLimiting.summary?.previousSevenDayWeightedBlockedRequests ?? 'n/a'} (full summary in JSON)` : `unavailable (${scorecard.rateLimiting.reason})`}`,
     `- Bulk processing control: ${scorecard.controls.bulkProcessing?.state || 'normal'}; kill switch: ${scorecard.controls.killSwitch?.enabled ? 'ENABLED' : 'not enabled'}`,
     '',
     '## Metric statuses',
     '',
-    '| Metric | Status | Reason |',
-    '|---|---|---|',
-    ...Object.values(scorecard.metrics).map((entry) => `| ${entry.id} | ${entry.status} | ${String(entry.reason || '').replace(/\|/g, '/').slice(0, 180)} |`),
+    `- Non-green metrics: ${Object.values(scorecard.metrics).filter((entry) => entry.status !== 'green').map((entry) => `${entry.id}=${entry.status}${entry.reason ? ` (${String(entry.reason).replace(/\r?\n+/g, ' ').slice(0, 120)})` : ''}`).join('; ') || 'none'}; green metrics in JSON (${Object.values(scorecard.metrics).filter((entry) => entry.status === 'green').length})`,
+    '',
+    `JSON projection (metric definitions: \`${published.metricDefinitionsRef}\`):`,
     '',
     '```json',
-    JSON.stringify(scorecard, null, 2),
+    JSON.stringify(published),
     '```',
     '',
   ];
-  return assertPublicSafe(lines.join('\n'));
+  const markdown = assertPublicSafe(lines.join('\n'));
+  if (markdown.length > 64000) throw new Error(`scorecard_issue_body_too_large:${markdown.length}`);
+  return markdown;
 }

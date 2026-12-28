@@ -480,7 +480,28 @@ test('scorecard never exposes incident evidence and does not treat missing data 
   assert.equal(scorecard.independentVerification.reviews28d, 1, 'duplicate review ledger keys must count once');
   assert.equal(scorecard.independentVerification.recentReviews[0].pr, null);
   assert.equal(scorecard.independentVerification.recentReviews[0].repo, 'private_repository');
-  assert.ok(renderScorecardMarkdown(scorecard).includes('Overall:'));
+  const markdown = renderScorecardMarkdown(scorecard);
+  assert.ok(markdown.includes('Overall:'));
+  assert.ok(markdown.length <= 64000, 'public scorecard issue body must fit the rolling issue limit without truncation');
+  const start = markdown.indexOf('```json');
+  const end = markdown.lastIndexOf('```');
+  assert.ok(start > 0 && end > start, 'scorecard must contain one complete fenced JSON block');
+  assert.equal(markdown.slice(end).trim(), '```');
+  const published = JSON.parse(markdown.slice(start + 7, end).trim());
+  assert.equal(published.metricDefinitionsRef, 'agents/scorecard-metrics.json');
+  assert.equal(published.overallStatus, scorecard.overallStatus);
+  assert.equal(published.engineering.verifiedRecoveryReplay, 1);
+  assert.ok(published.propertyBoundaries && published.zoningArchive && published.planningMapArchive, 'top-level metric sections stay complete');
+  for (const [id, entry] of Object.entries(published.metrics)) {
+    assert.equal(entry.id, id);
+    assert.ok(entry.status, `metric ${id} keeps status`);
+    assert.ok(!('source' in entry) && !('calculation' in entry) && !('thresholds' in entry), `metric ${id} omits static definitions supplied by scorecard-metrics.json`);
+  }
+  assert.ok(published.metrics.agent_availability.value?.agents?.length, 'agent availability value required by the contract is retained');
+  for (const id of ['agent_availability', 'agent_failures_and_stalled', 'data_freshness_and_coverage']) {
+    if (scorecard.metrics[id]?.value !== undefined) assert.ok('value' in published.metrics[id], `${id} value is retained when present`);
+  }
+  assert.equal(published.metrics.property_boundaries.value, undefined, 'duplicated large metric values are omitted');
   assert.equal(scorecard.rateLimiting.available, false);
   assert.equal(scorecard.rateLimiting.metric.status, 'unavailable');
   assert.equal(scorecard.githubActions.available, false);
