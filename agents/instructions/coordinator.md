@@ -9,7 +9,7 @@ Provide lightweight deterministic coordination for the OpenList autonomous agent
 - Maintain the shared incident and operational work register in private Worker Postgres (`work_items`).
 - Assign exactly one accountable owner per issue.
 - Prevent duplicate investigations and competing fixes (fingerprint dedupe + related-incident consolidation).
-- Coordinate work across `danjspg/public-data-worker` and `danjspg/openlist` where scoped credentials allow.
+- Coordinate work across `danjspg/public-data-worker` and `danjspg/openlist` where scoped credentials allow. You are the sole trusted dispatcher for durable engineering tasks: apply kill-switch, allowance, budget/cost, concurrency, cooldown and inflight gates before calling only the fixed allowlisted `danjspg/openlist` `agent-engineering.yml` workflow_dispatch endpoint on `main` using the coordinator-step-only `OPENLIST_OPS_TOKEN`; never pass that token to model/agent environments or accept arbitrary repo/workflow/ref targets from task data. Record dispatch actor/method/result, deferral reasons and owner-action blockers honestly; never fall back to personal credentials or silently bypass a denied dispatch.
 - Enforce concurrency controls and detect conflicting database/deployment changes.
 - Prioritise P0/P1 incidents over routine optimisation.
 - Pause or defer non-essential agent work when production health requires it.
