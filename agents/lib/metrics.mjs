@@ -3,6 +3,7 @@ import { budgetSummary } from './budget.mjs';
 import { hoursSince, minutesSince } from './config.mjs';
 import { isOpenIncident, SEVERITY_RANK } from './incidents.mjs';
 import { redactObject, assertPublicSafe } from './redact.mjs';
+import { evaluatePlanningLifecycleHealth } from './planning-lifecycle.mjs';
 
 const OPEN_STATUSES = new Set(['open', 'acknowledged', 'investigating', 'contained', 'verifying', 'watching']);
 
@@ -878,7 +879,7 @@ function piecesPrivateReview(review, policies) {
 }
 
 export async function buildScorecard({ store, registry, policies, metricDefinitions, now = new Date(), env = process.env, extras = {} } = {}) {
-  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, engineeringRows, cloudflareAuthoritativeRow, cloudflareHealthRow, releaseVerificationRow, privateWorkflowsRow, propertyBoundariesRow, zoningArchiveRow, planningMapArchiveRow, dailyMetricsRows, budget] = await Promise.all([
+  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, engineeringRows, cloudflareAuthoritativeRow, cloudflareHealthRow, releaseVerificationRow, privateWorkflowsRow, propertyBoundariesRow, zoningArchiveRow, planningMapArchiveRow, planningLifecycleRow, dailyMetricsRows, budget] = await Promise.all([
     store.list('agent_incident', { limit: 1000 }),
     store.list('agent_run', { limit: 2000 }),
     store.list('agent_heartbeat', { limit: 100 }),
@@ -895,6 +896,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     store.get('agent_health', 'latest:property_boundaries'),
     store.get('agent_health', 'latest:zoning_archive'),
     store.get('agent_health', 'latest:planning_map_archive'),
+    store.get('agent_health', 'latest:planning_lifecycle'),
     store.list('agent_metrics', { limit: 30 }),
     budgetSummary({ store, policies, now, env }),
   ]);
@@ -965,10 +967,12 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
 
   const dataFindings = dataHealth?.findings || [];
   const openDataIncidents = incidents.filter(({ record }) => ['workflow_failure', 'data_freshness', 'queue_backlog', 'alert_delivery', 'reconciliation', 'agent_failure'].includes(record.category) && isOpenIncident(record));
+  const planningLifecycle = evaluatePlanningLifecycleHealth(planningLifecycleRow?.result || null, { now });
   let backgroundStatus = 'green';
-  if (!dataHealth) backgroundStatus = 'unavailable';
+  if (planningLifecycle.status === 'red') backgroundStatus = 'red';
+  else if (!dataHealth) backgroundStatus = 'unavailable';
   else if (dataFindings.some((finding) => finding.severity === 'critical') || openDataIncidents.some(({ record }) => record.severity === 'P1')) backgroundStatus = 'red';
-  else if (dataFindings.some((finding) => finding.severity === 'warning') || openDataIncidents.length) backgroundStatus = 'amber';
+  else if (dataFindings.some((finding) => finding.severity === 'warning') || openDataIncidents.length || planningLifecycle.status === 'amber') backgroundStatus = 'amber';
   const privateWorkflows = privateWorkflowsRow?.result || null;
   const privateWorkflowsFresh = privateWorkflows?.available === true && privateWorkflows?.checkedAt && hoursSince(privateWorkflows.checkedAt, now) <= 36;
   if (privateWorkflowsFresh && Number(privateWorkflows.failedCount || 0) > 0) {
@@ -992,6 +996,9 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     queues: dataHealth?.worker?.queues || null,
     ppr: dataHealth?.ppr || null,
     siteIntelligence: dataHealth?.siteIntelligence || null,
+    planningLifecycle: planningLifecycle.metric.value,
+    planningLifecycleStatus: planningLifecycle.status,
+    planningLifecycleReason: planningLifecycle.reason,
     workflowFailuresObserved24h: dataHealth?.workflowFailures?.observed ?? null,
     workflowFailuresInvestigated24h: dataHealth?.workflowFailures?.investigated ?? null,
     openIncidents: openDataIncidents.length,
@@ -1178,13 +1185,15 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   const zoningArchive = evaluateZoningArchiveHealth(zoningArchiveRow?.result || null, { now });
   const planningMapArchive = evaluatePlanningMapArchiveHealth(planningMapArchiveRow?.result || null, { now });
 
-  const freshnessStatus = !dataHealth ? 'unavailable' : dataFindings.some((finding) => finding.severity === 'critical') ? 'red' : dataFindings.some((finding) => finding.severity === 'warning') ? 'amber' : 'green';
+  const freshnessStatus = !dataHealth ? 'unavailable' : dataFindings.some((finding) => finding.severity === 'critical') || planningLifecycle.status === 'red' ? 'red' : dataFindings.some((finding) => finding.severity === 'warning') || planningLifecycle.status === 'amber' ? 'amber' : 'green';
   const dataFreshness = {
     status: freshnessStatus,
     available: Boolean(dataHealth),
     checkedAt: dataHealth?.checkedAt || null,
     ppr: dataHealth?.ppr || null,
     siteIntelligence: dataHealth?.siteIntelligence || null,
+    planningLifecycle: planningLifecycle.metric.value,
+    planningLifecycleStatus: planningLifecycle.status,
     workerDatabaseMb: dataHealth?.worker?.databaseMb ?? null,
     queues: dataHealth?.worker?.queues || null,
     findings: dataFindings,
@@ -1192,9 +1201,10 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
       pprAgeHours: dataHealth?.ppr?.ageHours ?? null,
       pprLatestSaleDate: dataHealth?.ppr?.latestSaleDate ?? null,
       siteIntelligence: dataHealth?.siteIntelligence || null,
+      planningLifecycle: planningLifecycle.metric.value,
       workerDatabaseMb: dataHealth?.worker?.databaseMb ?? null,
       actionableQueues: Object.fromEntries(Object.entries(dataHealth?.worker?.queues || {}).map(([key, value]) => [key, { actionablePending: value.actionablePending, sourceBlocked: value.sourceBlocked, withError: value.withError }])),
-    } : null, freshnessStatus, !dataHealth ? 'data health observation unavailable' : null),
+    } : null, freshnessStatus, !dataHealth ? 'data health observation unavailable' : planningLifecycle.reason),
   };
 
   const reviewSeen = new Set();
@@ -1501,6 +1511,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     rate_limiting_including_1015: rateLimiting.metric,
     zoning_archive: zoningArchive.metric,
     planning_map_archive: planningMapArchive.metric,
+    planning_lifecycle_freshness: planningLifecycle.metric,
     data_freshness_and_coverage: dataFreshness.metric,
     independent_verification: independentVerification.metric,
   };
@@ -1527,6 +1538,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     propertyBoundaries.status,
     zoningArchive.status,
     planningMapArchive.status,
+    planningLifecycle.status,
   ];
   const coverageGaps = Object.values(metrics).filter((entry) => entry.status === 'unavailable').map((entry) => ({ id: entry.id, reason: entry.reason || 'unavailable' }));
   let overallStatus = worst(coreStatuses);
@@ -1557,6 +1569,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     propertyBoundaries,
     zoningArchive,
     planningMapArchive,
+    planningLifecycle,
     dataFreshness,
     independentVerification,
     remediation,
@@ -1602,6 +1615,7 @@ const KEEP_METRIC_VALUES = new Set([
   'agent_availability',
   'agent_failures_and_stalled',
   'data_freshness_and_coverage',
+  'planning_lifecycle_freshness',
 ]);
 
 export function buildPublishedScorecard(scorecard) {
@@ -1643,6 +1657,7 @@ export function renderScorecardMarkdown(scorecard) {
     `- Property Boundaries: **${icon(scorecard.propertyBoundaries?.status || 'amber')}**${scorecard.propertyBoundaries?.generation ? ` (${scorecard.propertyBoundaries.generation})` : ''}${scorecard.propertyBoundaries?.reason ? ` - ${scorecard.propertyBoundaries.reason}` : ''}`,
     `- Land-use zoning archive: **${icon(scorecard.zoningArchive?.status || 'amber')}**${scorecard.zoningArchive?.generation ? ` (${scorecard.zoningArchive.generation})` : ''}${scorecard.zoningArchive?.reason ? ` - ${scorecard.zoningArchive.reason}` : ''}`,
     `- Hybrid planning map archive: **${icon(scorecard.planningMapArchive?.status || 'amber')}**${scorecard.planningMapArchive?.generation ? ` (${scorecard.planningMapArchive.generation}${scorecard.planningMapArchive.overlayGeneration ? `, overlay ${scorecard.planningMapArchive.overlayGeneration}` : ''})` : ''}${scorecard.planningMapArchive?.reason ? ` - ${scorecard.planningMapArchive.reason}` : ''}`,
+    `- Planning lifecycle freshness: **${icon(scorecard.planningLifecycle?.status || 'amber')}**${scorecard.planningLifecycle?.reason ? ` - ${scorecard.planningLifecycle.reason}` : ''} (target day ${scorecard.planningLifecycle?.targetDay || 'unknown'}): discovery ${scorecard.planningLifecycle?.discovery?.completed ?? 'n/a'}/${scorecard.planningLifecycle?.discovery?.total ?? 31}, ePlan accessible due ${scorecard.planningLifecycle?.eplan?.accessibleChecked ?? 'n/a'}/${scorecard.planningLifecycle?.eplan?.accessibleDue ?? 'n/a'} (${scorecard.planningLifecycle?.eplan?.accessibleCoverage === null || scorecard.planningLifecycle?.eplan?.accessibleCoverage === undefined ? 'n/a' : `${(scorecard.planningLifecycle.eplan.accessibleCoverage * 100).toFixed(1)}%`}; gross ${scorecard.planningLifecycle?.eplan?.grossChecked ?? 'n/a'}/${scorecard.planningLifecycle?.eplan?.grossDue ?? 'n/a'}), accessible popular stale >48h ${scorecard.planningLifecycle?.popular?.accessibleOverdue ?? 'n/a'}/${scorecard.planningLifecycle?.popular?.accessible ?? 'n/a'}, near-decision stale ${scorecard.planningLifecycle?.popular?.accessibleUrgentOverdue ?? 'n/a'}, verified updates ${scorecard.planningLifecycle?.lifecycle?.changed ? `${scorecard.planningLifecycle.lifecycle.updated}/${scorecard.planningLifecycle.lifecycle.changed}` : 'n/a'}, deferrals ${scorecard.planningLifecycle?.deferrals?.sourceBlocked ?? 'n/a'} source-blocked (${scorecard.planningLifecycle?.deferrals?.internallyRecoverable ?? 'n/a'} internally recoverable, ${scorecard.planningLifecycle?.deferrals?.unexplained ?? 'n/a'} unexplained)`,
     `- Release verification: ${scorecard.releaseVerification?.available ? `${scorecard.releaseVerification.matches ? 'main SHA matches live release marker' : 'MISMATCH'} (main ${String(scorecard.releaseVerification.mainSha || '').slice(0, 12)}, marker ${String(scorecard.releaseVerification.markerCommit || '').slice(0, 12)})` : `unavailable (${scorecard.releaseVerification?.reason || 'not collected'})`}`,
     `- Observation baseline: ${scorecard.observationBaseline?.elapsedDays ?? 0}/${scorecard.observationBaseline?.targetDays ?? 7} days (${scorecard.observationBaseline?.complete ? 'complete' : 'building'})`,
     '',

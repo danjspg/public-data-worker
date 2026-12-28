@@ -1,6 +1,7 @@
 import { collectHttpProbes, collectSupabaseLight } from './collectors.mjs';
 import { upsertIncident, reconcileRecoveredIncidents } from './incidents.mjs';
 import { evaluateZoningArchiveHealth } from './metrics.mjs';
+import { evaluatePlanningLifecycleHealth } from './planning-lifecycle.mjs';
 import { observeSignal, saveHealthSnapshot } from './runtime.mjs';
 import { hoursSince } from './config.mjs';
 
@@ -262,6 +263,63 @@ export async function evaluateReliability({
     }
   } catch (error) {
     addFinding('warning', 'zoning_archive_health_unavailable', `Land-use zoning archive health snapshot could not be evaluated (${error.message}); archive health is unverified, not healthy.`, zoningKey);
+  }
+
+  // Planning lifecycle freshness is evaluated from the OpenList daily pipeline
+  // health snapshot. Accessible-source coverage and freshness drive red/amber;
+  // genuine upstream source restrictions remain explicit and never count as
+  // verified checks. P1 red incidents are assigned to Incident Response so the
+  // normal investigation/guarded-engineering lifecycle applies.
+  const planningKey = 'planning:lifecycle_freshness';
+  try {
+    const planningRow = await store.get('agent_health', 'latest:planning_lifecycle');
+    const planning = evaluatePlanningLifecycleHealth(planningRow?.result || null, { now });
+    if (planning.status === 'red') {
+      const state = await observeSignal(store, planningKey, { ok: false, error: planning.reason || 'planning_lifecycle_freshness_red', now, redThreshold: 1, windowMinutes: 60 });
+      observedStates.set(planningKey, state);
+      addFinding('critical', 'planning_lifecycle_freshness', `Planning lifecycle freshness is red: ${planning.findings.map((item) => item.message).slice(0, 3).join(' ')}`, planningKey);
+      const result = await upsertIncident({
+        store, now, policies, actor: 'production-reliability',
+        signal: {
+          fingerprint: planningKey,
+          signalKey: planningKey,
+          dedupeGroup: 'data_freshness:planning_lifecycle',
+          category: 'data_freshness',
+          service: 'planning_lifecycle',
+          ownerAgent: 'incident-response',
+          severity: 'P1',
+          title: 'Planning lifecycle source freshness degraded',
+          summary: `Planning lifecycle freshness is red for ${planning.targetDay || 'the latest cohort'}: accessible ePlan due coverage ${planning.eplan.accessibleChecked}/${planning.eplan.accessibleDue}, accessible popular stale >48h ${planning.popular.accessibleOverdue}/${planning.popular.accessible}, accessible near-decision stale ${planning.popular.accessibleUrgentOverdue}, deferrals ${planning.deferrals.total} (${planning.deferrals.internallyRecoverable} internally recoverable, ${planning.deferrals.unexplained} unexplained).`,
+          firstObservedAt: planning.checkedAt || now.toISOString(),
+          detectedAt: now.toISOString(),
+          observedAt: planning.checkedAt || now.toISOString(),
+          customerImpact: 'planning_data_freshness',
+          detectionMechanism: 'planning_pipeline_health_snapshot',
+          evidence: {
+            checkedAt: planning.checkedAt,
+            targetDay: planning.targetDay,
+            evidenceAgeHours: planning.evidenceAgeHours,
+            eplan: planning.eplan,
+            agile: planning.agile,
+            popular: planning.popular,
+            lifecycle: planning.lifecycle,
+            discovery: planning.discovery,
+            deferrals: planning.deferrals,
+            findings: planning.findings.slice(0, 8),
+          },
+        },
+      });
+      incidents.push({ action: result.action, incidentId: result.record.incidentId, severity: result.record.severity });
+    } else if (planning.status === 'green') {
+      const state = await observeSignal(store, planningKey, { ok: true, now, redThreshold: 1, windowMinutes: 60 });
+      observedStates.set(planningKey, state);
+    } else {
+      const state = await observeSignal(store, planningKey, { ok: false, unavailable: true, error: planning.reason || 'planning_lifecycle_freshness_amber', now, redThreshold: 1, windowMinutes: 60 });
+      observedStates.set(planningKey, state);
+      addFinding('warning', 'planning_lifecycle_freshness_amber', `Planning lifecycle freshness requires attention: ${planning.findings.map((item) => item.message).slice(0, 3).join(' ')}`, planningKey);
+    }
+  } catch (error) {
+    addFinding('warning', 'planning_lifecycle_health_unavailable', `Planning lifecycle health snapshot could not be evaluated (${error.message}); planning freshness is unverified, not healthy.`, planningKey);
   }
 
   const recovered = await reconcileRecoveredIncidents(store, { observedKeys: observedStates, now, actor: 'production-reliability' });

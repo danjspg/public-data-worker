@@ -277,6 +277,19 @@
       "success": "Real users are never blocked by misconfigured rate limits while abuse remains controlled."
     },
     {
+      "id": "planning_lifecycle_freshness",
+      "label": "Planning lifecycle source freshness and verification",
+      "source": "OpenList daily Planning pipeline health report (scripts/report-planning-pipeline-health.mjs) stored in Worker Postgres agent_health latest:planning_lifecycle. Uses worker source_sync_state/work_items and production planning records; reports gross and accessible-source-adjusted coverage separately.",
+      "calculation": "Evaluates the latest collected UTC cohort: discovery completed/applied councils; ePlan due-day gross and accessible-source coverage (excluding only pending source-blocked checks, which remain counted as unverified in gross coverage); popular active and near-decision pages >48h since a successful application-level source check, split into accessible versus upstream source-unavailable; verified production application ratio for changed lifecycle observations; and deferral classification by council/source/error category into upstream restrictions, transient upstream failures and internally recoverable/unexplained failures. Accessible-source-adjusted metrics never count deferred checks as verified or fresh.",
+      "window": "daily UTC cohort assessed by the 06:40 pipeline-health run (latest snapshot must be <=36h old)",
+      "thresholds": {
+        "green": "evidence fresh <=36h; discovery 31/31 completed and applied; accessible ePlan due coverage >=95%; accessible popular active stale >48h = 0; accessible near-decision stale = 0; verified production changes applied = 100%; deferrals unexplained = 0 and internally recoverable = 0 (genuine upstream source restrictions may remain, explicitly reported and excluded from accessible denominators only)",
+        "amber": "evidence stale >36h; accessible ePlan due coverage 70% to <95%; accessible popular stale >48h 1-6; verified production changes applied 95% to <100%; transient upstream failures awaiting bounded retry; unresolved lifecycle outcomes without confirmed change",
+        "red": "accessible ePlan due coverage <70%; accessible popular stale >48h >6; any accessible popular near-decision stale >0; discovery <31/31 completed or applied; verified production changes applied <95%; unexplainable or internally recoverable/avoidable deferrals >0; monitoring evidence unavailable"
+      },
+      "success": "Accessible planning sources are verified on cadence, popular and near-decision status changes are fresh within 48h, changed lifecycle observations are verified in production, and genuine upstream restrictions remain visible without being mistaken for successful verification or OpenList failures."
+    },
+    {
       "id": "data_freshness_and_coverage",
       "label": "Data freshness and coverage",
       "source": "Worker Postgres queues/source_state/worker_jobs, Supabase ppr_source_status and integrity/coverage RPCs, public-data-worker workflow metadata. Separate from customer-facing traffic reliability.",

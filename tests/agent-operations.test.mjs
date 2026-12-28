@@ -94,6 +94,7 @@ test('scorecard metric contract documents every metric with source, calculation,
     'rate_limiting_including_1015',
     'property_boundaries',
     'zoning_archive',
+    'planning_lifecycle_freshness',
     'data_freshness_and_coverage',
     'independent_verification',
   ];
