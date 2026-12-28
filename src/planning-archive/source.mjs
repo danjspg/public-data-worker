@@ -22,7 +22,7 @@ export function createPlanningArchiveSource({
   })
   if (!config.url || !config.key) throw new Error("planning_archive_supabase_config_required")
 
-  async function rpc(name, body) {
+  async function rpc(name, body, { timeoutMs = 30000 } = {}) {
     const response = await fetchImpl(`${config.url}/rest/v1/rpc/${encodeURIComponent(name)}`, {
       method: "POST",
       headers: {
@@ -33,7 +33,7 @@ export function createPlanningArchiveSource({
         "user-agent": "OpenListPlanningArchive/1.0 (+https://www.openlist.ie)",
       },
       body: JSON.stringify(body ?? {}),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     let payload = null
     try {
@@ -58,7 +58,7 @@ export function createPlanningArchiveSource({
         p_after_id: afterId,
         p_limit: Math.min(Math.max(Math.trunc(Number(limit) || ARCHIVE_EXPORT_PAGE_SIZE), 1), 1000),
         p_since: since,
-      })
+      }, { timeoutMs: 120000 })
     },
     async exportAllRows({ since = null, allowedAuthorities = null, pageSize = ARCHIVE_EXPORT_PAGE_SIZE, onPage = null } = {}) {
       const rows = []
@@ -88,7 +88,7 @@ export function createPlanningArchiveSource({
       return rpc("openlist_planning_boundary_archive_state", {
         p_since: since,
         p_include_counts: Boolean(includeCounts),
-      })
+      }, { timeoutMs: includeCounts ? 90000 : 30000 })
     },
   }
 }
