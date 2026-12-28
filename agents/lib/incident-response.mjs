@@ -278,9 +278,13 @@ export async function processIncidentQueue({
         }
       }
       // Guarded autonomous engineering task creation for eligible low-risk code fixes.
+      const deterministicPlanningIncident = incident.category === 'data_freshness'
+        && incident.service === 'planning_lifecycle'
+        && incident.severity === 'P1';
       const wantsEngineering = policies?.engineering?.enabled === true && (
         (modelResult.ok && modelResult.value?.proposedAction?.action === 'open_fix_pr')
         || (incident.category === 'workflow_failure' && incident.severity === 'P1')
+        || deterministicPlanningIncident
       ) && !incident.investigation?.engineeringTaskId;
       if (wantsEngineering) {
         const targetRepo = incident.category === 'workflow_failure' && String(incident.workflowPath || '').startsWith('.github/workflows/') ? 'danjspg/public-data-worker' : 'danjspg/openlist';

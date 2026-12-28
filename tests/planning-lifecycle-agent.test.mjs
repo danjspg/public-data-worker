@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluatePlanningLifecycleHealth, PLANNING_LIFECYCLE_THRESHOLDS } from '../agents/lib/planning-lifecycle.mjs';
 import { evaluateReliability } from '../agents/lib/reliability.mjs';
+import { processIncidentQueue } from '../agents/lib/incident-response.mjs';
 import { listIncidents } from '../agents/lib/incidents.mjs';
 import { createMemoryStore } from '../agents/lib/store.mjs';
 import { loadPolicies, loadRegistry, loadScorecardMetrics } from '../agents/lib/config.mjs';
@@ -127,6 +128,37 @@ test('Production Reliability raises one deduplicated P1 planning lifecycle incid
   assert.equal(incidents[0].record.status, 'closed');
   assert.equal(incidents[0].record.verification.outcome, 'verified');
   assert.equal(incidents[0].record.verification.method, 'deterministic_health_check_recovered');
+});
+
+test('P1 planning lifecycle incident deterministically creates one guarded engineering task without duplicates', async () => {
+  const policies = loadPolicies();
+  const store = createMemoryStore({ now: () => now });
+  await store.put('agent_health', 'latest:planning_lifecycle', {
+    input: { key: 'latest:planning_lifecycle' },
+    result: degradedSnapshot(),
+    status: 'completed',
+    completedAt: now.toISOString(),
+  });
+  await evaluateReliability({ store, policies, now, httpResult: probesOk, supabaseResult: supabaseOk });
+  const incidents = (await listIncidents(store)).filter(({ record }) => record.service === 'planning_lifecycle');
+  assert.equal(incidents.length, 1);
+  const processed = await processIncidentQueue({ store, policies, now, llmClient: null, env: {}, githubToken: '', repo: 'danjspg/public-data-worker' });
+  assert.equal(processed.length, 1);
+  assert.equal(processed[0].investigated, true);
+  const updated = (await listIncidents(store)).find(({ record }) => record.incidentId === incidents[0].record.incidentId).record;
+  assert.ok(updated.investigation.engineeringTaskId);
+  assert.equal(updated.ownerAgent, 'incident-response');
+  assert.match(updated.investigation.engineeringTaskId, /public-data-worker|openlist/);
+  const tasks = (await store.list('agent_engineering_task', { limit: 50 })).filter((row) => row.result?.incidentId === updated.incidentId);
+  assert.equal(tasks.length, 1, 'one incident must create one engineering task');
+  assert.equal(tasks[0].result.repo, 'danjspg/openlist');
+  assert.equal(tasks[0].result.ownerAgent, 'incident-response');
+  assert.equal(tasks[0].result.source, 'incident');
+  assert.equal(tasks[0].result.severity, 'P1');
+  // A second pass for the same incident must not duplicate the task.
+  await processIncidentQueue({ store, policies, now: new Date(now.getTime() + 60_000), llmClient: null, env: {}, githubToken: '', repo: 'danjspg/public-data-worker' });
+  const after = (await store.list('agent_engineering_task', { limit: 50 })).filter((row) => row.result?.incidentId === updated.incidentId);
+  assert.equal(after.length, 1);
 });
 
 test('scorecard exposes planning lifecycle status, accessible metrics and machine-readable thresholds', async () => {
