@@ -324,6 +324,7 @@ export async function dispatchEngineeringTask({
   if (!target) {
     current.dispatch = { ...attempt, dispatched: false, lastResult: 'unsupported_repo', lastReason: 'repo_not_supported' };
     current.status = 'awaiting_dispatch';
+    current.deferral = { reason: 'repo_not_supported', checkedAt: now.toISOString(), ownerActionRequired: false };
     current.updatedAt = now.toISOString();
     await store.put('agent_engineering_task', taskId, { input: row.input, result: current, status: 'completed', completedAt: current.updatedAt });
     return current.dispatch;
@@ -344,6 +345,7 @@ export async function dispatchEngineeringTask({
         : 'GITHUB_TOKEN is unavailable for workflow dispatch.',
     };
     current.status = 'awaiting_dispatch';
+    current.deferral = { reason: 'dispatch_token_missing', checkedAt: now.toISOString(), ownerActionRequired: current.repo === PRIVATE_ENGINEERING_REPO };
     current.updatedAt = now.toISOString();
     await store.put('agent_engineering_task', taskId, { input: row.input, result: current, status: 'completed', completedAt: current.updatedAt });
     return current.dispatch;
@@ -395,6 +397,12 @@ export async function dispatchEngineeringTask({
       detail: diagnostic || (authFailure ? 'Check the narrowly scoped dispatch token permissions (Actions read/write and Metadata read); coding agent never receives this token.' : null),
     };
     current.status = 'awaiting_dispatch';
+    current.deferral = {
+      reason: authFailure ? 'dispatch_authorization_failed' : 'dispatch_failed',
+      httpStatus: status || null,
+      checkedAt: now.toISOString(),
+      ownerActionRequired: current.repo === PRIVATE_ENGINEERING_REPO && authFailure,
+    };
     current.updatedAt = now.toISOString();
     await store.put('agent_engineering_task', taskId, { input: row.input, result: current, status: 'completed', completedAt: current.updatedAt });
     return current.dispatch;
