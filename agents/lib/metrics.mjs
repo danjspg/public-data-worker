@@ -968,6 +968,30 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   const dataFindings = dataHealth?.findings || [];
   const openDataIncidents = incidents.filter(({ record }) => ['workflow_failure', 'data_freshness', 'queue_backlog', 'alert_delivery', 'reconciliation', 'agent_failure'].includes(record.category) && isOpenIncident(record));
   const planningLifecycle = evaluatePlanningLifecycleHealth(planningLifecycleRow?.result || null, { now });
+  const planningLifecycleSummary = {
+    status: planningLifecycle.status,
+    reason: planningLifecycle.reason,
+    available: planningLifecycle.available,
+    checkedAt: planningLifecycle.checkedAt,
+    targetDay: planningLifecycle.targetDay,
+    evidenceAgeHours: planningLifecycle.evidenceAgeHours,
+    fresh: planningLifecycle.fresh,
+    discovery: planningLifecycle.discovery,
+    eplan: planningLifecycle.eplan,
+    agile: planningLifecycle.agile,
+    lifecycle: planningLifecycle.lifecycle,
+    popular: planningLifecycle.popular,
+    deferrals: {
+      ...planningLifecycle.deferrals,
+      bySource: (planningLifecycle.deferrals.bySource || []).map((row) => ({ source: row.source, count: row.count })),
+      byErrorCategory: (planningLifecycle.deferrals.byErrorCategory || []).map((row) => ({ source: row.source, errorCategory: row.errorCategory, classification: row.classification, count: row.count })),
+      byCouncilSourceError: (planningLifecycle.deferrals.byCouncilSourceError || []).map((row) => ({ authority: row.authority, source: row.source, errorCategory: row.errorCategory, classification: row.classification, count: row.count })),
+    },
+    findings: (planningLifecycle.findings || []).map((finding) => ({ severity: finding.severity, code: finding.code })),
+    cause: planningLifecycle.cause,
+    customerImpact: planningLifecycle.customerImpact,
+    ownerAction: planningLifecycle.ownerAction,
+  };
   let backgroundStatus = 'green';
   if (planningLifecycle.status === 'red') backgroundStatus = 'red';
   else if (!dataHealth) backgroundStatus = 'unavailable';
@@ -996,9 +1020,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     queues: dataHealth?.worker?.queues || null,
     ppr: dataHealth?.ppr || null,
     siteIntelligence: dataHealth?.siteIntelligence || null,
-    planningLifecycle: planningLifecycle.metric.value,
-    planningLifecycleStatus: planningLifecycle.status,
-    planningLifecycleReason: planningLifecycle.reason,
+    planningLifecycle: { status: planningLifecycle.status, reason: planningLifecycle.reason, checkedAt: planningLifecycle.checkedAt, targetDay: planningLifecycle.targetDay },
     workflowFailuresObserved24h: dataHealth?.workflowFailures?.observed ?? null,
     workflowFailuresInvestigated24h: dataHealth?.workflowFailures?.investigated ?? null,
     openIncidents: openDataIncidents.length,
@@ -1192,7 +1214,6 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     checkedAt: dataHealth?.checkedAt || null,
     ppr: dataHealth?.ppr || null,
     siteIntelligence: dataHealth?.siteIntelligence || null,
-    planningLifecycle: planningLifecycle.metric.value,
     planningLifecycleStatus: planningLifecycle.status,
     workerDatabaseMb: dataHealth?.worker?.databaseMb ?? null,
     queues: dataHealth?.worker?.queues || null,
@@ -1569,7 +1590,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     propertyBoundaries,
     zoningArchive,
     planningMapArchive,
-    planningLifecycle,
+    planningLifecycle: planningLifecycleSummary,
     dataFreshness,
     independentVerification,
     remediation,
@@ -1618,6 +1639,12 @@ const KEEP_METRIC_VALUES = new Set([
   'planning_lifecycle_freshness',
 ]);
 
+function withoutDuplicateMetric(section) {
+  if (!section || typeof section !== 'object' || !Object.hasOwn(section, 'metric')) return section;
+  const { metric, ...rest } = section;
+  return rest;
+}
+
 export function buildPublishedScorecard(scorecard) {
   const metrics = {};
   for (const [key, entry] of Object.entries(scorecard.metrics || {})) {
@@ -1632,6 +1659,11 @@ export function buildPublishedScorecard(scorecard) {
   }
   return {
     ...scorecard,
+    propertyBoundaries: withoutDuplicateMetric(scorecard.propertyBoundaries),
+    zoningArchive: withoutDuplicateMetric(scorecard.zoningArchive),
+    planningMapArchive: withoutDuplicateMetric(scorecard.planningMapArchive),
+    planningLifecycle: withoutDuplicateMetric(scorecard.planningLifecycle),
+    dataFreshness: withoutDuplicateMetric(scorecard.dataFreshness),
     metricDefinitionsRef: 'agents/scorecard-metrics.json',
     metrics,
   };
