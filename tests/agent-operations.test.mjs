@@ -864,6 +864,17 @@ test('replay evidence distinguishes isolated historical replay from live inciden
   assert.equal(first.productionReleaseEligible, false);
   assert.equal(first.productionReleasePerformed, false);
   assert.equal(first.validation.replayVerification.passed, true);
+  const pending = evidence.pendingVerification?.find((entry) => entry.taskId === 'replay-site-intelligence-point-basis-20261228');
+  assert.ok(pending, 'second replay must be recorded as pending verification, not as a verified replay');
+  assert.equal(pending.verified, false);
+  assert.equal(pending.notLiveIncident, true);
+  assert.equal(pending.prCreated, false);
+  assert.equal(pending.mergedToReplayBranch, false);
+  assert.equal(pending.mergedToMain, false);
+  assert.equal(pending.taskStatus, 'awaiting_dispatch');
+  assert.equal(pending.blocker.httpStatus, 403);
+  assert.equal(pending.blocker.acceptedPermissions, 'actions=write');
+  assert.equal(pending.blocker.ownerActionRequired, true);
 });
 
 test('first evidence-backed product report exists with at most five fully specified recommendations', () => {

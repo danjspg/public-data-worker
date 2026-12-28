@@ -56,5 +56,35 @@
       ],
       "evidence": "Detailed private evidence is retained in private OpenList repository release notes and private Worker Postgres task/review/incident records; replay is excluded from live incident and verified live recovery counts."
     }
+  ],
+  "pendingVerification": [
+    {
+      "taskId": "replay-site-intelligence-point-basis-20261228",
+      "replayCase": "site-intelligence-point-basis",
+      "classification": "isolated_historical_replay",
+      "notLiveIncident": true,
+      "verified": false,
+      "repo": "danjspg/openlist",
+      "baseRef": "replay/site-intelligence-point-basis-20261228",
+      "baseCommit": "5856005fcf8dea8db11918dc38aa78db90ae860b",
+      "prBase": "replay/site-intelligence-point-basis-20261228",
+      "incidentId": "inc-replay:site-inte",
+      "taskStatus": "awaiting_dispatch",
+      "lifecycle": null,
+      "prCreated": false,
+      "mergedToReplayBranch": false,
+      "mergedToMain": false,
+      "noProductionChange": true,
+      "blocker": {
+        "stage": "cross_repository_dispatch_authorization",
+        "httpStatus": 403,
+        "acceptedPermissions": "actions=write",
+        "message": "Resource not accessible by personal access token",
+        "ownerActionRequired": true,
+        "note": "OPENLIST_OPS_TOKEN grant must be corrected by owner with least additional permission for workflow_dispatch or a narrowly scoped classic PAT; coding agent never receives token. No credential fallback attempted."
+      },
+      "verifierEvidence": "Behavioral verifier for site-intelligence-point-basis tested against base commit (fails point-only boundary and boundary-item cases) and resolved OpenList source (passes all checks); no model call used for this verifier check.",
+      "evidence": "Task record remains awaiting_dispatch with dispatch_failed HTTP 403; no agent branch or PR exists for this task; not counted as verified." 
+    }
   ]
 }
