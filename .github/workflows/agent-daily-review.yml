@@ -38,11 +38,11 @@ jobs:
       - name: Install runtime database dependency
         run: npm install --no-audit --no-fund
       - uses: ./.github/actions/setup-opencode
-      - name: Performance and cost review
+      - name: Performance and cost deterministic snapshot and gated review
         id: perf
         continue-on-error: true
         run: node agents/run.mjs --agent performance-cost --trigger schedule --out artifacts/performance-cost-report.json
-      - name: Quality and security daily checks
+      - name: Quality and security daily deterministic checks (model gated to anomaly)
         id: quality
         continue-on-error: true
         run: node agents/run.mjs --agent quality-security --trigger schedule --out artifacts/quality-security-report.json

@@ -153,7 +153,19 @@ async function main() {
     try {
       if (args.agent === 'production-reliability') {
         const snapshot = await evaluateReliability({ store, policies, now, env });
-        result = { ...snapshot, trigger: args.trigger, runId: ctx.runId, status: snapshot.status };
+        const createdIncidents = snapshot.incidents.filter((entry) => entry.action === 'created').length;
+        const recoveredIncidents = snapshot.recoveredIncidentIds?.length || 0;
+        const criticalFinding = snapshot.findings.some((finding) => finding.severity === 'critical');
+        const actionableOutcomes = createdIncidents + recoveredIncidents + (criticalFinding ? 1 : 0);
+        result = {
+          ...snapshot, trigger: args.trigger, runId: ctx.runId, status: snapshot.status,
+          runtime: {
+            llmInvocations: 0,
+            deterministicNoOp: actionableOutcomes === 0,
+            duplicateInvestigationsPrevented: 0,
+            actionableOutcomes,
+          },
+        };
         findings = snapshot.findings;
         summary = `Reliability snapshot: ${snapshot.probes.length} probes, ${snapshot.incidents.length} incident action(s), status ${snapshot.status}.`;
       } else if (args.agent === 'data-workflow-operations') {
@@ -177,7 +189,20 @@ async function main() {
           } catch { /* event payload optional; collector still runs */ }
         }
         const snapshot = await evaluateDataOps({ store, policies, workerClient: client, now, env, fetchImpl: globalThis.fetch, repo, githubToken, eventFailedRun });
-        result = { ...snapshot, trigger: args.trigger, runId: ctx.runId, status: snapshot.status };
+        const workflowFailures = snapshot.workflowFailures || {};
+        const createdIncidents = (snapshot.incidents || []).filter((entry) => entry.action === 'created').length;
+        const recoveredIncidents = snapshot.recoveredIncidentIds?.length || 0;
+        const criticalFinding = (snapshot.findings || []).some((finding) => finding.severity === 'critical');
+        const actionableOutcomes = Number(workflowFailures.investigatedThisRun || 0) + createdIncidents + recoveredIncidents + (criticalFinding ? 1 : 0);
+        result = {
+          ...snapshot, trigger: args.trigger, runId: ctx.runId, status: snapshot.status,
+          runtime: {
+            llmInvocations: 0,
+            deterministicNoOp: actionableOutcomes === 0,
+            duplicateInvestigationsPrevented: Number(workflowFailures.duplicateEventsPrevented || 0),
+            actionableOutcomes,
+          },
+        };
         findings = snapshot.findings;
         summary = `Data/workflow snapshot: ${snapshot.workflowFailures?.observedThisRun ?? 0} failed workflow run(s) seen, ${snapshot.workflowFailures?.investigatedThisRun ?? 0} investigated, status ${snapshot.status}.`;
       } else if (args.agent === 'coordinator') {
@@ -197,19 +222,36 @@ async function main() {
         }
       } else if (args.agent === 'watchdog') {
         const watchdog = await runWatchdog({ store, registry, policies, env, now });
-        result = { ...watchdog, trigger: args.trigger, runId: ctx.runId };
+        const watchdogActionable = (watchdog.findings?.length || 0) + (watchdog.staleRuns?.length || 0) + (watchdog.recoveredIncidents?.length || 0);
+        result = {
+          ...watchdog, trigger: args.trigger, runId: ctx.runId,
+          runtime: {
+            llmInvocations: 0,
+            deterministicNoOp: watchdog.status === 'green' && watchdogActionable === 0,
+            duplicateInvestigationsPrevented: 0,
+            actionableOutcomes: watchdogActionable,
+          },
+        };
         findings = watchdog.findings || [];
         summary = `Watchdog status ${watchdog.status}: ${watchdog.findings.length} finding(s), ${watchdog.staleRuns.length} stale run(s), ${watchdog.recoveredIncidents.length} recovered.`;
         if (watchdog.status === 'red' && args.publish) {
           await publishAgentFailureIssue({ token: githubToken, repo, agentId: 'coordinator-or-agent-heartbeat', error: 'watchdog detected missing heartbeat or stalled agent run' }).catch(() => {});
         }
       } else if (args.agent === 'incident-response') {
-        const processed = await processIncidentQueue({ store, policies, env, now, llmClient, instructionsText, githubToken, repo, fetchImpl: globalThis.fetch, maxIncidents: 2 });
-        result = { processed, trigger: args.trigger, runId: ctx.runId, status: processed.some((entry) => entry.investigated) ? 'success' : 'idle' };
+        const maxIncidents = Number(policies?.operatingModel?.incidentInvestigation?.maxIncidentsPerCycle || 2);
+        const processed = await processIncidentQueue({ store, policies, env, now, llmClient, instructionsText, githubToken, repo, fetchImpl: globalThis.fetch, maxIncidents });
+        const llmInvocations = processed.filter((entry) => entry.modelInvoked).length;
+        const duplicateInvestigationsPrevented = processed.reduce((sum, entry) => sum + (entry.duplicatePrevented ? 1 : 0), 0);
+        const actionableOutcomes = processed.filter((entry) => entry.actionable || entry.modelInvoked).length;
+        result = {
+          processed, trigger: args.trigger, runId: ctx.runId,
+          status: processed.some((entry) => entry.investigated || entry.modelInvoked) ? 'success' : 'idle',
+          runtime: { llmInvocations, deterministicNoOp: llmInvocations === 0 && actionableOutcomes === 0, duplicateInvestigationsPrevented, actionableOutcomes },
+        };
         summary = `Incident-response processed ${processed.length} incident(s).`;
       } else if (args.agent === 'performance-cost') {
         const report = await runPerformanceCostReview({ store, policies, env, now, llmClient, instructionsText, workerClient: client, fetchImpl: globalThis.fetch, githubToken });
-        result = { report, trigger: args.trigger, runId: ctx.runId, status: report.snapshot.status, findings: report.findings };
+        result = { report, trigger: args.trigger, runId: ctx.runId, status: report.snapshot.status, findings: report.findings, runtime: report.runtime };
         findings = report.findings;
         summary = `Performance/cost review ${report.dayKey}: status ${report.snapshot.status}, ${report.recommendations.length} recommendation(s), model ${report.model.status}.`;
         if (args.out) {
@@ -218,7 +260,7 @@ async function main() {
         }
       } else if (args.agent === 'quality-security') {
         const report = await runQualitySecurityReview({ store, policies, env, now, llmClient, instructionsText, weekly: args.weekly, root: process.cwd(), fetchImpl: globalThis.fetch });
-        result = { report, trigger: args.trigger, runId: ctx.runId, status: report.audit.status, findings: report.audit.findings };
+        result = { report, trigger: args.trigger, runId: ctx.runId, status: report.audit.status, findings: report.audit.findings, runtime: report.runtime };
         findings = report.audit.findings;
         summary = `Quality/security ${args.weekly ? 'weekly' : 'daily'} review: ${report.audit.workflowCount} workflows, ${report.audit.criticalCount} critical, ${report.audit.warningCount} warnings; model ${report.model.status}.`;
         if (args.out) {
@@ -228,7 +270,7 @@ async function main() {
       } else if (args.agent === 'product-growth') {
         const report = await runProductGrowthReview({ store, policies, env, now, llmClient, instructionsText, root: process.cwd(), fetchImpl: globalThis.fetch });
         const markdown = renderProductReportMarkdown(report);
-        result = { report, markdown, trigger: args.trigger, runId: ctx.runId, status: report.status, findings: [] };
+        result = { report, markdown, trigger: args.trigger, runId: ctx.runId, status: report.status, findings: [], runtime: report.runtime };
         summary = `Product & growth ${report.dayKey}: status ${report.status}, ${report.recommendations.length} recommendation(s), model ${report.model.status}.`;
         if (args.publish) {
           result.issuePublication = await publishProductReportIssue({ token: githubToken, repo, report, markdown });

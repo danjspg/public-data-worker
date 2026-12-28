@@ -1,5 +1,6 @@
 import { credentialStatus } from './llm.mjs';
 import { budgetSummary } from './budget.mjs';
+import { buildBudgetGovernanceSummary } from './operating-model.mjs';
 import { hoursSince, minutesSince } from './config.mjs';
 import { isOpenIncident, SEVERITY_RANK } from './incidents.mjs';
 import { redactObject, assertPublicSafe } from './redact.mjs';
@@ -1313,10 +1314,21 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     const items = Array.isArray(row.result?.items) ? row.result.items : [row];
     for (const item of items) {
       const agentId = row.result?.agentId || row.input?.agentId || 'engineering-task';
-      const entry = agentConsumption[agentId] || { calls: 0, tokens24h: 0, tokensMonth: 0, providerReportedCostUsdMonth: 0, estimatedEquivalentCostUsdMonth: 0 };
+      const entry = agentConsumption[agentId] || {
+        calls: 0, invocations24h: 0, invocations7d: 0, tokens24h: 0, tokens7d: 0, tokensMonth: 0,
+        providerReportedCostUsdMonth: 0, estimatedEquivalentCostUsdMonth: 0,
+      };
       const tokens = Number(item.result?.usage?.totalTokens || 0);
       const createdMs = parseDate(row.createdAt);
-      if (createdMs !== null && createdMs >= now.getTime() - 86400000) { entry.calls += 1; entry.tokens24h += tokens; }
+      if (createdMs !== null && createdMs >= now.getTime() - 86400000) {
+        entry.calls += 1;
+        entry.invocations24h += 1;
+        entry.tokens24h += tokens;
+      }
+      if (createdMs !== null && createdMs >= now.getTime() - 7 * 86400000) {
+        entry.invocations7d += 1;
+        entry.tokens7d += tokens;
+      }
       if (createdMs !== null && createdMs >= now.getTime() - 40 * 86400000) {
         entry.tokensMonth += tokens;
         entry.providerReportedCostUsdMonth += Number(item.result?.providerReportedCostUsd ?? item.result?.estimatedCostUsd ?? 0);
@@ -1329,6 +1341,59 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     entry.providerReportedCostUsdMonth = Math.round(entry.providerReportedCostUsdMonth * 1_000_000) / 1_000_000;
     entry.estimatedEquivalentCostUsdMonth = Math.round(entry.estimatedEquivalentCostUsdMonth * 1_000_000) / 1_000_000;
   }
+  const usage7dRows = usageRows.filter((row) => inWindow(row.createdAt, now.getTime(), 168));
+  const measuredTokens7d = usage7dRows.reduce((sum, row) => sum + Number(row.result?.usage?.totalTokens || 0), 0);
+  const unmeasuredCalls7d = usage7dRows.filter((row) => !(Number(row.result?.usage?.totalTokens || 0) > 0)).length;
+  const estimatedPerUnmeasuredCall = Number(policies?.llm?.estimatedTokensPerCall || 3500);
+  const runtime7d = runRows.filter((row) => inWindow(row.createdAt, now.getTime(), 168));
+  const runtime24h = runRows.filter((row) => inWindow(row.createdAt, now.getTime(), 24));
+  const sumRuntime = (rows, field) => rows.reduce((sum, row) => sum + Number(row.result?.runtime?.[field] || 0), 0);
+  const operatingModel = {
+    window: 'last 24h and 7d',
+    invocations: {
+      last24h: usage24h.length,
+      last7d: usage7dRows.length,
+      byAgentLast7d: Object.fromEntries(Object.entries(agentConsumption).map(([agentId, entry]) => [agentId, Number(entry.invocations7d || 0)])),
+    },
+    tokens: {
+      measuredLast24h: usage24h.reduce((sum, row) => sum + Number(row.result?.usage?.totalTokens || 0), 0),
+      measuredLast7d: measuredTokens7d,
+      unmeasuredCallsLast7d: unmeasuredCalls7d,
+      estimatedTokensPerUnmeasuredCall: estimatedPerUnmeasuredCall,
+      estimatedUnmeasuredTokensLast7d: unmeasuredCalls7d * estimatedPerUnmeasuredCall,
+    },
+    deterministicNoOpRuns: { last24h: sumRuntime(runtime24h, 'deterministicNoOp'), last7d: sumRuntime(runtime7d, 'deterministicNoOp') },
+    duplicateInvestigationsPrevented: { last24h: sumRuntime(runtime24h, 'duplicateInvestigationsPrevented'), last7d: sumRuntime(runtime7d, 'duplicateInvestigationsPrevented') },
+    actionableOutcomes: { last24h: sumRuntime(runtime24h, 'actionableOutcomes'), last7d: sumRuntime(runtime7d, 'actionableOutcomes') },
+  };
+  const budgetGovernance = buildBudgetGovernanceSummary({ usageRows, allowance: allowanceSummary, budget, policies, now });
+  const scheduledAnalysisProxyPct = budgetGovernance.measuredProxy.scheduledAnalysis.pctOfProxyBudget;
+  const providerWeeklyUsedPct = budgetGovernance.providerWeekly.available ? Number(budgetGovernance.providerWeekly.usedPercent) : null;
+  let operatingModelStatus = 'green';
+  let operatingModelReason = null;
+  if (!credential.available) {
+    operatingModelStatus = 'red';
+    operatingModelReason = credential.reason || 'inference_credential_missing';
+  } else if (allowance.rateLimited || (providerWeeklyUsedPct !== null && providerWeeklyUsedPct >= hardPercent)) {
+    operatingModelStatus = 'red';
+    operatingModelReason = 'provider_weekly_allowance_hard_limit';
+  } else if (scheduledAnalysisProxyPct !== null && scheduledAnalysisProxyPct >= 100) {
+    operatingModelStatus = 'red';
+    operatingModelReason = 'scheduled_analysis_proxy_budget_exhausted';
+  } else if ((providerWeeklyUsedPct !== null && providerWeeklyUsedPct >= softPercent) || (scheduledAnalysisProxyPct !== null && scheduledAnalysisProxyPct >= 80)) {
+    operatingModelStatus = 'amber';
+    operatingModelReason = scheduledAnalysisProxyPct !== null && scheduledAnalysisProxyPct >= 80
+      ? 'scheduled_analysis_proxy_budget_near_limit'
+      : 'provider_weekly_allowance_soft_limit';
+  }
+  operatingModel.budgetUtilisation = {
+    scheduledAnalysisProxyPct: scheduledAnalysisProxyPct ?? null,
+    autonomousEngineeringProxyPct: budgetGovernance.measuredProxy.autonomousEngineeringAndRemediation.pctOfProxyBudget ?? null,
+    providerWeeklyUsedPct,
+    providerWeeklyRemainingPct: providerWeeklyUsedPct === null ? null : Math.max(0, 100 - providerWeeklyUsedPct),
+    localMonthlyTokensUsedPct: Math.round((Number(budget.month.used_tokens || 0) / Math.max(1, Number(budget.monthlyTokenLimit || 1))) * 1000) / 10,
+  };
+  operatingModel.remainingHeadroom = budgetGovernance.remainingHeadroom;
 
   // Engineering pipeline metrics.
   const tasks = engineeringRows.map((row) => row.result || {});
@@ -1435,13 +1500,25 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   const baselineStart = policies?.phase2?.baselineStartDate || null;
   const targetDays = Number(policies?.phase2?.observationDays || 7);
   const baselineElapsedDays = baselineStart ? Math.max(0, Math.floor((now.getTime() - Date.parse(`${baselineStart}T00:00:00Z`)) / 86400000) + 1) : 0;
+  const operatingObservation = policies?.operatingModel?.observationPeriod || {};
+  const operatingObservationStart = operatingObservation.startDate || baselineStart;
+  const operatingObservationDays = Number(operatingObservation.days || targetDays);
+  const operatingObservationElapsedDays = operatingObservationStart ? Math.max(0, Math.floor((now.getTime() - Date.parse(`${operatingObservationStart}T00:00:00Z`)) / 86400000) + 1) : 0;
   const observationBaseline = {
     startedAt: baselineStart,
     targetDays,
     elapsedDays: baselineElapsedDays,
     complete: baselineElapsedDays >= targetDays,
     dailySnapshotCount: dailyMetricsRows.filter((row) => /^daily:\d{4}-\d{2}-\d{2}$/.test(row.workKey || '')).length,
-    note: 'Seven-day observation baseline measures trends; live alerting remains active during the baseline.',
+    operatingModel: {
+      startedAt: operatingObservationStart,
+      endDate: operatingObservation.endDate || null,
+      targetDays: operatingObservationDays,
+      elapsedDays: operatingObservationElapsedDays,
+      complete: operatingObservationElapsedDays >= operatingObservationDays,
+      metrics: operatingObservation.metrics || [],
+    },
+    note: 'Seven-day observation baseline measures trends; live alerting remains active during the baseline. No further agent optimisation during the operating-model observation period unless a material defect is identified.',
   };
 
   const monitoringBlindSpots = [];
@@ -1519,6 +1596,20 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
       ratio: workflowFailures ? Math.round(wfRatio * 1000) / 1000 : null,
     }, workflowMetricStatus, workflowFailures === null ? 'workflow failure observation unavailable' : null),
     agent_failures_and_stalled: agentFailureMetric,
+    agent_operating_efficiency: metric('agent_operating_efficiency', 'Agent operating efficiency and reasoning gating', {
+      invocations24h: operatingModel.invocations.last24h,
+      invocations7d: operatingModel.invocations.last7d,
+      byAgentLast7d: operatingModel.invocations.byAgentLast7d,
+      measuredTokens24h: operatingModel.tokens.measuredLast24h,
+      measuredTokens7d: operatingModel.tokens.measuredLast7d,
+      estimatedUnmeasuredTokens7d: operatingModel.tokens.estimatedUnmeasuredTokensLast7d,
+      deterministicNoOpRuns7d: operatingModel.deterministicNoOpRuns.last7d,
+      duplicateInvestigationsPrevented7d: operatingModel.duplicateInvestigationsPrevented.last7d,
+      actionableOutcomes7d: operatingModel.actionableOutcomes.last7d,
+      scheduledAnalysisProxyPct: operatingModel.budgetUtilisation.scheduledAnalysisProxyPct,
+      autonomousEngineeringProxyPct: operatingModel.budgetUtilisation.autonomousEngineeringProxyPct,
+      providerWeeklyRemainingPct: operatingModel.budgetUtilisation.providerWeeklyRemainingPct,
+    }, operatingModelStatus, operatingModelReason),
     remediation_and_deployment_outcomes: remediation.metric,
     deepseek_usage_and_cost: deepseek.metric,
     credential_expiry: metric('credential_expiry', 'Inference credential expiry', {
@@ -1554,6 +1645,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     customerFacing.status,
     backgroundStatus,
     deepseekStatus,
+    operatingModelStatus,
     verificationStatus,
     engineeringStatus,
     propertyBoundaries.status,
@@ -1580,6 +1672,8 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     deepseek,
     modelConsumption: {
       byAgent: agentConsumption,
+      operatingModel,
+      budgetGovernance,
       attributionNote: 'Autonomous-agent token/cost ledger is distinct from interactive OpenCode usage; the subscription allowance meter is shared and interactive usage is not visible to runners.',
       interactiveUsage: { available: false, reason: 'interactive_usage_not_visible_from_ci', note: 'Local interactive OpenCode usage is not reported to GitHub Actions; only the shared provider allowance percentage is available.' },
     },
@@ -1726,6 +1820,8 @@ export function renderScorecardMarkdown(scorecard) {
     '',
     `- Inference calls 24h: ${scorecard.deepseek.calls24h}; tokens today: ${scorecard.deepseek.dayUsedTokens}/${scorecard.deepseek.dailyTokenLimit}; tokens month: ${scorecard.deepseek.tokensMonth}/${scorecard.deepseek.monthlyTokenLimit}; provider-reported cost month: $${scorecard.deepseek.providerReportedCostUsdMonth.toFixed(4)}; estimated equivalent month: $${scorecard.deepseek.estimatedEquivalentCostUsdMonth.toFixed(4)}; local budget cap: $${scorecard.deepseek.monthlyCostLimitUsd}`,
     `- Agent-specific consumption: ${Object.entries(scorecard.modelConsumption?.byAgent || {}).map(([agent, value]) => `${agent}: ${value.calls} calls/24h, ${value.tokensMonth} tokens/month`).join('; ') || 'no agent calls recorded'}`,
+    `- Operating model (7d): ${scorecard.modelConsumption?.operatingModel?.invocations?.last7d ?? 0} LLM invocations (${Object.entries(scorecard.modelConsumption?.operatingModel?.invocations?.byAgentLast7d || {}).map(([agent, count]) => `${agent}=${count}`).join(', ') || 'none'}); tokens measured ${scorecard.modelConsumption?.operatingModel?.tokens?.measuredLast7d ?? 0} + estimated ${scorecard.modelConsumption?.operatingModel?.tokens?.estimatedUnmeasuredTokensLast7d ?? 0} across ${scorecard.modelConsumption?.operatingModel?.tokens?.unmeasuredCallsLast7d ?? 0} unmeasured call(s); deterministic no-op runs ${scorecard.modelConsumption?.operatingModel?.deterministicNoOpRuns?.last7d ?? 0}; duplicate investigations prevented ${scorecard.modelConsumption?.operatingModel?.duplicateInvestigationsPrevented?.last7d ?? 0}; actionable outcomes ${scorecard.modelConsumption?.operatingModel?.actionableOutcomes?.last7d ?? 0}`,
+    `- Budget governance proxy: allocation owner/interactive ${scorecard.modelConsumption?.budgetGovernance?.allocationPercent?.ownerDirectedInteractive ?? 50}% / autonomous engineering + remediation ${scorecard.modelConsumption?.budgetGovernance?.allocationPercent?.autonomousEngineeringAndRemediation ?? 25}% / scheduled analysis ${scorecard.modelConsumption?.budgetGovernance?.allocationPercent?.scheduledAnalysis ?? 15}% / emergency reserve ${scorecard.modelConsumption?.budgetGovernance?.allocationPercent?.emergencyReserve ?? 10}%; 7d scheduled analysis proxy ${scorecard.modelConsumption?.budgetGovernance?.measuredProxy?.scheduledAnalysis?.pctOfProxyBudget ?? 0}% used; autonomous engineering proxy ${scorecard.modelConsumption?.budgetGovernance?.measuredProxy?.autonomousEngineeringAndRemediation?.pctOfProxyBudget ?? 0}% used; provider weekly ${scorecard.modelConsumption?.budgetGovernance?.providerWeekly?.available ? `${scorecard.modelConsumption.budgetGovernance.providerWeekly.usedPercent}% used / ${scorecard.modelConsumption.budgetGovernance.providerWeekly.remainingPercent}% remaining (shared; interactive split unavailable)` : `unavailable (${scorecard.modelConsumption?.budgetGovernance?.providerWeekly?.reason || 'not collected'})`}`,
     `- GitHub Actions (public-data-worker, 24h): ${scorecard.githubActions.available ? `${scorecard.githubActions.runs24h} runs, ${scorecard.githubActions.runDurationMinutes24h} min elapsed; agent runs ${scorecard.githubActions.agentRuns24h}, ${scorecard.githubActions.agentRunDurationMinutes24h} min` : `unavailable (${scorecard.githubActions.reason})`}`,
     `- Cloudflare rate-limiting/1015: ${scorecard.rateLimiting.available ? `observed ${scorecard.rateLimiting.summary?.observedEvents ?? 'n/a'} events / ${scorecard.rateLimiting.summary?.weightedBlockedRequests ?? 'n/a'} weighted blocked requests; unique affected IP digests ${scorecard.rateLimiting.summary?.uniqueAffectedIpDigests ?? 'n/a'}; suspected legitimate impact ${scorecard.rateLimiting.summary?.suspectedLegitimateUserImpact?.requests ?? 'n/a'}; 7d ${scorecard.rateLimiting.summary?.sevenDayWeightedBlockedRequests ?? 'n/a'} vs prior 7d ${scorecard.rateLimiting.summary?.previousSevenDayWeightedBlockedRequests ?? 'n/a'} (full summary in JSON)` : `unavailable (${scorecard.rateLimiting.reason})`}`,
     `- Bulk processing control: ${scorecard.controls.bulkProcessing?.state || 'normal'}; kill switch: ${scorecard.controls.killSwitch?.enabled ? 'ENABLED' : 'not enabled'}`,

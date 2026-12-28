@@ -112,6 +112,33 @@ export async function runFixtureSuite({ out = null } = {}) {
     return { incidentId: incidents[0].record.incidentId, dedupeCount: incidents[0].record.dedupeCount };
   });
 
+  await record('unchanged_incident_condition_reuses_analysis_without_second_model_call', async () => {
+    const store = createMemoryStore({ now: () => baseNow });
+    await upsertIncident({ store, policies, now: baseNow, actor: 'production-reliability', signal: validIncidentSignal({ fingerprint: 'probe:homepage', signalKey: 'probe:homepage' }) });
+    let calls = 0;
+    const llm = {
+      status: { available: true, provider: 'deepseek', model: 'deepseek-chat', reason: null },
+      provider: 'deepseek',
+      available: () => true,
+      async chat() {
+        calls += 1;
+        return {
+          content: JSON.stringify({
+            analysis: { rootCause: 'Origin returned repeated failures.', impactAssessment: 'Customer homepage unavailable.', severityRecommendation: 'P1', containment: 'Continue bounded monitoring.', prevention: ['Add origin probe alert.'] },
+            proposedAction: { action: 'record_findings', reason: 'Evidence supports deterministic containment.' },
+            confidence: 0.8, evidenceUsed: ['probe:homepage'], needsOwnerApproval: false,
+          }),
+          model: 'deepseek-chat', usage: { promptTokens: 200, completionTokens: 60, totalTokens: 260 }, costUsd: 0, providerCostUsd: 0,
+        };
+      },
+    };
+    const first = await processIncidentQueue({ store, policies, now: baseNow, llmClient: llm, instructionsText: '', env: {}, maxIncidents: 2 });
+    assert(calls === 1 && first[0].modelInvoked === true, 'new condition should invoke model once');
+    const second = await processIncidentQueue({ store, policies, now: new Date(baseNow.getTime() + 20 * 60_000), llmClient: llm, instructionsText: '', env: {}, maxIncidents: 2 });
+    assert(calls === 1 && second[0].duplicatePrevented === true && second[0].modelInvoked === false, 'unchanged condition must reuse previous analysis and emit zero tokens');
+    return { calls, duplicatePrevented: second[0].duplicatePrevented };
+  });
+
   await record('failed_workflow_investigation_and_bounded_retry', async () => {
     const store = createMemoryStore({ now: () => baseNow });
     const workerOk = { available: true, checkedAt: baseNow.toISOString(), databaseMb: 650, databaseBytes: 1, storage: { status: 'ok', warningMb: 900, alarmMb: 1024 }, queues: {}, checkpoints: [{ jobKey: 'geo:precompute:incremental', lastStatus: 'ok', lastCompletedAt: new Date(baseNow.getTime() - 3600_000).toISOString(), updatedAt: new Date(baseNow.getTime() - 3600_000).toISOString() }], sourceHealth: [] };

@@ -24,16 +24,17 @@ async function fetchPublishedManifest(url, fetchImpl = fetch) {
 export async function checkZoningArchiveRefresh({
   manifestUrl = zoningArchiveManifestUrl(),
   fetchImpl = fetch,
+  now = Date.now(),
 } = {}) {
   const source = await checkZoningArchiveSource({ fetchImpl })
   const sourceValid = validateZoningArchiveSource(source)
   const published = await fetchPublishedManifest(manifestUrl, fetchImpl)
   const publishedFingerprint = published.manifest?.sourceFingerprint ?? null
   const changed = !published.available || publishedFingerprint !== source.sourceFingerprint
-  const now = Date.now()
+  const nowMs = Number.isFinite(Number(now)) ? Number(now) : Date.now()
   const sourceModifiedMs = Date.parse(source.sourceModifiedAt)
   const builtAtMs = Date.parse(published.manifest?.builtAt ?? "")
-  const ageDays = (timestamp) => Number.isFinite(timestamp) ? Math.max(0, Math.floor((now - timestamp) / 86400000)) : null
+  const ageDays = (timestamp) => Number.isFinite(timestamp) ? Math.max(0, Math.floor((nowMs - timestamp) / 86400000)) : null
   return {
     schemaVersion: 1,
     mode: "refresh-check",
@@ -53,7 +54,7 @@ export async function checkZoningArchiveRefresh({
       sourceAgeDays: ageDays(sourceModifiedMs),
       publishedBuiltAt: published.manifest?.builtAt ?? null,
       publishedAgeDays: ageDays(builtAtMs),
-      stale: Number.isFinite(sourceModifiedMs) ? now - sourceModifiedMs > ZONING_ARCHIVE.sourceModifiedStaleDays * 86400000 : true,
+      stale: Number.isFinite(sourceModifiedMs) ? nowMs - sourceModifiedMs > ZONING_ARCHIVE.sourceModifiedStaleDays * 86400000 : true,
     },
     unchanged: !changed,
     changed,

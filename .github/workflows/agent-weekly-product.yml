@@ -34,5 +34,5 @@ jobs:
       - name: Install runtime database dependency
         run: npm install --no-audit --no-fund
       - uses: ./.github/actions/setup-opencode
-      - name: Weekly evidence-backed product opportunity report
+      - name: Weekly evidence-backed product opportunity report (unchanged evidence reuses prior findings)
         run: node agents/run.mjs --agent product-growth --trigger schedule --publish --out artifacts/product-growth-report.md

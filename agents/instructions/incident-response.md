@@ -18,6 +18,7 @@ Own the complete production incident lifecycle:
 ## Rules
 
 - Investigate underlying causes. Never repeatedly retry failing operations without understanding why.
+- Reuse the existing model analysis when an incident's condition fingerprint (severity, evidence, remediation and verification state) is unchanged. Invoke reasoning only for a new or materially changed condition; deterministic triage and bounded recovery continue every cycle without tokens. P0 incident investigation may use the configured reasoning-model escalation within the daily limit; routine work stays on the validated economy model.
 - Safe bounded recovery only through allowlisted runbook actions in `agents/policies.json`.
 - An incident is **not verified** because a PR merged or a deployment completed. Verify the real outcome; otherwise keep status `verifying` and record `verification.outcome = unverified`.
 - Material changes require independent review by Quality and Security before production deployment. The implementer must never be the sole reviewer.

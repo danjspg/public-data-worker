@@ -69,7 +69,8 @@
     "maxCallsPerRun": 2,
     "maxCallsPerFingerprintPerDay": 3,
     "estimatedTokensPerCall": 3500,
-    "maxPromptChars": 16000,
+    "maxPromptChars": 9000,
+    "maxSystemPromptChars": 6000,
     "pricingUsdPerMillionTokens": { "input": 0.27, "output": 1.1 },
     "allowOpenAiFallback": false,
     "cooldownMinutesBySeverity": { "P0": 5, "P1": 15, "P2": 60, "amber": 120 },
@@ -100,6 +101,125 @@
       "rateLimitedPolicy": "Skip all model calls; never incur paid overflow.",
       "unavailableAllowancePolicy": "Allow only P0/P1 incident response while allowance cannot be verified; defer discretionary agents."
     }
+  },
+  "operatingModel": {
+    "version": 1,
+    "principle": "24/7 autonomous operational capability, not 24/7 autonomous reasoning. Deterministic monitoring and incident detection remain continuous; scheduled workflows never invoke an LLM merely because they started.",
+    "observationPeriod": {
+      "startDate": "2026-12-28",
+      "days": 7,
+      "endDate": "2027-01-04",
+      "metrics": [
+        "llm_invocations_and_tokens_by_agent",
+        "deterministic_no_op_runs",
+        "duplicate_investigations_prevented",
+        "routine_analysis_vs_autonomous_engineering_consumption",
+        "shared_provider_weekly_allowance_consumption",
+        "incident_detection_and_remediation_effectiveness",
+        "missed_or_delayed_actionable_findings"
+      ],
+      "note": "No further agent optimisation during the observation period unless a material defect is identified. Report measured results separately from estimates against the 28 December 2026 baseline after seven days."
+    },
+    "cadences": {
+      "deterministicIngestionAndMonitoring": "unchanged",
+      "p0p1IncidentDetection": "continuous",
+      "coordinator": "lightweight_deterministic_checks",
+      "autonomousEngineering": "qualifying_incidents_or_approved_tasks",
+      "dataQualityInvestigation": "daily_or_anomaly_triggered",
+      "uiUxReview": "weekly",
+      "seoAndGrowthAnalysis": "weekly",
+      "architectureAndTechnicalDebt": "fortnightly",
+      "strategicReview": "monthly"
+    },
+    "cadenceMapping": {
+      "dataQualityInvestigation": {
+        "agents": ["data-workflow-operations"],
+        "note": "Deterministic workflow/freshness/queue checks remain every 30 minutes; model investigation is anomaly/state-change triggered through qualifying incidents."
+      },
+      "uiUxReview": {
+        "agents": ["quality-security"],
+        "note": "Existing deterministic UI/browser validation workflows are unchanged; weekly independent quality/security review covers consumer-surface findings. No new standing LLM agent was introduced."
+      },
+      "seoAndGrowthAnalysis": {
+        "agents": ["product-growth"],
+        "note": "Weekly Monday report; model reasoning is skipped and prior findings reused when the evidence snapshot is unchanged."
+      },
+      "architectureAndTechnicalDebt": {
+        "agents": ["performance-cost"],
+        "note": "Deterministic performance/cost snapshot remains daily; model review is fortnightly when material state changed, with immediate critical-anomaly escalation."
+      },
+      "strategicReview": {
+        "agents": ["product-growth"],
+        "note": "Monthly strategic view is consolidated into the first weekly product-growth report of each month; no additional standing LLM invocation is added."
+      }
+    },
+    "scheduledModelGates": {
+      "performance-cost": {
+        "daily_review": {
+          "cadence": "fortnightly",
+          "fortnightAnchorDate": "2026-12-28",
+          "anomalyTriggers": true,
+          "stateChangeTriggers": false
+        }
+      },
+      "quality-security": {
+        "daily_review": {
+          "mode": "anomaly_only",
+          "anomalyTriggers": true,
+          "stateChangeTriggers": false
+        },
+        "weekly_review": {
+          "cadence": "weekly",
+          "anomalyTriggers": true,
+          "stateChangeTriggers": false
+        }
+      },
+      "product-growth": {
+        "weekly_product_strategy": {
+          "cadence": "weekly",
+          "anomalyTriggers": true,
+          "stateChangeTriggers": false
+        }
+      }
+    },
+    "incidentInvestigation": {
+      "requireStateChange": true,
+      "reuseExistingModelFindingsWhenUnchanged": true,
+      "maxIncidentsPerCycle": 2,
+      "maxModelCallsPerCondition": 1,
+      "deterministicSufficientCategories": ["workflow_failure"]
+    },
+    "modelTiering": {
+      "economyModel": "opencode-go/deepseek-v4.1-flash",
+      "validation": "Economy model is the validated default for routine bounded JSON tasks.",
+      "escalation": {
+        "enabled": true,
+        "model": "opencode-go/deepseek-v4-pro",
+        "agents": ["incident-response"],
+        "purposes": ["incident_investigation"],
+        "severities": ["P0"],
+        "maxEscalationsPerDay": 1,
+        "reason": "Only a P0 incident investigation may escalate to the reasoning model; all routine scheduled and review work stays on the economy model."
+      }
+    }
+  },
+  "budgetGovernance": {
+    "weeklyAllowanceAllocationPercent": {
+      "ownerDirectedInteractive": 50,
+      "autonomousEngineeringAndRemediation": 25,
+      "scheduledAnalysis": 15,
+      "emergencyReserve": 10
+    },
+    "weeksPerMonth": 4.33,
+    "proxyBasis": "Conservative local token-ledger proxy (monthlyTokenLimit / weeksPerMonth) for autonomous consumption categories. It is not the provider subscription quota, which is only exposed as shared rolling/weekly/monthly percentages.",
+    "enforceScheduledAnalysis": true,
+    "enforceAutonomousEngineering": false,
+    "limitations": [
+      "Provider weekly allowance is observable only as a shared percentage meter across interactive and autonomous usage; interactive/owner-directed consumption cannot be split or read from CI.",
+      "Local daily/monthly API token and estimated-cost ledgers are separate safety caps and are never presented as interactive subscription allowance.",
+      "Category token totals are measured from autonomous agent_usage rows; calls without provider usage are conservatively estimated and labeled estimated, never reported as measured zero.",
+      "The weekly category proxy budgets are derived from the local monthly cap and are configurable; unattended autonomous engineering is advisory to preserve incident remediation capability."
+    ]
   },
   "phase2": {
     "baselineStartDate": "2026-12-28",

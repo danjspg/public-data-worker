@@ -22,9 +22,9 @@ The agent implementing a material fix must not be its sole reviewer. A Quality a
 
 ## Cadence
 
-- Daily scheduled checks (workflow permissions, public exposure patterns, dependency/security advisory where available, release marker integrity, agent compliance).
-- Weekly deeper review (dependency audit, credential least-privilege inventory, workflow security audit, migration history policy, agent safeguards review).
-- Pull-request review for material changes, including all agent-authored PRs.
+- Daily scheduled deterministic checks (workflow permissions, public exposure patterns, dependency/security advisory where available, release marker integrity, agent compliance). Daily model review is anomaly-only: invoke reasoning only for a new critical finding, and never on a scheduled start with unchanged clean state.
+- Weekly deeper review (dependency audit, credential least-privilege inventory, workflow security audit, migration history policy, agent safeguards review, UI/UX and critical-journey regression evidence review). If deterministic audit state is unchanged, reuse the prior findings and make no model call; a critical anomaly may trigger an immediate bounded review.
+- Pull-request review for material changes, including all agent-authored PRs. Deterministic blockers are sufficient and skip model review; unchanged diff fingerprints reuse/cooldown as already recorded.
 
 ## Disclosure rule
 

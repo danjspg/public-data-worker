@@ -244,7 +244,8 @@ export async function runCoordinatorCycle({
     }
 
     const remediationVerification = await verifyPendingWorkflowRemediations({ store, now, githubToken, repo, fetchImpl });
-    const incidentProcessing = await processIncidentQueue({ store, policies, env, now, llmClient, instructionsText, githubToken, repo, fetchImpl, maxIncidents: 2 });
+    const maxIncidents = Number(policies?.operatingModel?.incidentInvestigation?.maxIncidentsPerCycle || 2);
+    const incidentProcessing = await processIncidentQueue({ store, policies, env, now, llmClient, instructionsText, githubToken, repo, fetchImpl, maxIncidents });
 
     const alerts = await evaluateEscalations({ store, policies, now });
     let alertsPublished = 0;
@@ -326,6 +327,25 @@ export async function runCoordinatorCycle({
       completedAt: now.toISOString(),
     });
 
+    const llmInvocations = incidentProcessing.filter((entry) => entry.modelInvoked).length;
+    const duplicateInvestigationsPrevented = incidentProcessing.reduce((sum, entry) => sum + (entry.duplicatePrevented ? 1 : 0), 0);
+    const actionableOutcomes = staleRuns.length
+      + heartbeatCheck.findings.length
+      + heartbeatCheck.recovered.length
+      + mergedIncidents.length
+      + conflicts.length
+      + (bulkChanged ? 1 : 0)
+      + remediationVerification.length
+      + incidentProcessing.filter((entry) => entry.actionable || entry.modelInvoked).length
+      + (engineeringDispatch?.dispatched?.length || 0)
+      + alertsPublished;
+    const runtime = {
+      llmInvocations,
+      deterministicNoOp: llmInvocations === 0 && actionableOutcomes === 0,
+      duplicateInvestigationsPrevented,
+      actionableOutcomes,
+    };
+
     return {
       skipped: false,
       staleRunsRecovered: staleRuns.length,
@@ -340,6 +360,7 @@ export async function runCoordinatorCycle({
       alerts,
       alertsPublished,
       scorecard,
+      runtime,
       markdown: renderScorecardMarkdown(scorecard),
       counts: {
         openIncidents: scorecard.incidents.openCount,

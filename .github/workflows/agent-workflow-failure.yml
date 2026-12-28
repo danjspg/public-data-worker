@@ -93,8 +93,6 @@ jobs:
       WORKER_DATABASE_URL: ${{ secrets.WORKER_DATABASE_URL }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-      OPENCODE_CREDENTIAL_EXPIRES_AT: ${{ vars.OPENCODE_CREDENTIAL_EXPIRES_AT }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -102,6 +100,5 @@ jobs:
           node-version: 22
       - name: Install runtime database dependency
         run: npm install --no-audit --no-fund
-      - uses: ./.github/actions/setup-opencode
-      - name: Investigate failed workflow within the deterministic agent cycle
+      - name: Investigate failed workflow deterministically (no LLM invocation on workflow start)
         run: node agents/run.mjs --agent data-workflow-operations --trigger workflow_run_failure

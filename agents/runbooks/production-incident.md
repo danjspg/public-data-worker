@@ -15,7 +15,7 @@
 1. Coordinator assigns exactly one accountable owner (`incident-response`) and consolidates related symptoms into one incident.
 2. Acknowledgement sets `acknowledgedAt`; status moves to `investigating`.
 3. Evidence is sanitised and kept in private Worker Postgres. Never place logs, raw IPs, customer data or secrets in public issues/PRs.
-4. DeepSeek reasoning is invoked only when credential/budget/cooldown allow. It may propose only allowlisted actions; deterministic code validates and refuses unsafe actions.
+4. DeepSeek reasoning is invoked only when credential/budget/cooldown allow and the incident condition is new or materially changed. An unchanged condition reuses the existing analysis with zero tokens; deterministic triage and containment checks still run. Routine work uses the validated economy model; only P0 incident investigation may escalate within the daily limit. It may propose only allowlisted actions; deterministic code validates and refuses unsafe actions.
 5. Safe containment:
    - `pause_bulk_processing` is permitted only for a P0/P1 red incident.
    - `retry_workflow` only for allowlisted idempotent workflows and only when bounded retry limits apply.
