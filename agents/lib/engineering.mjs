@@ -366,10 +366,12 @@ export async function dispatchEngineeringTask({
     if (!response || response.ok !== true) {
       let responseText = '';
       try { responseText = typeof response?.text === 'function' ? await response.text() : ''; } catch { responseText = ''; }
-      const acceptedPermissions = response?.headers?.get?.('x-accepted-github-permissions') || null;
-      const diagnostic = redactString(String(responseText || '').replace(/\s+/g, ' ')).slice(0, 220);
+      let acceptedPermissions = null;
+      try { acceptedPermissions = response?.headers?.get?.('x-accepted-github-permissions') || null; } catch { acceptedPermissions = null; }
+      const diagnostic = redactString(String(responseText || '').replace(/\s+/g, ' ')).slice(0, 300);
       const error = new Error(`dispatch HTTP ${response?.status || 'unknown'}${diagnostic ? `: ${diagnostic}` : ''}${acceptedPermissions ? ` [accepted-permissions=${acceptedPermissions}]` : ''}`);
       error.httpStatus = response?.status || null;
+      error.dispatchDiagnostic = { status: response?.status || null, body: diagnostic, acceptedPermissions };
       throw error;
     }
     current.dispatch = { ...attempt, dispatched: true, lastResult: 'dispatched', lastSuccessAt: now.toISOString(), lastReason: null, repo: current.repo };
@@ -381,13 +383,16 @@ export async function dispatchEngineeringTask({
   } catch (error) {
     const status = Number(error.httpStatus || 0);
     const authFailure = [401, 403, 404].includes(status);
+    const diagnostic = error.dispatchDiagnostic
+      ? `HTTP ${error.dispatchDiagnostic.status}; accepted-permissions=${error.dispatchDiagnostic.acceptedPermissions || 'unknown'}; response=${error.dispatchDiagnostic.body || ''}`
+      : null;
     current.dispatch = {
       ...attempt,
       dispatched: false,
       lastResult: 'dispatch_failed',
       lastReason: `dispatch_failed:${redactString(error.message).slice(0, 160)}`,
       ownerActionRequired: current.repo === PRIVATE_ENGINEERING_REPO && authFailure,
-      detail: authFailure ? 'Check the narrowly scoped dispatch token permissions (Actions read/write and Metadata read); coding agent never receives this token.' : null,
+      detail: diagnostic || (authFailure ? 'Check the narrowly scoped dispatch token permissions (Actions read/write and Metadata read); coding agent never receives this token.' : null),
     };
     current.status = 'awaiting_dispatch';
     current.updatedAt = now.toISOString();
