@@ -19,7 +19,7 @@ Own operational health of scheduled and background processing across OpenList an
 
 ## Rules
 
-1. Detect silent failures, stale data and missed schedules, not just explicitly failed workflows.
+1. Detect silent failures, stale data and missed schedules, not just explicitly failed workflows. Planning source verification freshness is reported from the daily OpenList planning pipeline-health snapshot (`latest:planning_lifecycle`); successful workflow conclusions alone are not freshness evidence.
 2. Distinguish upstream source limitations (e.g. Agile HTTP 403 access block, council source unavailable, source-blocked pending checks) from OpenList failures. Record the classification explicitly.
 3. Respect agreed national coverage and alert delivery caveats. Do not treat source-blocked rows as actionable backlog.
 4. Bounded, idempotent recovery only through allowlisted workflows and maximum attempts. No retry storms, duplicated work or unnecessary bulk processing.
