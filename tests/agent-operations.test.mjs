@@ -366,7 +366,7 @@ test('Hybrid planning map archive scorecard metric enforces green, amber and red
     tile: { ok: true, invalid: false, status: 200, bytes: 12345, latencyMs: 45, error: null },
     overlay: { present: true, generation: 'po-20261227-bbbbbbbbbbbb', builtAt: '2026-12-27T15:45:00.000Z', ageMinutes: 15, maxExpectedLagMinutes: 45, stale: false },
     metadata: { available: true, disabled: false, status: 200, latencyMs: 180, parityOk: true, parityFailure: false, latencyRed: false, latencyOk: true, error: null },
-    refreshWorkflow: { available: true, active: false, latestFailed: false, stale: false, latestRun: { conclusion: 'success' }, lastSuccessAt: '2026-12-27T15:50:00.000Z', lastSuccessAgeMinutes: 10, recentFailureCount: 0, recentRunCount: 20 },
+    refreshWorkflow: { available: true, active: false, latestFailed: false, stale: false, latestRun: { conclusion: 'success' }, lastSuccessAt: '2026-12-27T15:50:00.000Z', lastSuccessAgeMinutes: 10, recentFailureCount: 2, consecutiveFailureCount: 0, recentRunCount: 20 },
     fallbackUsage: { available: true, loadedCount: 96, fallbackCount: 0, parityFailureCount: 0, fallbackRatePct: 0, checkedAt: now.toISOString(), error: null },
     loadReduction: { available: true, windowHours: 24, hybridLoadedViews: 96, legacyBoundaryGeometryRequestsAvoided: 96, legacyFallbackRequests: 0, fallbackRatePct: 0, method: 'One compact batched metadata lookup plus immutable cached PMTiles tiles replaces a per-viewport legacy geometry request.' },
     parity: { reconciliationPassed: true, apasGated: true, metadataParityOk: true, metadataParityFailure: false, clientParityFailureCount: 0 },
@@ -398,7 +398,8 @@ test('Hybrid planning map archive scorecard metric enforces green, amber and red
   assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ fallbackUsage: { available: true, loadedCount: 98, fallbackCount: 2, parityFailureCount: 0, fallbackRatePct: 2 } }), { now }).status, 'amber');
   assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ fallbackUsage: { available: false, error: 'client_telemetry_not_configured' } }), { now }).status, 'amber');
   assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ loadReduction: { available: false } }), { now }).reason, 'load_reduction_telemetry_unavailable');
-  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ refreshWorkflow: { ...snapshot().refreshWorkflow, recentFailureCount: 1 } }), { now }).status, 'amber');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ refreshWorkflow: { ...snapshot().refreshWorkflow, recentFailureCount: 3, consecutiveFailureCount: 0 } }), { now }).status, 'green');
+  assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ refreshWorkflow: { ...snapshot().refreshWorkflow, recentFailureCount: 1, consecutiveFailureCount: 1 } }), { now }).status, 'amber');
   assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ manifest: { ...snapshot().manifest, coverage: { ...snapshot().manifest.coverage, exportedApplicationCount: 0 } }, parity: { ...snapshot().parity, reconciliationPassed: false } }), { now }).reason.includes('boundary_coverage_unavailable'), true);
   assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ refreshWorkflow: { ...snapshot().refreshWorkflow, latestFailed: true, stale: true } }), { now }).status, 'amber');
   assert.equal(evaluatePlanningMapArchiveHealth(snapshot({ cost: { ...snapshot().cost, withinExpectedAllowance: false, reason: 'retained_storage_exceeds_expected_free_allowance' } }), { now }).status, 'amber');
