@@ -244,6 +244,10 @@ export function evaluatePlanningMapArchiveHealth(snapshot, { now = new Date(), e
   const parity = snapshot?.parity || {};
   const fallback = snapshot?.fallbackUsage || {};
   const cost = snapshot?.cost || {};
+  const coverage = snapshot?.manifest?.coverage || {};
+  const loadReduction = snapshot?.loadReduction || {};
+  const builtMs = parseDate(snapshot?.manifest?.builtAt);
+  const generationAgeHours = builtMs === null ? null : Math.round(Math.max(0, (now.getTime() - builtMs) / 3600000) * 10) / 10;
   const base = {
     available: snapshot?.available !== false,
     checkedAt: snapshot?.checkedAt || null,
@@ -253,9 +257,17 @@ export function evaluatePlanningMapArchiveHealth(snapshot, { now = new Date(), e
     overlayGeneration: snapshot?.manifest?.overlay?.generation || null,
     builtAt: snapshot?.manifest?.builtAt || null,
     sourceCutoffAt: snapshot?.manifest?.sourceCutoffAt || null,
+    generationAgeHours,
     archiveSha256: snapshot?.manifest?.archiveSha256 || null,
     archiveBytes: snapshot?.manifest?.archiveBytes ?? null,
     overlayBytes: snapshot?.manifest?.overlay?.bytes ?? null,
+    coverage: {
+      reconciliationPassed: parity.reconciliationPassed === true,
+      activeApplicationCount: coverage.activeApplicationCount ?? null,
+      exportedApplicationCount: coverage.exportedApplicationCount ?? null,
+      excludedAuthorityCount: coverage.excludedAuthorityCount ?? null,
+      excludedAuthorities: Array.isArray(coverage.excludedAuthorities) ? coverage.excludedAuthorities : [],
+    },
     consecutiveCoreFailures: Number(snapshot?.consecutiveCoreFailures || 0),
     probes: {
       manifest: {
@@ -300,6 +312,8 @@ export function evaluatePlanningMapArchiveHealth(snapshot, { now = new Date(), e
       stale: refresh.stale === true,
       lastSuccessAt: refresh.lastSuccessAt || null,
       lastSuccessAgeMinutes: refresh.lastSuccessAgeMinutes ?? null,
+      recentFailureCount: Number.isInteger(refresh.recentFailureCount) ? refresh.recentFailureCount : null,
+      recentRunCount: Number.isInteger(refresh.recentRunCount) ? refresh.recentRunCount : null,
     },
     parity: {
       reconciliationPassed: parity.reconciliationPassed === true,
@@ -310,10 +324,22 @@ export function evaluatePlanningMapArchiveHealth(snapshot, { now = new Date(), e
     },
     fallbackUsage: {
       available: fallback.available === true,
+      loadedCount: fallback.loadedCount ?? null,
       fallbackCount: fallback.fallbackCount ?? null,
       parityFailureCount: fallback.parityFailureCount ?? null,
+      fallbackRatePct: fallback.fallbackRatePct ?? null,
       checkedAt: fallback.checkedAt || null,
       error: fallback.error || null,
+    },
+    loadReduction: {
+      available: loadReduction.available === true,
+      windowHours: loadReduction.windowHours ?? 24,
+      hybridLoadedViews: loadReduction.hybridLoadedViews ?? null,
+      legacyBoundaryGeometryRequestsAvoided: loadReduction.legacyBoundaryGeometryRequestsAvoided ?? null,
+      legacyFallbackRequests: loadReduction.legacyFallbackRequests ?? null,
+      fallbackRatePct: loadReduction.fallbackRatePct ?? fallback.fallbackRatePct ?? null,
+      method: loadReduction.method || null,
+      error: loadReduction.error || fallback.error || null,
     },
     cost: {
       storageBytesUpperBound: cost.storageBytesUpperBound ?? null,
@@ -335,6 +361,7 @@ export function evaluatePlanningMapArchiveHealth(snapshot, { now = new Date(), e
       generation: base.generation,
       overlayGeneration: base.overlayGeneration,
       builtAt: base.builtAt,
+      generationAgeHours: base.generationAgeHours,
       archiveBytes: base.archiveBytes,
       manifestOk: base.probes.manifest.ok,
       manifestValid: base.probes.manifest.valid,
@@ -350,11 +377,20 @@ export function evaluatePlanningMapArchiveHealth(snapshot, { now = new Date(), e
       refreshWorkflowAvailable: base.refreshWorkflow.available,
       refreshWorkflowFailed: base.refreshWorkflow.latestFailed,
       refreshWorkflowStale: base.refreshWorkflow.stale,
+      refreshFailureCount24h: base.refreshWorkflow.recentFailureCount,
       fallbackUsageAvailable: base.fallbackUsage.available,
+      fallbackLoadedCount: base.fallbackUsage.loadedCount,
       fallbackCount: base.fallbackUsage.fallbackCount,
+      fallbackRatePct: base.fallbackUsage.fallbackRatePct,
       parityFailureCount: base.parity.clientParityFailureCount,
       reconciliationPassed: base.parity.reconciliationPassed,
+      boundaryCoverageActiveApplications: base.coverage.activeApplicationCount,
+      boundaryCoverageExportedApplications: base.coverage.exportedApplicationCount,
+      boundaryCoverageExcludedAuthorities: base.coverage.excludedAuthorities,
       apasGated: base.parity.apasGated,
+      loadReductionAvailable: base.loadReduction.available,
+      hybridLoadedViews24h: base.loadReduction.hybridLoadedViews,
+      legacyBoundaryGeometryRequestsAvoided24h: base.loadReduction.legacyBoundaryGeometryRequestsAvoided,
       storageGiB: base.cost.storageGiB,
       costsWithinExpectedAllowance: base.cost.withinExpectedAllowance,
       sharedBucket: base.cost.sharedBucket,
@@ -381,11 +417,14 @@ export function evaluatePlanningMapArchiveHealth(snapshot, { now = new Date(), e
   else if (!manifest.valid) warnings.push('manifest_invalid');
   if (!tile.ok) warnings.push(tile.error ? `base_tile_probe_failed:${tile.error}` : 'base_tile_probe_failed');
   if (base.parity.reconciliationPassed !== true) warnings.push('archive_reconciliation_failed');
+  if (base.coverage.exportedApplicationCount === null || base.coverage.exportedApplicationCount <= 0) warnings.push('boundary_coverage_unavailable');
   if (base.parity.apasGated !== true) warnings.push('apas_licensing_gate_not_applied');
   if (refresh.available !== true) warnings.push('refresh_workflow_status_unavailable');
   else {
     if (refresh.latestFailed === true) warnings.push('refresh_workflow_failed');
     if (refresh.stale === true) warnings.push('refresh_check_stale');
+    if (!Number.isInteger(refresh.recentFailureCount)) warnings.push('refresh_failure_telemetry_unavailable');
+    else if (refresh.recentFailureCount > 0) warnings.push(`refresh_failures_recent:${refresh.recentFailureCount}`);
   }
   if (base.overlay.stale === true) warnings.push('overlay_generation_stale');
   if (!metadataProbe.available) {
@@ -398,6 +437,7 @@ export function evaluatePlanningMapArchiveHealth(snapshot, { now = new Date(), e
   if (!base.fallbackUsage.available) warnings.push(base.fallbackUsage.error ? `fallback_usage_unavailable:${base.fallbackUsage.error}` : 'fallback_usage_unavailable');
   else if ((base.fallbackUsage.fallbackCount ?? 0) > 0) warnings.push(`hybrid_fallback_used:${base.fallbackUsage.fallbackCount}`);
   if (base.fallbackUsage.available && (base.fallbackUsage.parityFailureCount ?? 0) > 0) warnings.push(`client_parity_failures:${base.fallbackUsage.parityFailureCount}`);
+  if (base.fallbackUsage.available && !base.loadReduction.available) warnings.push('load_reduction_telemetry_unavailable');
   if (base.cost.available === false) warnings.push('cost_allowance_unavailable');
   else if (base.cost.withinExpectedAllowance !== true) warnings.push(base.cost.reason || 'unexpected_planning_map_archive_cost_growth');
   if (base.cost.incrementalServing === null || base.cost.incrementalServing === undefined) warnings.push('incremental_serving_cost_model_unavailable');
@@ -1616,10 +1656,12 @@ export function renderScorecardMarkdown(scorecard) {
     '',
     '## Hybrid planning map archive',
     '',
-    `- Status: **${icon(scorecard.planningMapArchive?.status || 'amber')}**; checked ${scorecard.planningMapArchive?.checkedAt || 'never'} (${scorecard.planningMapArchive?.evidenceAgeHours ?? 'n/a'}h old)${scorecard.planningMapArchive?.reason ? `; reason: ${scorecard.planningMapArchive.reason}` : ''}`,
+    `- Status: **${icon(scorecard.planningMapArchive?.status || 'amber')}**; checked ${scorecard.planningMapArchive?.checkedAt || 'never'} (${scorecard.planningMapArchive?.evidenceAgeHours ?? 'n/a'}h old); generation age ${scorecard.planningMapArchive?.generationAgeHours ?? 'n/a'}h${scorecard.planningMapArchive?.reason ? `; reason: ${scorecard.planningMapArchive.reason}` : ''}`,
     `- Generations: base ${scorecard.planningMapArchive?.generation || 'unavailable'}, overlay ${scorecard.planningMapArchive?.overlayGeneration || '(none)'}; built ${scorecard.planningMapArchive?.builtAt || 'unavailable'}; source cutoff ${scorecard.planningMapArchive?.sourceCutoffAt || 'unavailable'}`,
+    `- Boundary coverage/reconciliation: exported ${scorecard.planningMapArchive?.coverage?.exportedApplicationCount ?? 'n/a'} of ${scorecard.planningMapArchive?.coverage?.activeApplicationCount ?? 'n/a'} active applications; excluded authorities ${(scorecard.planningMapArchive?.coverage?.excludedAuthorities || []).join(', ') || '(none)'}; reconciliation passed=${scorecard.planningMapArchive?.coverage?.reconciliationPassed}${scorecard.planningMapArchive?.parity?.apasGated !== undefined ? `; APAS gated=${scorecard.planningMapArchive.parity.apasGated}` : ''}`,
     `- Probes: manifest ${scorecard.planningMapArchive?.probes?.manifest?.ok ? 'OK' : 'FAIL'} (valid=${scorecard.planningMapArchive?.probes?.manifest?.valid}); base tile ${scorecard.planningMapArchive?.probes?.baseTile?.ok ? `OK (${scorecard.planningMapArchive.probes.baseTile.bytes ?? 'n/a'} bytes)` : 'FAIL'}; metadata ${scorecard.planningMapArchive?.probes?.metadata?.available ? `OK (${scorecard.planningMapArchive.probes.metadata.latencyMs ?? 'n/a'} ms, parity=${scorecard.planningMapArchive.probes.metadata.parityOk})` : (scorecard.planningMapArchive?.probes?.metadata?.disabled ? 'disabled by feature flag' : 'FAIL')}; consecutive core failures ${scorecard.planningMapArchive?.consecutiveCoreFailures ?? 0}`,
-    `- Freshness/fallback: overlay ${scorecard.planningMapArchive?.overlay?.present ? `${scorecard.planningMapArchive.overlay.ageMinutes ?? 'n/a'} min old` : 'none'} (stale=${scorecard.planningMapArchive?.overlay?.stale}); refresh workflow ${scorecard.planningMapArchive?.refreshWorkflow?.available ? `${scorecard.planningMapArchive.refreshWorkflow.latestFailed ? 'latest failed' : 'available'} (last success ${scorecard.planningMapArchive.refreshWorkflow.lastSuccessAt || 'never'}, stale=${scorecard.planningMapArchive.refreshWorkflow.stale})` : 'unavailable'}; fallback usage ${scorecard.planningMapArchive?.fallbackUsage?.available ? `${scorecard.planningMapArchive.fallbackUsage.fallbackCount ?? 'n/a'} fallback(s), ${scorecard.planningMapArchive.parity?.clientParityFailureCount ?? 'n/a'} parity failure(s)` : `unavailable (${scorecard.planningMapArchive?.fallbackUsage?.error || 'not configured'})`}`,
+    `- Freshness/fallback: overlay ${scorecard.planningMapArchive?.overlay?.present ? `${scorecard.planningMapArchive.overlay.ageMinutes ?? 'n/a'} min old` : 'none'} (stale=${scorecard.planningMapArchive?.overlay?.stale}); refresh workflow ${scorecard.planningMapArchive?.refreshWorkflow?.available ? `${scorecard.planningMapArchive.refreshWorkflow.latestFailed ? 'latest failed' : 'available'} (last success ${scorecard.planningMapArchive.refreshWorkflow.lastSuccessAt || 'never'}, stale=${scorecard.planningMapArchive.refreshWorkflow.stale}, failures 24h=${scorecard.planningMapArchive.refreshWorkflow.recentFailureCount ?? 'n/a'})` : 'unavailable'}; fallback usage ${scorecard.planningMapArchive?.fallbackUsage?.available ? `${scorecard.planningMapArchive.fallbackUsage.fallbackCount ?? 'n/a'} fallback(s) across ${(scorecard.planningMapArchive.fallbackUsage.loadedCount ?? 0) + (scorecard.planningMapArchive.fallbackUsage.fallbackCount ?? 0)} outcome(s) (rate ${scorecard.planningMapArchive.fallbackUsage.fallbackRatePct ?? 'n/a'}%), ${scorecard.planningMapArchive.parity?.clientParityFailureCount ?? 'n/a'} parity failure(s)` : `unavailable (${scorecard.planningMapArchive?.fallbackUsage?.error || 'not configured'})`}`,
+    `- Supabase load reduction (24h): ${scorecard.planningMapArchive?.loadReduction?.available ? `${scorecard.planningMapArchive.loadReduction.hybridLoadedViews ?? 'n/a'} hybrid-loaded views -> ${scorecard.planningMapArchive.loadReduction.legacyBoundaryGeometryRequestsAvoided ?? 'n/a'} legacy boundary geometry request(s) avoided; ${scorecard.planningMapArchive.loadReduction.legacyFallbackRequests ?? 'n/a'} fallback(s); fallback rate ${scorecard.planningMapArchive.loadReduction.fallbackRatePct ?? 'n/a'}%` : `unavailable (${scorecard.planningMapArchive?.loadReduction?.error || 'not configured'})`}`,
     `- Cost: estimated retained storage ${scorecard.planningMapArchive?.cost?.storageGiB ?? 'n/a'} GiB in shared bucket ${scorecard.planningMapArchive?.cost?.sharedBucket || 'openlist-property-boundaries'} (prefix ${scorecard.planningMapArchive?.cost?.archivePrefix || 'planning-boundaries/'}, shared with ${(scorecard.planningMapArchive?.cost?.sharedWith || ['property-boundaries', 'zoning']).join(', ')}); within expected allowance=${scorecard.planningMapArchive?.cost?.withinExpectedAllowance}; incremental serving monitored=${Boolean(scorecard.planningMapArchive?.cost?.incrementalServing)}`,
     '',
     '## Monitoring blind spots',
