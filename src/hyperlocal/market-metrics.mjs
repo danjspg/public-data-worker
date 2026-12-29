@@ -2,9 +2,14 @@
 // data worker. Keep this file byte-identical with
 // public-data-worker/src/hyperlocal/market-metrics.mjs.
 
-export const HYPERLOCAL_BASIS_VERSION = "hyperlocal-v1-full-market-vat-range"
+export const HYPERLOCAL_BASIS_VERSION = "hyperlocal-v2-full-market-vat-range-min10"
 export const HYPERLOCAL_MIN_COVERAGE = 0.95
-export const HYPERLOCAL_MIN_COMPARABLE = { street: 5, estate: 5, town: 24, locality: 5 }
+// Descriptive evidence (latest sale, recorded volume, sale rows) remains
+// visible at any sample size. Adjusted medians and price rankings need a
+// stable cohort: at least 10 comparable sales for street/estate/locality
+// cohorts (24 for towns). Below 12 comparable sales the published value is
+// still labelled as a small sample.
+export const HYPERLOCAL_MIN_COMPARABLE = { street: 10, estate: 10, town: 24, locality: 10 }
 export const HYPERLOCAL_MIN_SPLIT_COMPARABLE = 8
 export const HYPERLOCAL_MIN_SHARE_CLASSIFIED = 24
 export const HYPERLOCAL_MIN_SHARE_COVERAGE = 0.8
@@ -229,7 +234,9 @@ export function buildRepeatSalePairTokens(sales, options = {}) {
       const end = comparablePriceBounds(later)
       if (!start || !end) continue
       const days = (Date.parse(later.date_of_sale + "T12:00:00Z") - Date.parse(earlier.date_of_sale + "T12:00:00Z")) / 86_400_000
-      if (!Number.isFinite(days) || days < 180) continue
+      // Require a full year between sales: shorter flips and refurbishments
+      // annualise too aggressively and are rarely comparable transactions.
+      if (!Number.isFinite(days) || days < 365) continue
       const startMid = (start.low + start.high) / 2
       const endMid = (end.low + end.high) / 2
       if (!(startMid > 0) || !(endMid > 0)) continue

@@ -22,10 +22,10 @@ const sale = (overrides = {}) => ({
 })
 
 test("shared hyperlocal metrics module matches the app source file byte-for-byte", () => {
-  const content = readFileSync(new URL("../src/hyperlocal/market-metrics.mjs", import.meta.url), "utf8")
+  const content = readFileSync(new URL("../src/hyperlocal/market-metrics.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n")
   assert.equal(
     createHash("sha256").update(content).digest("hex"),
-    "429e562e8b92a3606857baed7c66ff695be63df0b32f40c0f79f0656951bf53f",
+    "f3b06624fa8194c02aa5ae1eaa1c07d2989a623af6c7185839df8b2701b6f228",
     "shared hyperlocal metrics module drifted from OpenList lib/ppr-hyperlocal-metrics.mjs",
   )
   const appPath = process.env.OPENLIST_HYPERLOCAL_METRICS_PATH
@@ -34,8 +34,9 @@ test("shared hyperlocal metrics module matches the app source file byte-for-byte
 })
 
 test("hyperlocal profiles exclude non-market records and apply conservative thresholds", () => {
+  const cleanSales = Array.from({ length: 10 }, (_, index) => sale({ id: `s-${index}`, date_of_sale: "2026-03-01", price_eur: 300000 + index * 2000 }))
   const sales = [
-    ...Array.from({ length: 6 }, (_, index) => sale({ id: `s-${index}`, date_of_sale: "2026-03-01", price_eur: 300000 + index * 2000 })),
+    ...cleanSales,
     sale({ id: "nonmarket", date_of_sale: "2026-03-02", price_eur: 1, not_full_market_price: true }),
     sale({ id: "missing", date_of_sale: "2026-03-03", price_eur: 9000000, not_full_market_price: null }),
   ]
@@ -43,7 +44,8 @@ test("hyperlocal profiles exclude non-market records and apply conservative thre
   assert.equal(payload.basisVersion, HYPERLOCAL_BASIS_VERSION)
   assert.equal(payload.period12.publishable, false, "coverage below 95% must suppress the median")
   assert.equal(payload.period12.medianLow, null)
-  assert.equal(summarizePeriod(sales.slice(0, 6), { asOf: "2026-06-30", months: 12, scopeType: "street" }).publishable, true)
+  assert.equal(summarizePeriod(cleanSales, { asOf: "2026-06-30", months: 12, scopeType: "street" }).publishable, true)
+  assert.equal(summarizePeriod(cleanSales.slice(0, 9), { asOf: "2026-06-30", months: 12, scopeType: "street" }).publishable, false)
 })
 
 test("repeat sale pair tokens deduplicate separate properties and need eight pairs", () => {
