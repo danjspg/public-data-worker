@@ -13,6 +13,7 @@ import {
   buildAnnualRows,
   buildHyperlocalProfilePayload,
   buildRepeatSalePairTokens,
+  meetsHyperlocalAnalysisThreshold,
   monthsBeforeDate,
   summarizePeriod,
   summarizeRepeatSalePairTokens,
@@ -304,6 +305,9 @@ function comparisonMeta(profile) {
     publishable: Boolean(period.publishable),
     registeredCount: period.registeredCount,
     comparableCount: period.comparableCount,
+    coverage: Number(period.coverage),
+    medianLow: period.medianLow ?? null,
+    medianHigh: period.medianHigh ?? null,
     smallSample: Boolean(period.smallSample),
   })
   return {
@@ -399,11 +403,12 @@ function buildComparisonSnapshots(metas, townProfiles, generatedAt, asOf) {
     const [county, townSlug] = rootKey.split(":")
     const town = townProfiles.find(item => item.county === county && item.slug === townSlug)
     if (!town) continue
+    const analysisEligible = (meta, key) => meetsHyperlocalAnalysisThreshold(meta[key], meta.scope_type)
     let periodMonths = 12
-    let eligible = candidates.filter(meta => meta.period12.publishable)
+    let eligible = candidates.filter(meta => analysisEligible(meta, "period12"))
     if (eligible.length < 2) {
       periodMonths = 36
-      eligible = candidates.filter(meta => meta.period36.publishable)
+      eligible = candidates.filter(meta => analysisEligible(meta, "period36"))
     }
     if (eligible.length < 2) continue
     const key = periodMonths === 12 ? "period12" : "period36"

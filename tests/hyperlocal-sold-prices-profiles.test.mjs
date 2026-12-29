@@ -4,8 +4,12 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 import {
   HYPERLOCAL_BASIS_VERSION,
+  HYPERLOCAL_MIN_ANALYSIS_COMPARABLE,
+  HYPERLOCAL_MIN_COMPARABLE,
+  buildAnnualRows,
   buildHyperlocalProfilePayload,
   buildRepeatSalePairTokens,
+  meetsHyperlocalAnalysisThreshold,
   summarizePeriod,
   summarizeRepeatSalePairTokens,
 } from "../src/hyperlocal/market-metrics.mjs"
@@ -22,10 +26,10 @@ const sale = (overrides = {}) => ({
 })
 
 test("shared hyperlocal metrics module matches the app source file byte-for-byte", () => {
-  const content = readFileSync(new URL("../src/hyperlocal/market-metrics.mjs", import.meta.url), "utf8")
+  const content = readFileSync(new URL("../src/hyperlocal/market-metrics.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n")
   assert.equal(
     createHash("sha256").update(content).digest("hex"),
-    "429e562e8b92a3606857baed7c66ff695be63df0b32f40c0f79f0656951bf53f",
+    "4296bb99f454eabbe3192660f69e083bbfd31b34e1bec255b0265eba8bb667fb",
     "shared hyperlocal metrics module drifted from OpenList lib/ppr-hyperlocal-metrics.mjs",
   )
   const appPath = process.env.OPENLIST_HYPERLOCAL_METRICS_PATH
@@ -34,8 +38,9 @@ test("shared hyperlocal metrics module matches the app source file byte-for-byte
 })
 
 test("hyperlocal profiles exclude non-market records and apply conservative thresholds", () => {
+  const cleanSales = Array.from({ length: 10 }, (_, index) => sale({ id: `s-${index}`, date_of_sale: "2026-03-01", price_eur: 300000 + index * 2000 }))
   const sales = [
-    ...Array.from({ length: 6 }, (_, index) => sale({ id: `s-${index}`, date_of_sale: "2026-03-01", price_eur: 300000 + index * 2000 })),
+    ...cleanSales,
     sale({ id: "nonmarket", date_of_sale: "2026-03-02", price_eur: 1, not_full_market_price: true }),
     sale({ id: "missing", date_of_sale: "2026-03-03", price_eur: 9000000, not_full_market_price: null }),
   ]
@@ -43,7 +48,24 @@ test("hyperlocal profiles exclude non-market records and apply conservative thre
   assert.equal(payload.basisVersion, HYPERLOCAL_BASIS_VERSION)
   assert.equal(payload.period12.publishable, false, "coverage below 95% must suppress the median")
   assert.equal(payload.period12.medianLow, null)
-  assert.equal(summarizePeriod(sales.slice(0, 6), { asOf: "2026-06-30", months: 12, scopeType: "street" }).publishable, true)
+  const ten = summarizePeriod(cleanSales, { asOf: "2026-06-30", months: 12, scopeType: "street" })
+  const nine = summarizePeriod(cleanSales.slice(0, 9), { asOf: "2026-06-30", months: 12, scopeType: "street" })
+  const eight = summarizePeriod(cleanSales.slice(0, 8), { asOf: "2026-06-30", months: 12, scopeType: "street" })
+  const six = summarizePeriod(cleanSales.slice(0, 6), { asOf: "2026-06-30", months: 12, scopeType: "street" })
+  assert.equal(ten.publishable, true)
+  assert.equal(nine.publishable, true, "descriptive street medians publish from 7 comparable sales")
+  assert.equal(eight.publishable, true)
+  assert.equal(eight.smallSample, true, "7-11 sale descriptive medians are labelled small sample")
+  assert.equal(six.publishable, false)
+  assert.equal(meetsHyperlocalAnalysisThreshold(nine, "street"), false, "analysis retains the 10-sale minimum")
+  assert.equal(meetsHyperlocalAnalysisThreshold(ten, "street"), true)
+  assert.deepEqual(HYPERLOCAL_MIN_COMPARABLE, { street: 7, estate: 7, town: 24, locality: 10 })
+  assert.deepEqual(HYPERLOCAL_MIN_ANALYSIS_COMPARABLE, { street: 10, estate: 10, town: 24, locality: 10 })
+  const annualTen = buildAnnualRows(cleanSales.map((item, index) => ({ ...item, date_of_sale: "2025-05-01", id: `annual-${index}` })), { asOf: "2026-06-30", scopeType: "street" })
+  const annualNine = buildAnnualRows(cleanSales.slice(0, 9).map((item, index) => ({ ...item, date_of_sale: "2025-05-01", id: `annual-thin-${index}` })), { asOf: "2026-06-30", scopeType: "street" })
+  assert.ok(annualTen[0].low !== null)
+  assert.equal(annualNine[0].low, null, "annual trend medians use the stricter analysis threshold")
+  assert.ok(annualNine[0].registered !== null, "recorded annual evidence remains visible")
 })
 
 test("repeat sale pair tokens deduplicate separate properties and need eight pairs", () => {

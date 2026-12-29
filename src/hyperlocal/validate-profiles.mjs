@@ -1,5 +1,7 @@
 // Read-only validation and coverage report for the hyperlocal Sold Prices read
 // models. Emits aggregate counts and representative market labels only.
+import { HYPERLOCAL_MIN_ANALYSIS_COMPARABLE, meetsHyperlocalAnalysisThreshold } from "./market-metrics.mjs"
+
 const url = String(process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/$/, "")
 const key = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "")
 if (!url || !key) throw new Error("Missing Supabase service role configuration")
@@ -89,10 +91,15 @@ for (const profile of profiles) {
   if (payload.period12.smallSample || payload.period36.smallSample) smallSample += 1
   if (profile.coordinate_basis === "sale_coordinates_reliable" || profile.coordinate_basis === "independent_geography_reviewed") reliable += 1
   const annual = Array.isArray(payload.annual) ? payload.annual : []
+  const minAnnualComparable = HYPERLOCAL_MIN_ANALYSIS_COMPARABLE[profile.scope_type] ?? HYPERLOCAL_MIN_ANALYSIS_COMPARABLE.street
   for (let index = 0; index < annual.length; index += 1) {
     assert(/^20\d{2}$/.test(annual[index].period) && annual[index].sales >= 1, `invalid annual row ${profile.scope_type}:${profile.scope_key}`)
     if (index > 0) assert(annual[index - 1].period < annual[index].period, `unsorted annual rows ${profile.scope_type}:${profile.scope_key}`)
-    if (annual[index].low !== null) assert(annual[index].high >= annual[index].low, `invalid annual bounds ${profile.scope_type}:${profile.scope_key}`)
+    if (annual[index].low !== null) {
+      assert(annual[index].high >= annual[index].low, `invalid annual bounds ${profile.scope_type}:${profile.scope_key}`)
+      assert(annual[index].comparable >= minAnnualComparable, `annual adjusted row below analysis threshold ${profile.scope_type}:${profile.scope_key}`)
+      assert(annual[index].coverage >= 0.95, `annual adjusted row below coverage ${profile.scope_type}:${profile.scope_key}`)
+    }
   }
   const repeat = payload.repeatSale
   if (repeat?.publishable) assert(repeat.pairs >= 8 && repeat.medianAnnualisedPct !== null, `invalid repeat sale ${profile.scope_type}:${profile.scope_key}`)
@@ -136,7 +143,8 @@ for (const row of comparisonRows) {
   const periods = scopes.map(scope => byRef.get(`${scope.scope_type}:${scope.scope_key}`)).filter(Boolean)
   assert(periods.length === scopes.length, `comparison missing profile ${row.slug}`)
   const monthKey = row.payload?.periodMonths === 36 ? "period36" : "period12"
-  assert(periods.filter(profile => profile.payload[monthKey]?.publishable).length >= 2, `comparison lacks two publishable markets ${row.slug}`)
+  const comparisonEligible = profile => meetsHyperlocalAnalysisThreshold(profile.payload[monthKey], profile.scope_type)
+  assert(periods.filter(comparisonEligible).length >= 2, `comparison lacks two analysis-eligible markets ${row.slug}`)
 }
 
 const samplesCount = await count("ppr_hyperlocal_profile_samples?select=*&limit=1")

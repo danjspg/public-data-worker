@@ -2,9 +2,16 @@
 // data worker. Keep this file byte-identical with
 // public-data-worker/src/hyperlocal/market-metrics.mjs.
 
-export const HYPERLOCAL_BASIS_VERSION = "hyperlocal-v1-full-market-vat-range"
+export const HYPERLOCAL_BASIS_VERSION = "hyperlocal-v3-full-market-vat-range-descriptive-min7-analysis-min10"
 export const HYPERLOCAL_MIN_COVERAGE = 0.95
-export const HYPERLOCAL_MIN_COMPARABLE = { street: 5, estate: 5, town: 24, locality: 5 }
+// Descriptive evidence (latest sale, recorded volume, sale rows) remains
+// visible at any sample size. Descriptive adjusted medians require at least
+// 7 comparable sales for streets/estates, 10 for localities and 24 for towns.
+// Trend, change, comparison and ranking statistics retain at least 10
+// comparable sales for street/estate/locality cohorts and 24 for towns.
+// Descriptive medians below 12 comparable sales remain labelled small sample.
+export const HYPERLOCAL_MIN_COMPARABLE = { street: 7, estate: 7, town: 24, locality: 10 }
+export const HYPERLOCAL_MIN_ANALYSIS_COMPARABLE = { street: 10, estate: 10, town: 24, locality: 10 }
 export const HYPERLOCAL_MIN_SPLIT_COMPARABLE = 8
 export const HYPERLOCAL_MIN_SHARE_CLASSIFIED = 24
 export const HYPERLOCAL_MIN_SHARE_COVERAGE = 0.8
@@ -69,6 +76,25 @@ export function comparablePriceBounds(sale) {
 
 function minimumComparable(scopeType) {
   return HYPERLOCAL_MIN_COMPARABLE[scopeType] ?? HYPERLOCAL_MIN_COMPARABLE.street
+}
+
+export function minimumAnalysisComparable(scopeType) {
+  return HYPERLOCAL_MIN_ANALYSIS_COMPARABLE[scopeType] ?? HYPERLOCAL_MIN_ANALYSIS_COMPARABLE.street
+}
+
+export function meetsHyperlocalAnalysisThreshold(period, scopeType) {
+  if (!period || typeof period !== "object") return false
+  const minimum = minimumAnalysisComparable(scopeType)
+  const comparableCount = Number(period.comparableCount) || 0
+  const coverage = Number(period.coverage)
+  const normalizedCoverage = Number.isFinite(coverage) ? Math.min(1, Math.max(0, coverage)) : 0
+  const hasMedian = period.medianLow !== null && period.medianLow !== undefined &&
+    period.medianHigh !== null && period.medianHigh !== undefined &&
+    Number.isFinite(Number(period.medianLow)) && Number.isFinite(Number(period.medianHigh))
+  return Boolean(period.publishable) &&
+    hasMedian &&
+    comparableCount >= minimum &&
+    normalizedCoverage >= HYPERLOCAL_MIN_COVERAGE
 }
 
 export function summarizeComparableSales(sales, options = {}) {
@@ -172,7 +198,9 @@ export function buildAnnualRows(sales, options) {
   if (!asOf) throw new Error("buildAnnualRows requires asOf")
   const scopeType = options?.scopeType || "street"
   const throughYear = Number(asOf.slice(0, 4))
-  const minComparable = minimumComparable(scopeType)
+  // Annual adjusted rows feed trend/comparison views and therefore use the
+  // stricter analysis threshold, not the lower descriptive-median threshold.
+  const minComparable = minimumAnalysisComparable(scopeType)
   const byYear = new Map()
   for (const sale of sales || []) {
     const date = isoDate(sale.date_of_sale)
@@ -229,7 +257,9 @@ export function buildRepeatSalePairTokens(sales, options = {}) {
       const end = comparablePriceBounds(later)
       if (!start || !end) continue
       const days = (Date.parse(later.date_of_sale + "T12:00:00Z") - Date.parse(earlier.date_of_sale + "T12:00:00Z")) / 86_400_000
-      if (!Number.isFinite(days) || days < 180) continue
+      // Require a full year between sales: shorter flips and refurbishments
+      // annualise too aggressively and are rarely comparable transactions.
+      if (!Number.isFinite(days) || days < 365) continue
       const startMid = (start.low + start.high) / 2
       const endMid = (end.low + end.high) / 2
       if (!(startMid > 0) || !(endMid > 0)) continue
