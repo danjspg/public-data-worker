@@ -1,7 +1,57 @@
 // Worker-side source parser: Wexford County Council's own weekly decision lists.
 // Parser is deliberately strict: never infer a grant/refusal from generic status text.
+export const WEXFORD_LISTS_INDEX =
+  "https://www.wexfordcoco.ie/planning/planning-applications/planning-lists";
 export const WEXFORD_INDEX =
   "https://www.wexfordcoco.ie/planning/planning-applications/planning-lists/planning-lists-for-2026";
+
+// The official planning-lists landing page is the only source of truth for
+// which yearly archives exist. Do not guess a new-year URL: Wexford publishes
+// planning-lists-for-YYYY only when that year's list is actually available.
+export function wexfordYearPages(html, base = WEXFORD_LISTS_INDEX) {
+  const pages = new Map();
+  for (const match of String(html || "").matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>/gi)) {
+    const href = match[1].replace(/&amp;/g, "&");
+    let url;
+    try { url = new URL(href, base); } catch { continue; }
+    if (url.protocol !== "https:" || url.hostname !== "www.wexfordcoco.ie") continue;
+    const found = url.pathname.match(/^\/planning\/planning-applications\/planning-lists\/planning-lists-for-(\d{4})\/?$/i);
+    if (!found) continue;
+    const year = Number(found[1]);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) continue;
+    if (!pages.has(year)) {
+      pages.set(year, `https://www.wexfordcoco.ie/planning/planning-applications/planning-lists/planning-lists-for-${year}`);
+    }
+  }
+  return [...pages.entries()]
+    .map(([year, url]) => ({ year, url }))
+    .sort((a, b) => b.year - a.year);
+}
+
+// Plan which officially listed yearly pages to read. A not-yet-published
+// current-year page is reported explicitly as unpublished (normal January
+// rollover), while a missing previous-year archive or an empty/unrecognised
+// index fails closed so a genuine source regression is never silently skipped.
+export function planWexfordYearDiscovery(html, {
+  currentYear = new Date().getUTCFullYear(),
+  startYear = 2026,
+  base = WEXFORD_LISTS_INDEX,
+} = {}) {
+  const listed = wexfordYearPages(html, base)
+    .filter((page) => page.year >= startYear && page.year <= currentYear);
+  if (!listed.some((page) => page.year === currentYear) &&
+      !listed.some((page) => page.year === currentYear - 1)) {
+    throw new Error("Wexford planning lists index exposes no current or previous-year list in the recovery window");
+  }
+  const expectedPreviousYear = currentYear - 1;
+  if (expectedPreviousYear >= startYear && !listed.some((page) => page.year === expectedPreviousYear)) {
+    throw new Error("Wexford planning lists index is missing previous-year list " + expectedPreviousYear);
+  }
+  const unpublishedYears = currentYear >= startYear && !listed.some((page) => page.year === currentYear)
+    ? [currentYear]
+    : [];
+  return { pages: listed, unpublishedYears };
+}
 
 export function canonicalWexfordReference(value) {
   const raw = String(value || "").trim().toUpperCase().replace(/\s+/g, "");
