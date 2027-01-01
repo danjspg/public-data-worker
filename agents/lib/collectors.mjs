@@ -161,7 +161,10 @@ export async function collectSupabaseDaily({ env = process.env, fetchImpl = glob
     integrity: () => supabaseJson({ url, key, path: 'rpc/openlist_planning_integrity_summary', method: 'POST', body: {}, timeoutMs, fetchImpl }),
     contentQueue: () => supabaseJson({ url, key, path: 'rpc/openlist_planning_content_queue_status', method: 'POST', body: {}, timeoutMs: 8000, fetchImpl }),
     construction: () => supabaseJson({ url, key, path: 'rpc/openlist_bcms_construction_health', method: 'POST', body: {}, timeoutMs: 18000, fetchImpl }),
-    pprFacts: () => supabaseJson({ url, key, path: 'rpc/openlist_ppr_snapshot_integrity_facts', method: 'POST', body: {}, timeoutMs: 18000, fetchImpl }),
+    // Maintained national summary row instead of a recurring full ppr_sales
+    // count/max scan. Independent raw-table reconciliation remains in the
+    // weekly PPR publication workflow and explicit source-reconciliation audit.
+    pprFacts: () => supabaseJson({ url, key, path: 'ppr_national_snapshots?select=sales_count,latest_sale_date,updated_at&range_key=eq.all&limit=1', timeoutMs: 8000, fetchImpl }),
     boundaryCoverage: () => supabaseJson({ url, key, path: 'rpc/openlist_planning_site_boundary_coverage', method: 'POST', body: {}, timeoutMs: 8000, fetchImpl }),
     pressure24h: () => supabaseJson({ url, key, path: `openlist_db_pressure_snapshots?select=captured_at,total_connections,active_connections,waiting_connections,max_active_ms&captured_at=gte.${encodeURIComponent(since)}&order=captured_at.desc&limit=100`, timeoutMs, fetchImpl }),
     io24hLatest: () => supabaseJson({ url, key, path: 'openlist_db_io_samples?select=sampled_at,active_connections,waiting_connections,blks_read,blks_hit,temp_bytes,client_relation_reads,client_relation_writes&order=sampled_at.desc&limit=1', timeoutMs, fetchImpl }),
