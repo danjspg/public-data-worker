@@ -1753,11 +1753,11 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   return assertPublicSafe(redactObject(scorecard, { maxString: 1200, maxArray: 40, maxDepth: 9 }));
 }
 
-// The public rolling issue is capped at 64,000 characters by GitHub and by
-// upsertRollingIssue. Publish with a deterministic size target that leaves
-// explicit headroom, compacting verbose diagnostics before anything else.
+// The public rolling issue has a conservative 64,000-character cap, also
+// enforced by upsertRollingIssue. Use the full permitted budget rather than
+// rejecting a valid issue below the cap; compact verbose diagnostics as needed.
 export const SCORECARD_ISSUE_BODY_LIMIT = 64000;
-export const SCORECARD_PUBLICATION_TARGET_CHARS = 60000;
+export const SCORECARD_PUBLICATION_TARGET_CHARS = SCORECARD_ISSUE_BODY_LIMIT;
 
 // Static metric definitions stay in agents/scorecard-metrics.json. Metric
 // values are retained only for metrics the Morning Scorecard reads via `.value`;
