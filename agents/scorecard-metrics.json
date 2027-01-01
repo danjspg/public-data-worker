@@ -366,6 +366,19 @@
         "red": "invalid published generation/tile metadata; sustained (>=2 consecutive daily) archive/tile serving failures; metadata latency >4000ms; metadata or client parity failure; material customer-facing serving failure"
       },
       "success": "The hybrid planning map remains available from licensed immutable PMTiles geometry plus live batched metadata without reducing Cork City coverage, stale/corrected/withdrawn geometry is handled safely, legacy fallback stays bounded, latency/cost stay within budget, and archive/generation age, boundary coverage/reconciliation, publication failures, fallback rate, freshness lag and measurable Supabase load reduction are visible in the Morning Scorecard."
+    },
+    {
+      "id": "audience_measurement_quality",
+      "label": "Audience measurement quality and human-traffic confidence",
+      "source": "OpenList private read-only telemetry bridge (scripts/report-market-audience.mts stored as agent_health latest:audience_analytics). Uses existing Cloudflare Analytics Engine openlist_events Irish pageviews, sampled dwell experiment observations (pageview_dwell_sample, 1 in 20), existing qualified market-view/engagement events, direct geographic pageview attribution, and finalized sitewide Google Search Console clicks. No visitor identifiers; estimates are pageview events, not verified unique visitors.",
+      "calculation": "Evaluates fresh (<=36h) aggregate audience measurement: raw Irish pageviews, estimated visible pageviews at >=2s/>=3s/>=5s with 95% Wilson sampling uncertainty, sampled trusted-interaction estimates, existing five-second qualified market views, finalized GSC clicks, daily and rolling 7-day trends, and traffic-quality warnings. These are estimated pageview events, not verified unique visitors. Compares latest complete day raw pageviews with its trailing 7-day average and checks whether raw growth is matched by qualified market views, research engagement, GSC clicks and dwell samples. Suspicious raw spikes, unmatched qualification/GSC, street/estate singleton traversal signals, concentrated hourly bursts, elevated below-2s dwell share, missing GSC corroboration, stale evidence or a collecting dwell experiment are amber; suspected automation combined with >=5x raw growth and <25% qualified/GSC corroboration is red; missing report/evidence is unavailable, never green. Existing five-second qualified market KPI is preserved unchanged during the experiment.",
+      "window": "latest complete UTC day (24h) plus rolling 7-day and 28-day trends; evidence must be <=36h old",
+      "thresholds": {
+        "green": "evidence fresh <=36h; report available; no suspected automation or traffic-quality warnings; GSC clicks available; dwell experiment producing samples; raw growth (if any >=2x) corroborated by qualified market views, engagement or GSC clicks",
+        "amber": "suspected automation or traffic-quality warning; raw spike not matched by qualified views/GSC; concentrated hourly burst; street/estate singleton traversal signal; elevated below-2s dwell share; low dwell sample size; GSC unavailable; stale evidence; dwell experiment collecting no samples yet; raw growth not corroborated",
+        "red": "suspected automation with >=5x raw pageviews and <25% qualified/GSC/engagement corroboration (raw growth cannot be treated as genuine)"
+      },
+      "success": "The Morning Scorecard distinguishes genuine audience growth (raw pageviews corroborated by qualified views, trusted interactions, GSC clicks and dwell evidence) from suspicious raw traffic spikes, reports sampling uncertainty honestly, preserves the existing five-second qualified market KPI and never presents estimated human traffic as verified unique visitors."
     }
   ]
 }
