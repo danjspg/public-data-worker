@@ -1563,6 +1563,18 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     reason: audienceMeasurement.reason || 'stale monitoring evidence',
     mitigation: 'Restore the daily private market-audience report and telemetry bridge snapshot; raw pageviews remain observed traffic, not verified human visitors',
   });
+  if (!audienceMeasurement.credentialExpiry.available) monitoringBlindSpots.push({
+    id: 'analytics_read_token_expiry',
+    status: 'partial',
+    reason: audienceMeasurement.credentialExpiry.reason || 'analytics token expiry metadata unavailable',
+    mitigation: 'Set non-secret repository variable CLOUDFLARE_ANALYTICS_TOKEN_EXPIRES_AT and store it in latest:audience_analytics via the telemetry bridge',
+  });
+  else if (audienceMeasurement.credentialExpiry.status !== 'green') monitoringBlindSpots.push({
+    id: 'analytics_read_token_expiry',
+    status: audienceMeasurement.credentialExpiry.status === 'red' ? 'open' : 'partial',
+    reason: audienceMeasurement.credentialExpiry.reason || 'analytics read token expiry warning',
+    mitigation: 'Rotate the dedicated read-only CLOUDFLARE_ANALYTICS_READ_TOKEN before expiry and update the secret and expiry variable; preserve least privilege',
+  });
   const monitoringBlindSpotStatus = monitoringBlindSpots.length ? 'amber' : 'green';
 
   const githubUsage = extras.githubUsage || { available: false, reason: 'not_collected' };
@@ -1634,6 +1646,15 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     planning_map_archive: planningMapArchive.metric,
     planning_lifecycle_freshness: planningLifecycle.metric,
     audience_measurement_quality: audienceMeasurement.metric,
+    analytics_token_expiry: metric('analytics_token_expiry', 'Dedicated analytics read token expiry', {
+      name: audienceMeasurement.credentialExpiry.name,
+      expiresAt: audienceMeasurement.credentialExpiry.expiresAt,
+      daysRemaining: audienceMeasurement.credentialExpiry.daysRemaining,
+      dedicatedTokenUsed: audienceMeasurement.credentialExpiry.dedicatedTokenUsed,
+      reportTokenSource: audienceMeasurement.credentialExpiry.reportTokenSource,
+      warningDays: audienceMeasurement.credentialExpiry.warningDays,
+      criticalDays: audienceMeasurement.credentialExpiry.criticalDays,
+    }, audienceMeasurement.credentialExpiry.status, audienceMeasurement.credentialExpiry.reason),
     data_freshness_and_coverage: dataFreshness.metric,
     independent_verification: independentVerification.metric,
   };
@@ -2142,7 +2163,7 @@ function renderMarkdownFromProjection(scorecard, published) {
     `- Property Boundaries: manifest ${scorecard.propertyBoundaries?.probes?.manifest?.ok ? 'OK' : 'FAIL'}, tile ${scorecard.propertyBoundaries?.probes?.tile?.ok ? 'OK' : 'FAIL'}, source ${scorecard.propertyBoundaries?.source?.available ? (scorecard.propertyBoundaries.source.matchesManifest ? 'current' : 'newer source pending') : 'unavailable'}, storage ${scorecard.propertyBoundaries?.cost?.storageGiB ?? 'n/a'} GiB, within expected allowance=${scorecard.propertyBoundaries?.cost?.withinExpectedAllowance}`,
     `- Zoning archive: manifest ${scorecard.zoningArchive?.probes?.manifest?.ok ? 'OK' : 'FAIL'}, overview/detail/legacy probes ${[scorecard.zoningArchive?.probes?.tiles?.overview?.ok, scorecard.zoningArchive?.probes?.tiles?.detail?.ok, scorecard.zoningArchive?.probes?.legacy?.ok].map((ok) => ok ? 'OK' : 'FAIL').join('/')}, unexpected fallback=${scorecard.zoningArchive?.cloudflare?.fallback?.unexpected ?? 'unavailable'}, R2 available=${Boolean(scorecard.zoningArchive?.cloudflare?.available)}, storage ${scorecard.zoningArchive?.cost?.storageGiB ?? 'n/a'} GiB`,
     `- Planning map archive: base tile ${scorecard.planningMapArchive?.probes?.baseTile?.ok ? 'OK' : 'FAIL'}, metadata ${scorecard.planningMapArchive?.probes?.metadata?.available ? 'OK' : (scorecard.planningMapArchive?.probes?.metadata?.disabled ? 'disabled' : 'FAIL')}, reconciliation=${scorecard.planningMapArchive?.coverage?.reconciliationPassed}, refresh stale=${scorecard.planningMapArchive?.refreshWorkflow?.stale}, fallback usage available=${Boolean(scorecard.planningMapArchive?.fallbackUsage?.available)}, storage ${scorecard.planningMapArchive?.cost?.storageGiB ?? 'n/a'} GiB`,
-    `- Audience measurement: **${icon(scorecard.audienceMeasurement?.status || 'unavailable')}** ${scorecard.audienceMeasurement?.growthAssessment || 'unavailable'}${scorecard.audienceMeasurement?.reason ? ` - ${scorecard.audienceMeasurement.reason}` : ''}; raw 24h ${scorecard.audienceMeasurement?.rawIrishPageviews24h ?? 'n/a'} (7d ${scorecard.audienceMeasurement?.rawIrishPageviews7d ?? 'n/a'}), qualified market views 24h ${scorecard.audienceMeasurement?.qualifiedMarketViews24h ?? 'n/a'}, GSC clicks 24h ${scorecard.audienceMeasurement?.googleSearchConsoleClicks24h ?? 'n/a'}, visible >=2s/3s/5s ${[scorecard.audienceMeasurement?.estimatedVisiblePageviews24h?.atLeast2s?.estimatedPageviews, scorecard.audienceMeasurement?.estimatedVisiblePageviews24h?.atLeast3s?.estimatedPageviews, scorecard.audienceMeasurement?.estimatedVisiblePageviews24h?.atLeast5s?.estimatedPageviews].map(value => value ?? 'n/a').join('/')}, dwell samples 24h ${scorecard.audienceMeasurement?.dwellExperiment?.sampleObservations24h ?? 'n/a'} (1 in ${scorecard.audienceMeasurement?.dwellExperiment?.sampleRateDenominator ?? 'n/a'}), warnings ${(scorecard.audienceMeasurement?.trafficQuality?.warningCodes || []).join(',') || 'none'}; not verified unique visitors`,
+    `- Audience measurement: **${icon(scorecard.audienceMeasurement?.status || 'unavailable')}** ${scorecard.audienceMeasurement?.growthAssessment || 'unavailable'}${scorecard.audienceMeasurement?.reason ? ` - ${scorecard.audienceMeasurement.reason}` : ''}; raw 24h ${scorecard.audienceMeasurement?.rawIrishPageviews24h ?? 'n/a'} (7d ${scorecard.audienceMeasurement?.rawIrishPageviews7d ?? 'n/a'}), qualified market views 24h ${scorecard.audienceMeasurement?.qualifiedMarketViews24h ?? 'n/a'}, GSC clicks 24h ${scorecard.audienceMeasurement?.googleSearchConsoleClicks24h ?? 'n/a'}, visible >=2s/3s/5s ${[scorecard.audienceMeasurement?.estimatedVisiblePageviews24h?.atLeast2s?.estimatedPageviews, scorecard.audienceMeasurement?.estimatedVisiblePageviews24h?.atLeast3s?.estimatedPageviews, scorecard.audienceMeasurement?.estimatedVisiblePageviews24h?.atLeast5s?.estimatedPageviews].map(value => value ?? 'n/a').join('/')}, dwell samples 24h ${scorecard.audienceMeasurement?.dwellExperiment?.sampleObservations24h ?? 'n/a'} (1 in ${scorecard.audienceMeasurement?.dwellExperiment?.sampleRateDenominator ?? 'n/a'}), warnings ${(scorecard.audienceMeasurement?.trafficQuality?.warningCodes || []).join(',') || 'none'}; analytics token ${scorecard.audienceMeasurement?.credentialExpiry?.expiresAt ?? 'expiry unknown'} (${scorecard.audienceMeasurement?.credentialExpiry?.daysRemaining ?? 'n/a'} days, ${scorecard.audienceMeasurement?.credentialExpiry?.status ?? 'unavailable'}); not verified unique visitors`,
     `- Data freshness: ${scorecard.dataFreshness?.status || 'unavailable'}; queues/backlog summary in JSON`,
     '',
     '## Monitoring blind spots',

@@ -77,6 +77,45 @@ export function evaluateAudienceMeasurement(snapshot, { now = new Date(), eviden
   const engagement24h = numberOrNull(latest24h?.marketEngagementEvents);
   const gsc24h = numberOrNull(latest24h?.googleSearchConsoleClicks);
 
+  const credential = snapshot?.credential && typeof snapshot.credential === 'object' ? snapshot.credential : null;
+  const credentialExpiresMs = parseDate(credential?.expiresAt);
+  const credentialDaysRemaining = credentialExpiresMs === null
+    ? null
+    : Math.round(((credentialExpiresMs - now.getTime()) / 86400000) * 10) / 10;
+  const credentialExpiryStatus = credentialDaysRemaining === null
+    ? 'unavailable'
+    : credentialDaysRemaining <= 0 || credentialDaysRemaining <= 7
+      ? 'red'
+      : credentialDaysRemaining <= 30
+        ? 'amber'
+        : credential?.dedicatedTokenUsed === false
+          ? 'amber'
+          : 'green';
+  const credentialExpiryReason = credentialDaysRemaining === null
+    ? 'analytics_token_expiry_metadata_unavailable'
+    : credentialDaysRemaining <= 0
+      ? 'analytics_read_token_expired'
+      : credentialDaysRemaining <= 7
+        ? 'analytics_read_token_expires_within_7_days'
+        : credentialDaysRemaining <= 30
+          ? 'analytics_read_token_expires_within_30_days'
+          : credential?.dedicatedTokenUsed === false
+            ? 'analytics_report_used_non_dedicated_fallback_token'
+            : null;
+  const credentialExpiry = {
+    name: credential?.name || 'CLOUDFLARE_ANALYTICS_READ_TOKEN',
+    available: credentialDaysRemaining !== null,
+    expiresAt: credentialExpiresMs === null ? null : new Date(credentialExpiresMs).toISOString(),
+    daysRemaining: credentialDaysRemaining,
+    warningDays: 30,
+    criticalDays: 7,
+    dedicatedTokenUsed: credential?.dedicatedTokenUsed === true,
+    reportTokenSource: credential?.reportTokenSource || null,
+    permissionsNote: credential?.permissionsNote || null,
+    status: credentialExpiryStatus,
+    reason: credentialExpiryReason,
+  };
+
   let growthAssessment = 'no_suspicious_spike_detected';
   if (suspected || warningCodes.includes('raw_spike_not_matched_by_qualified_market_views') || warningCodes.includes('raw_spike_not_matched_by_gsc_clicks')) {
     growthAssessment = 'suspicious_raw_spike_or_automation_signal';
@@ -94,6 +133,7 @@ export function evaluateAudienceMeasurement(snapshot, { now = new Date(), eviden
     evidenceAgeHours: evidenceAgeHours === null ? null : Math.round(evidenceAgeHours * 10) / 10,
     fresh: evidenceFresh,
     latestDay,
+    credentialExpiry,
     growthAssessment,
     rawIrishPageviews24h: raw24h,
     rawIrishPageviews7d: numberOrNull(latest7d?.rawIrishPageviews),
@@ -162,6 +202,10 @@ export function evaluateAudienceMeasurement(snapshot, { now = new Date(), eviden
       warningCodes,
       suspectedAutomationDays: suspectedDays,
       dwellExperimentCollecting: dwellCollecting,
+      analyticsTokenExpiresAt: credentialExpiry.expiresAt,
+      analyticsTokenDaysRemaining: credentialExpiry.daysRemaining,
+      analyticsTokenStatus: credentialExpiry.status,
+      analyticsDedicatedTokenUsed: credentialExpiry.dedicatedTokenUsed,
       notUniqueVisitors: true,
     },
   };
