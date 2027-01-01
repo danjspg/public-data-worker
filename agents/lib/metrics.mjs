@@ -1721,11 +1721,15 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   return assertPublicSafe(redactObject(scorecard, { maxString: 1200, maxArray: 40, maxDepth: 9 }));
 }
 
-// The public rolling issue is capped at 64,000 characters by upsertRollingIssue.
-// Keep the issue machine-readable and complete by publishing a compact scorecard
-// projection: static metric definitions stay in agents/scorecard-metrics.json and
-// metric values are retained only for metrics the Morning Scorecard reads via `.value`
-// (all other metric data is present in the top-level sections).
+// The public rolling issue is capped at 64,000 characters by GitHub and by
+// upsertRollingIssue. Publish with a deterministic size target that leaves
+// explicit headroom, compacting verbose diagnostics before anything else.
+export const SCORECARD_ISSUE_BODY_LIMIT = 64000;
+export const SCORECARD_PUBLICATION_TARGET_CHARS = 60000;
+
+// Static metric definitions stay in agents/scorecard-metrics.json. Metric
+// values are retained only for metrics the Morning Scorecard reads via `.value`;
+// all other values are in the top-level sections.
 const KEEP_METRIC_VALUES = new Set([
   'agent_availability',
   'agent_failures_and_stalled',
@@ -1733,15 +1737,246 @@ const KEEP_METRIC_VALUES = new Set([
   'planning_lifecycle_freshness',
 ]);
 
-function withoutDuplicateMetric(section) {
-  if (!section || typeof section !== 'object' || !Object.hasOwn(section, 'metric')) return section;
-  const { metric, ...rest } = section;
-  return rest;
+const COMPACTION_LEVELS = [
+  { level: 0, name: 'full_compact_projection' },
+  {
+    level: 1,
+    name: 'diagnostic_array_cap',
+    maxByCouncilSourceError: 12,
+    maxByErrorCategory: 20,
+    maxBySource: 10,
+    maxRecentReviews: 6,
+    maxRecentTasks: 6,
+    maxFindings: 40,
+    maxProbes: 24,
+    maxBlindSpots: 24,
+    maxOpenIncidents: 30,
+    maxRecurringKeys: 10,
+    maxMostAffectedRoutes: 8,
+    maxLimitations: 4,
+    maxOperatingMetrics: 20,
+    maxQueues: 20,
+    maxAgentsByConsumption: 20,
+    maxString: 1000,
+    maxGenericArray: 40,
+  },
+  {
+    level: 2,
+    name: 'diagnostic_array_cap_tight',
+    maxByCouncilSourceError: 4,
+    maxByErrorCategory: 10,
+    maxBySource: 6,
+    maxRecentReviews: 3,
+    maxRecentTasks: 3,
+    maxFindings: 15,
+    maxProbes: 12,
+    maxBlindSpots: 12,
+    maxOpenIncidents: 15,
+    maxRecurringKeys: 8,
+    maxMostAffectedRoutes: 6,
+    maxLimitations: 3,
+    maxOperatingMetrics: 12,
+    maxQueues: 12,
+    maxAgentsByConsumption: 12,
+    maxString: 500,
+    maxGenericArray: 20,
+  },
+  {
+    level: 3,
+    name: 'diagnostic_summary_only',
+    maxByCouncilSourceError: 0,
+    maxByErrorCategory: 5,
+    maxBySource: 4,
+    maxRecentReviews: 1,
+    maxRecentTasks: 1,
+    maxFindings: 8,
+    maxProbes: 8,
+    maxBlindSpots: 8,
+    maxOpenIncidents: 10,
+    maxRecurringKeys: 5,
+    maxMostAffectedRoutes: 4,
+    maxLimitations: 2,
+    maxOperatingMetrics: 8,
+    maxQueues: 8,
+    maxAgentsByConsumption: 8,
+    maxString: 320,
+    maxGenericArray: 10,
+  },
+  {
+    level: 4,
+    name: 'critical_headline_guard',
+    maxByCouncilSourceError: 0,
+    maxByErrorCategory: 0,
+    maxBySource: 0,
+    maxRecentReviews: 0,
+    maxRecentTasks: 0,
+    maxFindings: 4,
+    maxProbes: 4,
+    maxBlindSpots: 4,
+    maxOpenIncidents: 4,
+    maxRecurringKeys: 4,
+    maxMostAffectedRoutes: 2,
+    maxLimitations: 1,
+    maxOperatingMetrics: 4,
+    maxQueues: 4,
+    maxAgentsByConsumption: 4,
+    maxString: 200,
+    maxGenericArray: 4,
+  },
+];
+
+const PROTECTED_ARRAY_PATHS = new Set([
+  'agents',
+  'metrics.agent_availability.value.agents',
+  'coverageGaps',
+]);
+
+const FINDING_SEVERITY_RANK = { critical: 0, error: 0, red: 0, p0: 0, p1: 1, warning: 1, amber: 1, info: 2 };
+const BLIND_SPOT_STATUS_RANK = { open: 0, red: 0, amber: 1, partial: 1 };
+const INCIDENT_SEVERITY_RANK = { P0: 0, P1: 1, P2: 2 };
+const ACTIONABLE_TASK_STATUSES = new Set([
+  'failed', 'validation_failed', 'scope_violation', 'merge_failed',
+  'review_changes_requested', 'blocked', 'awaiting_dispatch', 'needs_dispatch',
+  'queued', 'running', 'awaiting_owner_approval',
+]);
+
+function compareText(a, b) {
+  const left = String(a ?? '');
+  const right = String(b ?? '');
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
-export function buildPublishedScorecard(scorecard) {
+function findingCompare(a, b) {
+  const rank = (item) => FINDING_SEVERITY_RANK[String(item?.severity || '').toLowerCase()] ?? 3;
+  return rank(a) - rank(b);
+}
+
+function blindSpotCompare(a, b) {
+  const rank = (item) => BLIND_SPOT_STATUS_RANK[String(item?.status || '').toLowerCase()] ?? 2;
+  return rank(a) - rank(b);
+}
+
+function probeCompare(a, b) {
+  const rank = (probe) => {
+    if (probe?.id === 'release-marker') return 0;
+    if (probe?.ok === false) return 1;
+    if (probe?.edgeChallenge || probe?.rateLimited1015) return 2;
+    return 3;
+  };
+  return rank(a) - rank(b);
+}
+
+function openIncidentCompare(a, b) {
+  const rank = (record) => INCIDENT_SEVERITY_RANK[record?.severity] ?? 3;
+  return rank(a) - rank(b);
+}
+
+function recentTaskCompare(a, b) {
+  const rank = (task) => (ACTIONABLE_TASK_STATUSES.has(task?.status) || task?.dispatchResult === 'dispatch_failed' ? 0 : 1);
+  return rank(a) - rank(b);
+}
+
+function recentReviewCompare(a, b) {
+  const rank = (review) => (review?.decision !== 'approved' || review?.independent === false ? 0 : 1);
+  return rank(a) - rank(b);
+}
+
+function deferralRowCompare(a, b) {
+  return (Number(b?.count) || 0) - (Number(a?.count) || 0)
+    || compareText(a?.authority, b?.authority)
+    || compareText(a?.source, b?.source)
+    || compareText(a?.errorCategory, b?.errorCategory)
+    || compareText(a?.classification, b?.classification);
+}
+
+function recurringKeyCompare(a, b) {
+  return (Number(b?.count) || 0) - (Number(a?.count) || 0) || compareText(a?.key, b?.key);
+}
+
+function capArray(container, key, max, compareFn, actions, path, context, { metadata = true, sumOmitted = null } = {}) {
+  const list = container && Array.isArray(container[key]) ? container[key] : null;
+  if (!list || !Number.isFinite(max) || list.length <= max) return;
+  const ranked = list.map((item, index) => ({ item, index }));
+  ranked.sort((a, b) => (compareFn ? compareFn(a.item, b.item) : 0) || a.index - b.index);
+  const kept = ranked.slice(0, Math.max(0, max)).sort((a, b) => a.index - b.index).map((entry) => entry.item);
+  container[key] = kept;
+  if (metadata) {
+    container[`${key}Total`] = list.length;
+    container[`${key}Omitted`] = list.length - kept.length;
+    if (sumOmitted) {
+      const original = list.reduce((sum, item) => sum + (Number(item?.[sumOmitted]) || 0), 0);
+      const retained = kept.reduce((sum, item) => sum + (Number(item?.[sumOmitted]) || 0), 0);
+      container[`${key}Omitted${sumOmitted[0].toUpperCase()}${sumOmitted.slice(1)}`] = original - retained;
+    }
+  }
+  context.explicitTruncatedPaths.add(path);
+  actions.push({ path, kept: kept.length, total: list.length, reason: 'diagnostic_detail_cap' });
+}
+
+function capObject(container, key, max, compareFn, actions, path, parent, prefix, context) {
+  const value = container && container[key];
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const entries = Object.entries(value);
+  if (!Number.isFinite(max) || entries.length <= max) return;
+  entries.sort((a, b) => (compareFn ? compareFn(a, b) : 0) || compareText(a[0], b[0]));
+  const kept = Object.fromEntries(entries.slice(0, Math.max(0, max)));
+  container[key] = kept;
+  parent[`${prefix}Total`] = entries.length;
+  parent[`${prefix}Omitted`] = entries.length - Object.keys(kept).length;
+  context.explicitTruncatedPaths.add(path);
+  actions.push({ path, kept: Object.keys(kept).length, total: entries.length, reason: 'diagnostic_detail_cap' });
+}
+
+function truncateLongStrings(node, maxString, path, truncated, depth = 0) {
+  if (!Number.isFinite(maxString)) return node;
+  if (typeof node === 'string') {
+    if (node.length <= maxString) return node;
+    truncated.count += 1;
+    if (truncated.examples.length < 5) truncated.examples.push({ path: path || '$', originalLength: node.length });
+    return `${node.slice(0, maxString)}...[truncated]`;
+  }
+  if (depth > 14 || node === null || typeof node !== 'object') return node;
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i += 1) node[i] = truncateLongStrings(node[i], maxString, `${path}[${i}]`, truncated, depth + 1);
+    return node;
+  }
+  for (const key of Object.keys(node)) {
+    node[key] = truncateLongStrings(node[key], maxString, path ? `${path}.${key}` : key, truncated, depth + 1);
+  }
+  return node;
+}
+
+function capGenericArrays(node, maxArray, path, context, depth = 0) {
+  if (!Number.isFinite(maxArray)) return node;
+  if (depth > 14 || node === null || typeof node !== 'object') return node;
+  if (Array.isArray(node)) {
+    if (PROTECTED_ARRAY_PATHS.has(path) || context.explicitTruncatedPaths.has(path)) {
+      for (let i = 0; i < node.length; i += 1) node[i] = capGenericArrays(node[i], maxArray, `${path}[${i}]`, context, depth + 1);
+      return node;
+    }
+    if (node.length > maxArray) {
+      const omitted = node.length - maxArray;
+      const kept = node.slice(0, Math.max(0, maxArray));
+      for (let i = 0; i < kept.length; i += 1) kept[i] = capGenericArrays(kept[i], maxArray, `${path}[${i}]`, context, depth + 1);
+      kept.push(`[truncated ${omitted} items; full detail in agent_metrics]`);
+      context.genericTruncations += 1;
+      if (context.genericExamples.length < 5) context.genericExamples.push({ path: path || '$', total: node.length, kept: Math.max(0, maxArray) });
+      return kept;
+    }
+    for (let i = 0; i < node.length; i += 1) node[i] = capGenericArrays(node[i], maxArray, `${path}[${i}]`, context, depth + 1);
+    return node;
+  }
+  for (const key of Object.keys(node)) {
+    node[key] = capGenericArrays(node[key], maxArray, path ? `${path}.${key}` : key, context, depth + 1);
+  }
+  return node;
+}
+
+function basePublishedProjection(scorecard) {
+  const published = structuredClone(scorecard || {});
   const metrics = {};
-  for (const [key, entry] of Object.entries(scorecard.metrics || {})) {
+  for (const [key, entry] of Object.entries(published.metrics || {})) {
+    if (!entry || typeof entry !== 'object') continue;
     const compact = {
       id: entry.id,
       label: entry.label,
@@ -1751,21 +1986,104 @@ export function buildPublishedScorecard(scorecard) {
     if (KEEP_METRIC_VALUES.has(key) && entry.value !== undefined) compact.value = entry.value;
     metrics[key] = compact;
   }
-  return {
-    ...scorecard,
-    propertyBoundaries: withoutDuplicateMetric(scorecard.propertyBoundaries),
-    zoningArchive: withoutDuplicateMetric(scorecard.zoningArchive),
-    planningMapArchive: withoutDuplicateMetric(scorecard.planningMapArchive),
-    planningLifecycle: withoutDuplicateMetric(scorecard.planningLifecycle),
-    dataFreshness: withoutDuplicateMetric(scorecard.dataFreshness),
-    metricDefinitionsRef: 'agents/scorecard-metrics.json',
-    metrics,
-  };
+  published.metricDefinitionsRef = 'agents/scorecard-metrics.json';
+  published.metrics = metrics;
+  const removedDuplicateMetricSections = [];
+  for (const [key, value] of Object.entries(published)) {
+    if (key === 'metrics' || !value || typeof value !== 'object' || Array.isArray(value)) continue;
+    if (Object.hasOwn(value, 'metric')) {
+      const { metric, ...rest } = value;
+      published[key] = rest;
+      removedDuplicateMetricSections.push(key);
+    }
+  }
+  return { published, removedDuplicateMetricSections };
 }
 
-export function renderScorecardMarkdown(scorecard) {
+function applyCompactionLevel(published, config, actions) {
+  if (!config || config.level === 0) return;
+  const context = { explicitTruncatedPaths: new Set(), genericTruncations: 0, genericExamples: [] };
+  const planningLifecycle = published.planningLifecycle;
+  const deferrals = planningLifecycle?.deferrals;
+  if (deferrals && typeof deferrals === 'object') {
+    capArray(deferrals, 'byCouncilSourceError', config.maxByCouncilSourceError, deferralRowCompare, actions, 'planningLifecycle.deferrals.byCouncilSourceError', context, { sumOmitted: 'count' });
+    capArray(deferrals, 'byErrorCategory', config.maxByErrorCategory, deferralRowCompare, actions, 'planningLifecycle.deferrals.byErrorCategory', context);
+    capArray(deferrals, 'bySource', config.maxBySource, deferralRowCompare, actions, 'planningLifecycle.deferrals.bySource', context);
+  }
+  capArray(published.customerFacing, 'findings', config.maxFindings, findingCompare, actions, 'customerFacing.findings', context);
+  capArray(published.customerFacing, 'probes', config.maxProbes, probeCompare, actions, 'customerFacing.probes', context);
+  capArray(published.backgroundProcessing, 'findings', config.maxFindings, findingCompare, actions, 'backgroundProcessing.findings', context);
+  capArray(published.dataFreshness, 'findings', config.maxFindings, findingCompare, actions, 'dataFreshness.findings', context);
+  capArray(planningLifecycle, 'findings', config.maxFindings, findingCompare, actions, 'planningLifecycle.findings', context);
+  capArray(published.monitoringBlindSpots, 'spots', config.maxBlindSpots, blindSpotCompare, actions, 'monitoringBlindSpots.spots', context);
+  capArray(published.incidents, 'openIncidents', config.maxOpenIncidents, openIncidentCompare, actions, 'incidents.openIncidents', context);
+  if (published.incidents?.recurring && typeof published.incidents.recurring === 'object') {
+    capArray(published.incidents.recurring, 'keys', config.maxRecurringKeys, recurringKeyCompare, actions, 'incidents.recurring.keys', context);
+  }
+  capArray(published.engineering, 'recentTasks', config.maxRecentTasks, recentTaskCompare, actions, 'engineering.recentTasks', context);
+  capArray(published.independentVerification, 'recentReviews', config.maxRecentReviews, recentReviewCompare, actions, 'independentVerification.recentReviews', context);
+  capArray(published.observationBaseline?.operatingModel, 'metrics', config.maxOperatingMetrics, null, actions, 'observationBaseline.operatingModel.metrics', context);
+  capArray(published.modelConsumption?.budgetGovernance, 'limitations', config.maxLimitations, null, actions, 'modelConsumption.budgetGovernance.limitations', context);
+  if (published.rateLimiting?.summary && typeof published.rateLimiting.summary === 'object') {
+    capArray(published.rateLimiting.summary, 'mostAffectedRoutes', config.maxMostAffectedRoutes, null, actions, 'rateLimiting.summary.mostAffectedRoutes', context, { metadata: false });
+  }
+  const queueCompare = (a, b) => {
+    const actionable = (entry) => (Number(entry?.[1]?.actionablePending || 0) + Number(entry?.[1]?.withError || 0) > 0 ? 0 : 1);
+    return actionable(a) - actionable(b);
+  };
+  capObject(published.backgroundProcessing, 'queues', config.maxQueues, queueCompare, actions, 'backgroundProcessing.queues', published.backgroundProcessing, 'queues', context);
+  capObject(published.dataFreshness, 'queues', config.maxQueues, queueCompare, actions, 'dataFreshness.queues', published.dataFreshness, 'queues', context);
+  const freshnessValue = published.metrics?.data_freshness_and_coverage?.value;
+  if (freshnessValue && typeof freshnessValue === 'object' && freshnessValue.actionableQueues && typeof freshnessValue.actionableQueues === 'object') {
+    capObject(freshnessValue, 'actionableQueues', config.maxQueues, queueCompare, actions, 'metrics.data_freshness_and_coverage.value.actionableQueues', freshnessValue, 'actionableQueues', context);
+  }
+  if (published.modelConsumption && typeof published.modelConsumption === 'object') {
+    const consumptionCompare = (a, b) => (Number(b?.[1]?.tokensMonth || 0) - Number(a?.[1]?.tokensMonth || 0));
+    capObject(published.modelConsumption, 'byAgent', config.maxAgentsByConsumption, consumptionCompare, actions, 'modelConsumption.byAgent', published.modelConsumption, 'byAgent', context);
+    const invocations = published.modelConsumption.operatingModel?.invocations;
+    if (invocations && typeof invocations === 'object') {
+      const invocationCompare = (a, b) => (Number(b?.[1] || 0) - Number(a?.[1] || 0));
+      capObject(invocations, 'byAgentLast7d', config.maxAgentsByConsumption, invocationCompare, actions, 'modelConsumption.operatingModel.invocations.byAgentLast7d', invocations, 'byAgentLast7d', context);
+    }
+  }
+  if (Number.isFinite(config.maxString)) {
+    const truncated = { count: 0, examples: [] };
+    truncateLongStrings(published, config.maxString, '', truncated);
+    if (truncated.count > 0) {
+      actions.push({
+        path: 'verbose_diagnostic_strings',
+        fields: truncated.count,
+        maxChars: config.maxString,
+        examples: truncated.examples,
+        reason: 'verbose_string_cap',
+      });
+    }
+  }
+  if (Number.isFinite(config.maxGenericArray)) {
+    capGenericArrays(published, config.maxGenericArray, '', context);
+    if (context.genericTruncations > 0) {
+      actions.push({
+        path: 'additional_arrays',
+        arrays: context.genericTruncations,
+        maxItems: config.maxGenericArray,
+        examples: context.genericExamples,
+        reason: 'generic_diagnostic_array_cap',
+      });
+    }
+  }
+}
+
+function renderMarkdownFromProjection(scorecard, published) {
+  // Render the human summary from the same compacted projection as the JSON
+  // so every omitted/truncated diagnostic is covered by the explicit
+  // publication.compaction metadata rather than bypassing the size guard.
+  scorecard = published;
   const icon = (status) => status === 'green' ? 'GREEN' : status === 'amber' ? 'AMBER' : status === 'red' ? 'RED' : 'UNAVAILABLE';
-  const published = buildPublishedScorecard(scorecard);
+  const publication = published.publication;
+  const compaction = publication?.compaction;
+  const actionSummary = compaction?.applied
+    ? compaction.actions.slice(0, 6).map((action) => `${action.path} ${action.total ?? action.fields ?? action.arrays}->${action.kept ?? action.maxChars ?? action.maxItems}`).join('; ')
+    : null;
   const lines = [
     `# OpenList agent effectiveness metrics`,
     '',
@@ -1773,6 +2091,9 @@ export function renderScorecardMarkdown(scorecard) {
     `Overall: **${icon(scorecard.overallStatus)}**`,
     ...(scorecard.coverageGaps?.length ? [`Coverage gaps (reported unavailable, never zero/healthy): ${scorecard.coverageGaps.map((gap) => `${gap.id} (${gap.reason})`).join('; ')}`] : []),
     `Read-only reporting contract; never triggers investigations, recovery, changes or production traffic.`,
+    ...(publication ? [
+      `- Publication: ${compaction?.applied ? `**COMPACTED** at level ${compaction.level} (${actionSummary}${compaction.omittedActions ? `; +${compaction.omittedActions} more` : ''})` : 'complete, no diagnostic compaction'}; ${publication.renderedChars} / ${publication.targetMaxChars} target characters (GitHub limit ${publication.bodyLimitChars}); full uncompacted scorecard retained privately in Worker Postgres ${publication.detailedEvidence.storage} (${publication.detailedEvidence.keys.join(', ')})`,
+    ] : []),
     '',
     `- Customer-facing reliability: **${icon(scorecard.customerFacing.status)}** (release marker: ${scorecard.customerFacing.releaseMarkerCommit || 'unavailable'})`,
     `- Background processing health: **${icon(scorecard.backgroundProcessing.status)}**`,
@@ -1803,7 +2124,7 @@ export function renderScorecardMarkdown(scorecard) {
     '',
     `- Tasks: ${scorecard.engineering?.totalTasks ?? 0} (live ${scorecard.engineering?.liveTasks ?? 0}, replay ${scorecard.engineering?.replayTasks ?? 0}); fixes ${scorecard.engineering?.codeFixesProduced ?? 0}; PRs ${scorecard.engineering?.prsOpened ?? 0}; reviewed ${scorecard.engineering?.fixesIndependentlyReviewed ?? 0}; merged ${scorecard.engineering?.fixesMerged ?? 0} (main ${scorecard.engineering?.fixesMergedToMain ?? 0}); replay merged ${scorecard.engineering?.fixesReplayedMerged ?? 0}; verified recovery live ${scorecard.engineering?.verifiedRecoveryLive ?? 0} / replay ${scorecard.engineering?.verifiedRecoveryReplay ?? 0}; fully autonomous verified ${scorecard.engineering?.fullyAutonomousVerifiedTasks ?? 0}; operator-assisted ${scorecard.engineering?.operatorAssistedTasks ?? 0}; awaiting dispatch ${scorecard.engineering?.awaitingDispatchTasks ?? 0}; deferred ${scorecard.engineering?.deferredEngineeringTasks ?? 0}; dispatch blocked ${scorecard.engineering?.dispatchBlockedTasks ?? 0}`,
     `- Production autonomous release: ${scorecard.engineering?.productionReleasePolicy?.autonomousEnabled ? 'enabled' : 'disabled (owner-controlled exact-SHA release)'}`,
-    ...(scorecard.engineering?.recentTasks?.length ? scorecard.engineering.recentTasks.map((task) => `  - ${task.taskId} [${task.repo}] ${task.source}${task.isolatedReplay ? ' (replay)' : ''}: ${task.status}${task.prNumber ? ` PR #${task.prNumber}` : ''}${task.reviewDecision ? ` review=${task.reviewDecision}` : ''}${task.merged ? ` merged=${task.mergedToMain ? 'main' : 'replay-branch'}` : ''}${task.recoveryVerified ? ' recovery=verified' : ''}`) : []),
+    ...(published.engineering?.recentTasks?.length ? published.engineering.recentTasks.map((task) => `  - ${task.taskId} [${task.repo}] ${task.source}${task.isolatedReplay ? ' (replay)' : ''}: ${task.status}${task.prNumber ? ` PR #${task.prNumber}` : ''}${task.reviewDecision ? ` review=${task.reviewDecision}` : ''}${task.merged ? ` merged=${task.mergedToMain ? 'main' : 'replay-branch'}` : ''}${task.recoveryVerified ? ' recovery=verified' : ''}`) : []),
     '',
     '## Archive and data health',
     '',
@@ -1814,7 +2135,7 @@ export function renderScorecardMarkdown(scorecard) {
     '',
     '## Monitoring blind spots',
     '',
-    ...(scorecard.monitoringBlindSpots?.spots?.length ? scorecard.monitoringBlindSpots.spots.map((spot) => `- ${spot.id} (${spot.status}): ${spot.reason} - ${spot.mitigation}`) : ['- None reported']),
+    ...(published.monitoringBlindSpots?.spots?.length ? published.monitoringBlindSpots.spots.map((spot) => `- ${spot.id} (${spot.status}): ${spot.reason} - ${spot.mitigation}`) : ['- None reported']),
     '',
     '## Cost and limits',
     '',
@@ -1837,7 +2158,71 @@ export function renderScorecardMarkdown(scorecard) {
     '```',
     '',
   ];
-  const markdown = assertPublicSafe(lines.join('\n'));
-  if (markdown.length > 64000) throw new Error(`scorecard_issue_body_too_large:${markdown.length}`);
-  return markdown;
+  return assertPublicSafe(lines.join('\n'));
+}
+
+function finalizeProjection(scorecard, config, projection, actions, removedDuplicateMetricSections, targetChars) {
+  const boundedActions = actions.slice(0, 25);
+  const publicationBase = {
+    schemaVersion: 1,
+    bodyLimitChars: SCORECARD_ISSUE_BODY_LIMIT,
+    targetMaxChars: targetChars,
+    compaction: {
+      applied: actions.length > 0,
+      level: config.level,
+      name: config.name,
+      actionCount: actions.length,
+      actions: boundedActions,
+      omittedActions: Math.max(0, actions.length - boundedActions.length),
+    },
+    removedDuplicateMetricSections,
+    detailedEvidence: {
+      storage: 'work_items agent_metrics',
+      keys: ['latest', `daily:${String(scorecard.generatedAt || '').slice(0, 10)}`],
+      note: 'Full uncompacted scorecard (subject to existing redaction bounds) is stored by the coordinator before rendering; compaction only affects this public issue projection.',
+    },
+  };
+  let renderedChars = 0;
+  let markdown = '';
+  for (let pass = 0; pass < 10; pass += 1) {
+    projection.publication = { ...publicationBase, renderedChars };
+    markdown = renderMarkdownFromProjection(scorecard, projection);
+    if (markdown.length === renderedChars) break;
+    renderedChars = markdown.length;
+  }
+  if (projection.publication.renderedChars !== markdown.length) {
+    projection.publication = { ...publicationBase, renderedChars: markdown.length };
+    markdown = renderMarkdownFromProjection(scorecard, projection);
+  }
+  return { markdown, published: projection, publication: projection.publication };
+}
+
+export function renderScorecardPublication(scorecard, { targetChars = SCORECARD_PUBLICATION_TARGET_CHARS } = {}) {
+  const target = Number(targetChars);
+  if (!Number.isFinite(target) || target <= 0 || target > SCORECARD_ISSUE_BODY_LIMIT) {
+    throw new Error(`scorecard_publication_invalid_target:${targetChars}`);
+  }
+  // Guard the complete input before any compaction so omitted diagnostics cannot
+  // hide a secret from the public-exposure check.
+  assertPublicSafe(scorecard);
+  let lastLength = null;
+  let lastLevel = null;
+  for (const config of COMPACTION_LEVELS) {
+    const { published, removedDuplicateMetricSections } = basePublishedProjection(scorecard);
+    const actions = [];
+    applyCompactionLevel(published, config, actions);
+    const finalized = finalizeProjection(scorecard, config, published, actions, removedDuplicateMetricSections, target);
+    lastLength = finalized.markdown.length;
+    lastLevel = config.level;
+    if (lastLength <= target) return finalized;
+  }
+  throw new Error(`scorecard_issue_body_too_large:${lastLength}:compaction_exhausted:target=${target}:level=${lastLevel}`);
+}
+
+export function buildPublishedScorecard(scorecard, options = {}) {
+  return renderScorecardPublication(scorecard, options).published;
+}
+
+export function renderScorecardMarkdown(scorecard, options = {}) {
+  return renderScorecardPublication(scorecard, options).markdown;
 }
