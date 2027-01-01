@@ -1,5 +1,5 @@
 import { assertPublicSafe, redactString } from './redact.mjs';
-import { renderScorecardMarkdown } from './metrics.mjs';
+import { renderScorecardPublication } from './metrics.mjs';
 
 async function githubRequest({ token, repo, path, method = 'GET', body, fetchImpl = globalThis.fetch }) {
   const response = await fetchImpl(`https://api.github.com/repos/${repo}${path}`, {
@@ -32,9 +32,13 @@ export async function findOpenIssueByTitle({ token, repo, title, fetchImpl = glo
   return null;
 }
 
-export async function upsertRollingIssue({ token, repo, title, body, fetchImpl = globalThis.fetch, labels = [] }) {
+export async function upsertRollingIssue({ token, repo, title, body, fetchImpl = globalThis.fetch, labels = [], maxLength = 64000, allowTruncation = true }) {
   if (!token) return { published: false, reason: 'github_token_missing' };
-  const safeBody = assertPublicSafe(String(body || '').slice(0, 64000));
+  const rawBody = String(body || '');
+  if (rawBody.length > maxLength && !allowTruncation) {
+    throw new Error(`issue_body_too_large:${rawBody.length}:limit=${maxLength}`);
+  }
+  const safeBody = assertPublicSafe(rawBody.length > maxLength ? rawBody.slice(0, maxLength) : rawBody);
   const safeTitle = assertPublicSafe(redactString(title).slice(0, 200));
   const existing = await findOpenIssueByTitle({ token, repo, title: safeTitle, fetchImpl });
   if (existing) {
@@ -47,8 +51,19 @@ export async function upsertRollingIssue({ token, repo, title, body, fetchImpl =
 
 export async function publishScorecardIssue({ token, repo = 'danjspg/public-data-worker', scorecard, policies, fetchImpl = globalThis.fetch } = {}) {
   const title = policies?.publication?.metricsIssueTitle || '[Automated] OpenList agent effectiveness metrics';
-  const markdown = renderScorecardMarkdown(scorecard);
-  return upsertRollingIssue({ token, repo, title, body: markdown, fetchImpl });
+  const { markdown, publication } = renderScorecardPublication(scorecard);
+  const result = await upsertRollingIssue({ token, repo, title, body: markdown, fetchImpl, allowTruncation: false });
+  return {
+    ...result,
+    publication: {
+      renderedChars: publication.renderedChars,
+      bodyLimitChars: publication.bodyLimitChars,
+      targetMaxChars: publication.targetMaxChars,
+      compactionApplied: publication.compaction.applied,
+      compactionLevel: publication.compaction.level,
+      compactionActions: publication.compaction.actionCount,
+    },
+  };
 }
 
 export async function publishOwnerAlerts({ token, repo = 'danjspg/public-data-worker', alerts = [], policies, fetchImpl = globalThis.fetch } = {}) {

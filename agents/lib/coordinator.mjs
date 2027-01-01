@@ -1,5 +1,5 @@
 import { listIncidents, getIncident, saveIncident, upsertIncident, isOpenIncident, closeIncidentWithVerification, consolidateRelatedIncidents, markOwnerNotification } from './incidents.mjs';
-import { buildScorecard, renderScorecardMarkdown } from './metrics.mjs';
+import { buildScorecard, renderScorecardPublication } from './metrics.mjs';
 import { readKillSwitch, readBulkControl, setControl } from './budget.mjs';
 import { processIncidentQueue } from './incident-response.mjs';
 import { minutesSince, loadScorecardMetrics } from './config.mjs';
@@ -346,6 +346,7 @@ export async function runCoordinatorCycle({
       actionableOutcomes,
     };
 
+    const scorecardPublication = renderScorecardPublication(scorecard);
     return {
       skipped: false,
       staleRunsRecovered: staleRuns.length,
@@ -361,7 +362,8 @@ export async function runCoordinatorCycle({
       alertsPublished,
       scorecard,
       runtime,
-      markdown: renderScorecardMarkdown(scorecard),
+      publication: scorecardPublication.publication,
+      markdown: scorecardPublication.markdown,
       counts: {
         openIncidents: scorecard.incidents.openCount,
         openP0P1: redOpen.length,
