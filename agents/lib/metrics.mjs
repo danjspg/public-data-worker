@@ -5,6 +5,7 @@ import { hoursSince, minutesSince } from './config.mjs';
 import { isOpenIncident, SEVERITY_RANK } from './incidents.mjs';
 import { redactObject, assertPublicSafe } from './redact.mjs';
 import { evaluatePlanningLifecycleHealth } from './planning-lifecycle.mjs';
+import { evaluateAudienceMeasurement } from './audience.mjs';
 
 const OPEN_STATUSES = new Set(['open', 'acknowledged', 'investigating', 'contained', 'verifying', 'watching']);
 
@@ -880,7 +881,7 @@ function piecesPrivateReview(review, policies) {
 }
 
 export async function buildScorecard({ store, registry, policies, metricDefinitions, now = new Date(), env = process.env, extras = {} } = {}) {
-  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, engineeringRows, cloudflareAuthoritativeRow, cloudflareHealthRow, releaseVerificationRow, privateWorkflowsRow, propertyBoundariesRow, zoningArchiveRow, planningMapArchiveRow, planningLifecycleRow, dailyMetricsRows, budget] = await Promise.all([
+  const [incidentRows, runRows, heartbeatRows, reviewRows, projectRows, healthRows, usageRows, allowanceRow, engineeringRows, cloudflareAuthoritativeRow, cloudflareHealthRow, releaseVerificationRow, privateWorkflowsRow, propertyBoundariesRow, zoningArchiveRow, planningMapArchiveRow, planningLifecycleRow, audienceAnalyticsRow, dailyMetricsRows, budget] = await Promise.all([
     store.list('agent_incident', { limit: 1000 }),
     store.list('agent_run', { limit: 2000 }),
     store.list('agent_heartbeat', { limit: 100 }),
@@ -898,6 +899,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     store.get('agent_health', 'latest:zoning_archive'),
     store.get('agent_health', 'latest:planning_map_archive'),
     store.get('agent_health', 'latest:planning_lifecycle'),
+    store.get('agent_health', 'latest:audience_analytics'),
     store.list('agent_metrics', { limit: 30 }),
     budgetSummary({ store, policies, now, env }),
   ]);
@@ -1207,6 +1209,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
   const propertyBoundaries = evaluatePropertyBoundariesHealth(propertyBoundariesRow?.result || null, { now });
   const zoningArchive = evaluateZoningArchiveHealth(zoningArchiveRow?.result || null, { now });
   const planningMapArchive = evaluatePlanningMapArchiveHealth(planningMapArchiveRow?.result || null, { now });
+  const audienceMeasurement = evaluateAudienceMeasurement(audienceAnalyticsRow?.result || null, { now });
 
   const freshnessStatus = !dataHealth ? 'unavailable' : dataFindings.some((finding) => finding.severity === 'critical') || planningLifecycle.status === 'red' ? 'red' : dataFindings.some((finding) => finding.severity === 'warning') || planningLifecycle.status === 'amber' ? 'amber' : 'green';
   const dataFreshness = {
@@ -1554,6 +1557,12 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     reason: zoningArchive.reason || 'stale monitoring evidence',
     mitigation: 'Restore the daily read-only OpenList zoning-archive health probe into the private telemetry bridge',
   });
+  if (!audienceMeasurement.available || !audienceMeasurement.fresh) monitoringBlindSpots.push({
+    id: 'audience_measurement_quality',
+    status: 'partial',
+    reason: audienceMeasurement.reason || 'stale monitoring evidence',
+    mitigation: 'Restore the daily private market-audience report and telemetry bridge snapshot; raw pageviews remain observed traffic, not verified human visitors',
+  });
   const monitoringBlindSpotStatus = monitoringBlindSpots.length ? 'amber' : 'green';
 
   const githubUsage = extras.githubUsage || { available: false, reason: 'not_collected' };
@@ -1624,6 +1633,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     zoning_archive: zoningArchive.metric,
     planning_map_archive: planningMapArchive.metric,
     planning_lifecycle_freshness: planningLifecycle.metric,
+    audience_measurement_quality: audienceMeasurement.metric,
     data_freshness_and_coverage: dataFreshness.metric,
     independent_verification: independentVerification.metric,
   };
@@ -1685,6 +1695,7 @@ export async function buildScorecard({ store, registry, policies, metricDefiniti
     zoningArchive,
     planningMapArchive,
     planningLifecycle: planningLifecycleSummary,
+    audienceMeasurement,
     dataFreshness,
     independentVerification,
     remediation,
@@ -2131,6 +2142,7 @@ function renderMarkdownFromProjection(scorecard, published) {
     `- Property Boundaries: manifest ${scorecard.propertyBoundaries?.probes?.manifest?.ok ? 'OK' : 'FAIL'}, tile ${scorecard.propertyBoundaries?.probes?.tile?.ok ? 'OK' : 'FAIL'}, source ${scorecard.propertyBoundaries?.source?.available ? (scorecard.propertyBoundaries.source.matchesManifest ? 'current' : 'newer source pending') : 'unavailable'}, storage ${scorecard.propertyBoundaries?.cost?.storageGiB ?? 'n/a'} GiB, within expected allowance=${scorecard.propertyBoundaries?.cost?.withinExpectedAllowance}`,
     `- Zoning archive: manifest ${scorecard.zoningArchive?.probes?.manifest?.ok ? 'OK' : 'FAIL'}, overview/detail/legacy probes ${[scorecard.zoningArchive?.probes?.tiles?.overview?.ok, scorecard.zoningArchive?.probes?.tiles?.detail?.ok, scorecard.zoningArchive?.probes?.legacy?.ok].map((ok) => ok ? 'OK' : 'FAIL').join('/')}, unexpected fallback=${scorecard.zoningArchive?.cloudflare?.fallback?.unexpected ?? 'unavailable'}, R2 available=${Boolean(scorecard.zoningArchive?.cloudflare?.available)}, storage ${scorecard.zoningArchive?.cost?.storageGiB ?? 'n/a'} GiB`,
     `- Planning map archive: base tile ${scorecard.planningMapArchive?.probes?.baseTile?.ok ? 'OK' : 'FAIL'}, metadata ${scorecard.planningMapArchive?.probes?.metadata?.available ? 'OK' : (scorecard.planningMapArchive?.probes?.metadata?.disabled ? 'disabled' : 'FAIL')}, reconciliation=${scorecard.planningMapArchive?.coverage?.reconciliationPassed}, refresh stale=${scorecard.planningMapArchive?.refreshWorkflow?.stale}, fallback usage available=${Boolean(scorecard.planningMapArchive?.fallbackUsage?.available)}, storage ${scorecard.planningMapArchive?.cost?.storageGiB ?? 'n/a'} GiB`,
+    `- Audience measurement: **${icon(scorecard.audienceMeasurement?.status || 'unavailable')}** ${scorecard.audienceMeasurement?.growthAssessment || 'unavailable'}${scorecard.audienceMeasurement?.reason ? ` - ${scorecard.audienceMeasurement.reason}` : ''}; raw 24h ${scorecard.audienceMeasurement?.rawIrishPageviews24h ?? 'n/a'} (7d ${scorecard.audienceMeasurement?.rawIrishPageviews7d ?? 'n/a'}), qualified market views 24h ${scorecard.audienceMeasurement?.qualifiedMarketViews24h ?? 'n/a'}, GSC clicks 24h ${scorecard.audienceMeasurement?.googleSearchConsoleClicks24h ?? 'n/a'}, visible >=2s/3s/5s ${[scorecard.audienceMeasurement?.estimatedVisiblePageviews24h?.atLeast2s?.estimatedPageviews, scorecard.audienceMeasurement?.estimatedVisiblePageviews24h?.atLeast3s?.estimatedPageviews, scorecard.audienceMeasurement?.estimatedVisiblePageviews24h?.atLeast5s?.estimatedPageviews].map(value => value ?? 'n/a').join('/')}, dwell samples 24h ${scorecard.audienceMeasurement?.dwellExperiment?.sampleObservations24h ?? 'n/a'} (1 in ${scorecard.audienceMeasurement?.dwellExperiment?.sampleRateDenominator ?? 'n/a'}), warnings ${(scorecard.audienceMeasurement?.trafficQuality?.warningCodes || []).join(',') || 'none'}; not verified unique visitors`,
     `- Data freshness: ${scorecard.dataFreshness?.status || 'unavailable'}; queues/backlog summary in JSON`,
     '',
     '## Monitoring blind spots',
