@@ -12,6 +12,14 @@ function snapshot(overrides = {}) {
     schemaVersion: 'audience-measurement-v1',
     available: true,
     checkedAt: '2027-01-02T05:30:00.000Z',
+    credential: {
+      name: 'CLOUDFLARE_ANALYTICS_READ_TOKEN',
+      reportTokenSource: 'CLOUDFLARE_ANALYTICS_READ_TOKEN',
+      dedicatedTokenUsed: true,
+      expiresAt: '2027-04-01T00:00:00Z',
+      expirySource: 'repository_variable_CLOUDFLARE_ANALYTICS_TOKEN_EXPIRES_AT',
+      permissionsNote: 'Account Analytics Read; Zone Analytics Read scoped to openlist.ie; read-only credential; no value stored.',
+    },
     experiment: { sampleRateDenominator: 20, existingQualifiedMarketKpiPreserved: true },
     windows: {
       '24h': {
@@ -94,7 +102,37 @@ test('audience measurement evaluates genuine growth as green with uncertainty an
   assert.equal(result.rolling7DayTrend.length, 7);
   assert.equal(result.metric.id, 'audience_measurement_quality');
   assert.equal(result.metric.status, 'green');
+  assert.equal(result.credentialExpiry.name, 'CLOUDFLARE_ANALYTICS_READ_TOKEN');
+  assert.equal(result.credentialExpiry.dedicatedTokenUsed, true);
+  assert.equal(result.credentialExpiry.status, 'green');
+  assert.equal(result.credentialExpiry.expiresAt, '2027-04-01T00:00:00.000Z');
+  assert.ok(result.credentialExpiry.daysRemaining > 30);
+  assert.equal(result.metric.value.analyticsDedicatedTokenUsed, true);
+  assert.equal(result.metric.value.analyticsTokenStatus, 'green');
   assert.match(result.ownerAction, /24h\/72h\/7d reviews/);
+});
+
+test('dedicated analytics read token expiry is monitored for amber, red, missing and fallback states', () => {
+  const setCredential = overrides => {
+    const value = snapshot();
+    value.credential = { ...value.credential, ...overrides };
+    return value;
+  };
+  const amber = evaluateAudienceMeasurement(setCredential({ expiresAt: '2027-01-25T06:30:00.000Z' }), { now });
+  assert.equal(amber.credentialExpiry.status, 'amber');
+  assert.equal(amber.credentialExpiry.reason, 'analytics_read_token_expires_within_30_days');
+  const red = evaluateAudienceMeasurement(setCredential({ expiresAt: '2027-01-08T00:00:00.000Z' }), { now });
+  assert.equal(red.credentialExpiry.status, 'red');
+  assert.equal(red.credentialExpiry.reason, 'analytics_read_token_expires_within_7_days');
+  const expired = evaluateAudienceMeasurement(setCredential({ expiresAt: '2027-01-01T00:00:00.000Z' }), { now });
+  assert.equal(expired.credentialExpiry.status, 'red');
+  assert.equal(expired.credentialExpiry.reason, 'analytics_read_token_expired');
+  const unavailable = evaluateAudienceMeasurement(setCredential({ expiresAt: null }), { now });
+  assert.equal(unavailable.credentialExpiry.status, 'unavailable');
+  assert.equal(unavailable.credentialExpiry.reason, 'analytics_token_expiry_metadata_unavailable');
+  const fallback = evaluateAudienceMeasurement(setCredential({ dedicatedTokenUsed: false, reportTokenSource: 'CLOUDFLARE_API_TOKEN' }), { now });
+  assert.equal(fallback.credentialExpiry.status, 'amber');
+  assert.equal(fallback.credentialExpiry.reason, 'analytics_report_used_non_dedicated_fallback_token');
 });
 
 test('audience measurement marks suspicious raw spikes amber and severe domination red', () => {
@@ -184,8 +222,38 @@ test('scorecard publishes audience measurement metric and human summary without 
   assert.equal(scorecard.audienceMeasurement.status, 'green');
   assert.equal(scorecard.metrics.audience_measurement_quality.status, 'green');
   assert.equal(scorecard.metrics.audience_measurement_quality.value.rawIrishPageviews24h, 900);
+  assert.equal(scorecard.metrics.analytics_token_expiry.status, 'green');
+  assert.equal(scorecard.metrics.analytics_token_expiry.value.daysRemaining, scorecard.audienceMeasurement.credentialExpiry.daysRemaining);
+  assert.equal(scorecard.audienceMeasurement.credentialExpiry.dedicatedTokenUsed, true);
   assert.match(scorecard.metrics.audience_measurement_quality.calculation, /not verified unique visitors/i);
   const markdown = renderScorecardMarkdown(scorecard);
   assert.match(markdown, /Audience measurement/);
+  assert.match(markdown, /analytics token 2027-04-01T00:00:00.000Z/);
   assert.match(markdown, /not verified unique visitors/);
+});
+
+test('scorecard surfaces analytics token expiry warnings as monitoring blind spots', async () => {
+  const store = createMemoryStore({ now: () => now });
+  const expiring = snapshot();
+  expiring.credential = { ...expiring.credential, expiresAt: '2027-01-20T00:00:00.000Z' };
+  await store.put('agent_health', 'latest:audience_analytics', {
+    input: { key: 'latest:audience_analytics' },
+    result: expiring,
+    status: 'completed',
+    completedAt: now.toISOString(),
+  });
+  const scorecard = await buildScorecard({
+    store,
+    registry: loadRegistry(),
+    policies: loadPolicies(),
+    metricDefinitions: loadScorecardMetrics(),
+    now,
+    env: {},
+    extras: {
+      cloudflare: { available: false, reason: 'credential_missing' },
+      githubUsage: { available: false, reason: 'not_collected' },
+    },
+  });
+  assert.equal(scorecard.metrics.analytics_token_expiry.status, 'amber');
+  assert.ok(scorecard.monitoringBlindSpots.spots.some(spot => spot.id === 'analytics_read_token_expiry' && spot.status === 'partial'));
 });

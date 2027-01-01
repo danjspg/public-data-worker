@@ -379,6 +379,20 @@
         "red": "suspected automation with >=5x raw pageviews and <25% qualified/GSC/engagement corroboration (raw growth cannot be treated as genuine)"
       },
       "success": "The Morning Scorecard distinguishes genuine audience growth (raw pageviews corroborated by qualified views, trusted interactions, GSC clicks and dwell evidence) from suspicious raw traffic spikes, reports sampling uncertainty honestly, preserves the existing five-second qualified market KPI and never presents estimated human traffic as verified unique visitors."
+    },
+    {
+      "id": "analytics_token_expiry",
+      "label": "Dedicated analytics read token expiry",
+      "source": "Non-secret repository variable CLOUDFLARE_ANALYTICS_TOKEN_EXPIRES_AT propagated by the OpenList private telemetry bridge into agent_health latest:audience_analytics credential metadata (token name and expiry date only; no secret value).",
+      "calculation": "Days remaining until the dedicated read-only CLOUDFLARE_ANALYTICS_READ_TOKEN expires; also reports whether the audience report used the dedicated token rather than a fallback deployment token. Missing/invalid expiry metadata is unavailable, never green.",
+      "window": "live at publication",
+      "thresholds": {
+        "green": "dedicated token used for audience report; expiry metadata available; >30 days remaining",
+        "amber": "expires within 30 days; or report used a non-dedicated fallback token",
+        "red": "expired or <=7 days remaining",
+        "unavailable": "expiry metadata missing/invalid; token value is never read or stored"
+      },
+      "success": "The dedicated least-privilege Cloudflare analytics credential is visible on the operational scorecard and rotated before expiry without widening permissions or exposing secrets."
     }
   ]
 }
