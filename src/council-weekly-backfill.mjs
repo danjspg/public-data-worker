@@ -5,14 +5,14 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFile as cb} from 'node:child_process';
 import {promisify} from 'node:util';
-import {findWexfordDecisionLinks,parseWexfordDecisionText,wexfordWeekEndingFromUrl} from './council-weekly-wexford.mjs';
+import {findWexfordDecisionLinks,parseWexfordDecisionText,planWexfordYearDiscovery,wexfordWeekEndingFromUrl} from './council-weekly-wexford.mjs';
 const exec=promisify(cb), {Client}=pg, JOB='council_weekly_decisions';
 // Recover recent lifecycle gaps only. Decisions on older applications may still
 // qualify if they were issued after this date.
 const RECOVERY_FROM_DATE="2026-08-01";
 const START=Number(RECOVERY_FROM_DATE.slice(0,4));
 const LIMIT=Math.max(1,Math.min(25,Number(process.env.COUNCIL_WEEKLY_FETCH_LIMIT||12)));
-const INDEX=year=>'https://www.wexfordcoco.ie/planning/planning-applications/planning-lists/planning-lists-for-'+year;
+const LISTS_INDEX='https://www.wexfordcoco.ie/planning/planning-applications/planning-lists';
 const started=Date.now();
 function urlCheck(raw){const u=new URL(raw);if(u.protocol!=='https:'||u.hostname!=='www.wexfordcoco.ie')throw Error('Invalid official URL '+raw);return u.href;}
 async function fetchOfficial(raw,pdf=false){
@@ -40,21 +40,28 @@ async function extract(url){
 }
 async function discover(){
  const docs=[],years=[];
- for(let year=new Date().getUTCFullYear();year>=START;year--){
-   const html=await fetchOfficial(INDEX(year));
-   const links=findWexfordDecisionLinks(html,INDEX(year));
+ const discovery=planWexfordYearDiscovery(await fetchOfficial(LISTS_INDEX),{
+   currentYear:new Date().getUTCFullYear(),
+   startYear:START,
+   base:LISTS_INDEX,
+ });
+ for(const {year,url:yearUrl} of discovery.pages){
+   // Listed year pages must be readable; a 404/5xx here is a genuine source
+   // failure, not a reason to skip that year silently.
+   const html=await fetchOfficial(yearUrl);
+   const links=findWexfordDecisionLinks(html,yearUrl);
    docs.push(...links.map(url=>({url,week:wexfordWeekEndingFromUrl(url),year})));
    years.push({year,documents:links.length});
  }
- return {years,docs:[...new Map(docs.map(d=>[d.url,d])).values()]
+ return {years,unpublishedYears:discovery.unpublishedYears,docs:[...new Map(docs.map(d=>[d.url,d])).values()]
   .filter(d=>d.week&&d.week>=RECOVERY_FROM_DATE)
   .sort((a,b)=>String(b.week||'').localeCompare(String(a.week||'')))};
 }
-const {years,docs}=await discover();
+const {years,unpublishedYears,docs}=await discover();
 if(process.argv.includes('--dry-run')){
  const recent=[];
  for(const doc of docs.slice(0,3)){const p=await extract(doc.url);recent.push({week:doc.week,total:p.total,parsed:p.decisions.length,url:doc.url});}
- console.log(JSON.stringify({dryRun:true,years,indexed:docs.length,recent},null,2));process.exit(0);
+ console.log(JSON.stringify({dryRun:true,years,unpublishedYears,indexed:docs.length,recent},null,2));process.exit(0);
 }
 if(!process.env.WORKER_DATABASE_URL)throw Error('WORKER_DATABASE_URL required');
 const db=new Client({connectionString:process.env.WORKER_DATABASE_URL,ssl:{rejectUnauthorized:false}});
@@ -100,6 +107,6 @@ try{
    }
  }
  const counts=await db.query("select status,count(*)::integer as n from work_items where job_type=$1 and input->>'authority'='WEXFORD' group by status",[JOB]);
- console.log(JSON.stringify({indexed:docs.length,years,seeded,recovered,complete,failed,queue:counts.rows,reports},null,2));
+ console.log(JSON.stringify({indexed:docs.length,years,unpublishedYears,seeded,recovered,complete,failed,queue:counts.rows,reports},null,2));
  if(failed&&!complete)process.exitCode=1;
 }finally{await db.end();}
